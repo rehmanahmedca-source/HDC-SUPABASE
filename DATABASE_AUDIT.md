@@ -136,3 +136,26 @@ No triggers, views, or stored procedures exist — all integrity rules
 (uniqueness beyond the 81 unique constraints, void semantics, scope checks)
 are enforced by the application services, with the database providing types,
 FKs, unique indexes and partial unique indexes for idempotency.
+
+## 8. Second-pass verification (post-merge, PR #3)
+
+Re-checked on the merged `main` state with enforcement probes, not just
+catalog counts:
+
+- **FK enforcement**: inserting a stage with a non-existent `project_id`
+  is rejected (`fk_hdc_stage_project_id_hdc_project`); a valid
+  project → stage chain inserts fine, via both raw SQL and the ORM.
+- **Unique enforcement**: duplicate `(worker_id, date)` in
+  `hdc_attendance_day` is rejected (`uq_attendance_day_worker_date`).
+- **NOT NULL**: inserting a project without `name` is rejected.
+- **Partial unique index**: a second active account whose name differs
+  only by case/whitespace is rejected
+  (`uq_hdc_account_name_active_ci`); voided duplicates are allowed, as
+  designed by the `WHERE is_void = FALSE` predicate.
+- **Sequences**: inserts without an explicit id receive sequence values.
+- **Audits**: `audit_data_integrity.py` and `labour_audit.py` both clean
+  on the schema-built, app-bootstrapped database (now runnable directly
+  as `python scripts/…` after the `sys.path` fix).
+- **Backup round-trip**: `pg_dump -Fc` (431 KB) → `pg_restore --list`
+  (1,131 entries) → restore into a fresh database → all 95 tables with
+  data intact (projects and the bootstrap admin present).
