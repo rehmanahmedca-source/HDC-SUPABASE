@@ -1,7 +1,7 @@
 """WSGI entrypoint (gunicorn / PythonAnywhere).
 
-Database and instance paths come from the environment (HDC_DB_PATH,
-HDC_INSTANCE_DIR) with safe defaults — no machine-specific paths here.
+Supabase Postgres and Auth/Storage credentials come from the environment.
+HDC_INSTANCE_DIR is used only for short-lived backup/restore scratch files.
 """
 from hdc.app import create_app
 

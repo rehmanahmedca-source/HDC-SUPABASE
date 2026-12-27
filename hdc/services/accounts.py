@@ -118,11 +118,8 @@ def _accounts_reconciliation_findings():
             })
 
     # ---- 2. Duplicate active txns ----
-    # SQLite calls this group_concat; Postgres calls it string_agg and needs
-    # an explicit text cast for integer IDs.
-    id_list = (func.string_agg(cast(AccountTransaction.id, String), ',')
-               if db.engine.dialect.name == 'postgresql'
-               else func.group_concat(AccountTransaction.id))
+    # PostgreSQL string_agg needs an explicit text cast for integer IDs.
+    id_list = func.string_agg(cast(AccountTransaction.id, String), ',')
     dup_q = (db.session.query(
                 AccountTransaction.date,
                 AccountTransaction.type,
@@ -1022,8 +1019,8 @@ def _build_account_txn_rows(norm):
 
 
 def _create_account_transaction(payload, commit=True):
-    from hdc.utils.sqlite import begin_sqlite_write
-    begin_sqlite_write(db.session.connection())
+    from hdc.utils.database import begin_write
+    begin_write(db.session.connection())
     norm = _normalize_account_txn_payload(payload)
     ok, msg = _validate_account_transaction_payload(norm)
     if not ok:
@@ -3371,12 +3368,13 @@ def _account_dashboard_subgroups(metric):
         for k, v in grouped.items():
             out.append({'label': k, 'value': float(v or 0.0), 'tx_type': ''})
     elif metric in ('expenses', 'income', 'net'):
+        tx_type_key = func.lower(func.coalesce(AccountTransaction.type, ''))
         q = (db.session.query(
-            func.lower(func.coalesce(AccountTransaction.type, '')).label('tx_type'),
+            tx_type_key.label('tx_type'),
             func.coalesce(func.sum(AccountTransaction.amount), 0.0).label('amt')
         )
         .filter(AccountTransaction.is_void == False)
-        .group_by(func.lower(func.coalesce(AccountTransaction.type, ''))))
+        .group_by(tx_type_key))
         if metric == 'income':
             q = q.filter(func.lower(AccountTransaction.category) == 'income')
         elif metric == 'expenses':

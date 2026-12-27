@@ -14,7 +14,7 @@ def _pkt_now():
 
 
 def _pkt_now_naive():
-    # Persist PKT wall-clock in DB (SQLite stores naive datetimes).
+    # Store PKT wall-clock as a naive PostgreSQL timestamp.
     return _pkt_now().replace(tzinfo=None)
 
 

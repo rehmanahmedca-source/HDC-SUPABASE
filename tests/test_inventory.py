@@ -74,8 +74,8 @@ class InventoryTest(unittest.TestCase):
 
     # ------------------------------------------------- measured, not typed
     def test_route_count_matches_the_live_url_map(self):
-        from hdc.app import create_app
-        app = create_app({'TESTING': True})
+        from qa_support import create_test_app
+        app = create_test_app({'TESTING': True})
         live = {r.endpoint for r in app.url_map.iter_rules()
                 if not r.endpoint.endswith('_static')}
         recorded = {r['endpoint'] for r in self.data['routes']}

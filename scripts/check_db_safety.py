@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Guard: code goes through Git, data does not.
 
-HDC's deploy path is ``git pull`` on PythonAnywhere, and the production
-database plus the instance files (``hdc_erp.db``, ``project_estimations.json``,
-``stage_drawings/``, backups) live beside or inside that checkout.  This script
-makes "update all code except the databases" a checked property instead of a
-hope:
+HDC's deploy path is ``git pull`` on PythonAnywhere.  Supabase Postgres,
+private Storage objects, and backup archives must never be represented by data
+files in the checkout.  This script makes "update all code except data" a
+checked property instead of a hope:
 
 * no database/backup/archive file may be **tracked** in Git -- if one were, a
   deploy would overwrite live data with the copy committed to the repo;
@@ -33,7 +32,8 @@ import sys
 # Files that must never live in the repository: data, deltas, backups, blobs.
 HARD_FAIL_SUFFIXES = (
     '.db', '.db-wal', '.db-shm', '.db-journal', '.sqlite', '.sqlite3',
-    '.zip', '.tar', '.tar.gz', '.tgz', '.bak', '.dump',
+    '.wal', '.shm', '.journal', '.zip', '.tar', '.tar.gz', '.tgz',
+    '.bak', '.dump',
 )
 # Path fragments that mark a runtime/data location rather than source.
 HARD_FAIL_FRAGMENTS = ('/hdc_instance/', '/instance/', '/backups/')

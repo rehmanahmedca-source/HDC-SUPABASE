@@ -48,17 +48,16 @@ os.environ.setdefault('HDC_SECRET_KEY', 'unit-test-secret')
 os.environ.setdefault('HDC_BOOTSTRAP_ADMIN_PASSWORD', 'Admin@1234')
 
 from PIL import Image                                       # noqa: E402
-from werkzeug.security import generate_password_hash        # noqa: E402
 
-from hdc.app import create_app                              # noqa: E402
+from qa_support import create_test_app                              # noqa: E402
 from hdc.extensions import db                               # noqa: E402
 from hdc.models.auth import HDCUser                         # noqa: E402
 from hdc.models.tool_rental import Tool, ToolCategory       # noqa: E402
-from hdc.services import tool_photos                        # noqa: E402
+from hdc.services import supabase_auth, supabase_storage, tool_photos  # noqa: E402
 
 ADMIN_PASSWORD = os.environ['HDC_BOOTSTRAP_ADMIN_PASSWORD']
 
-_PHOTO_URL = re.compile(r'/hdc_static/tool-images/(\d+)\.webp\?v=(\d+)')
+_PHOTO_URL = re.compile(r'/storage/v1/object/sign/[^/\s"\']+/tool-images/(\d+)\.webp\?token=[^"\s&]+(?:&amp;|&)v=(\d+)')
 _TOKEN_IN_FORM = re.compile(
     r'<form[^>]*id="purchaseModalForm".*?name="_csrf_token"\s+value="([^"]*)"',
     re.DOTALL)
@@ -73,18 +72,13 @@ def _jpeg(width=1200, height=900, colour=(198, 40, 40)):
 
 
 class ToolPhotoTestCase(unittest.TestCase):
-    """One isolated app, database and static folder per test."""
+    """One isolated app, database and Storage bucket per test."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='hdc-tool-photo-test-')
-        self.db_path = os.path.join(self.tmp, 'test.db')
-        self.app = create_app({'HDC_DB_PATH': self.db_path,
+        self.app = create_test_app({
                                'HDC_INSTANCE_DIR': self.tmp})
-        # Uploaded photos must never land in the repository checkout.
-        self.static_dir = os.path.join(self.tmp, 'static')
-        os.makedirs(self.static_dir, exist_ok=True)
-        self.app.static_folder = self.static_dir
-        self.photo_dir = os.path.join(self.static_dir, 'tool-images')
+        # Uploaded photos live in the fake private Storage bucket, never on disk.
 
         self.ctx = self.app.app_context()
         self.ctx.push()
@@ -146,8 +140,20 @@ class ToolPhotoTestCase(unittest.TestCase):
         db.session.expire_all()
         return db.session.get(Tool, int(tool_id))
 
-    def _photo_file(self, tool_id):
-        return os.path.join(self.photo_dir, f'{int(tool_id)}.webp')
+    def _photo_bytes(self, tool_id):
+        return self._photo_bytes_by_name(f'{int(tool_id)}.webp')
+
+    def _photo_bytes_by_name(self, name):
+        bucket = supabase_storage.bucket('tool_photos')
+        object_name = f'tool-images/{name}'
+        if not supabase_storage.object_exists(bucket, object_name):
+            return None
+        return supabase_storage.download(bucket, object_name)
+
+    def _stored_photo_names(self):
+        bucket = supabase_storage.bucket('tool_photos')
+        return sorted(item['path'] for item in
+                      supabase_storage.list_objects(bucket, 'tool-images'))
 
     def _add_tool_with_photo(self, name='Vibrator', filename='photo.jpg'):
         """Create a tool through the real inventory form, with a photo."""
@@ -191,13 +197,13 @@ class ToolPhotoTestCase(unittest.TestCase):
         tool = self._add_tool_with_photo()
         self.assertEqual(tool.image_path, f'tool-images/{tool.id}.webp')
 
-        path = self._photo_file(tool.id)
-        self.assertTrue(os.path.isfile(path), 'the photo file was not written')
-        with Image.open(path) as stored:
+        data = self._photo_bytes(tool.id)
+        self.assertIsNotNone(data, 'the photo object was not written to Storage')
+        with Image.open(io.BytesIO(data)) as stored:
             self.assertEqual(stored.format, 'WEBP')
             self.assertLessEqual(max(stored.size), 640,
                                  'the stored photo was not resized to 640 px')
-        self.assertLess(os.path.getsize(path), 200 * 1024,
+        self.assertLess(len(data), 200 * 1024,
                         'the stored photo is not compact')
 
     def test_add_tool_form_refuses_a_file_that_is_not_an_image(self):
@@ -221,10 +227,10 @@ class ToolPhotoTestCase(unittest.TestCase):
         self.assertIn('not a readable image', body)
 
     def test_a_refused_opening_purchase_leaves_no_orphan_photo(self):
-        """The photo is written before the opening stock behind it is checked.
+        """The photo is uploaded before the opening stock behind it is checked.
 
-        A refused purchase rolls the tool back — and SQLite can hand that id to
-        the next tool, which would otherwise inherit somebody else's picture.
+        A refused purchase rolls the tool back; its uploaded Storage object
+        must be cleaned up rather than left orphaned.
         """
         from hdc.routes import tool_rental as tool_routes
         original = tool_routes.record_tool_purchase
@@ -249,9 +255,9 @@ class ToolPhotoTestCase(unittest.TestCase):
 
         self.assertIn('That supplier is blocked.', response.get_data(as_text=True))
         self.assertIsNone(Tool.query.filter_by(name='Ghost Tool').first())
-        stored = os.listdir(self.photo_dir) if os.path.isdir(self.photo_dir) else []
+        stored = self._stored_photo_names()
         self.assertEqual(stored, [],
-                         'the rolled-back tool left a photo file behind')
+                         'the rolled-back tool left a photo object behind')
 
     # ==================================================================
     # P-02 / P-09 — the row shows the photo, and the file is reachable
@@ -289,12 +295,15 @@ class ToolPhotoTestCase(unittest.TestCase):
     def test_stored_photo_is_served_as_an_image(self):
         tool = self._add_tool_with_photo()
         page = self.client.get('/hdc/tool-rental/inventory').get_data(as_text=True)
-        url = next(path for path, _stamp in self._photo_urls(page)
-                   if path == str(tool.id))
-        response = self.client.get(f'/hdc_static/tool-images/{url}.webp')
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.mimetype, 'image/webp')
-        self.assertGreater(len(response.get_data()), 100)
+        self.assertIn(str(tool.id),
+                      dict(self._photo_urls(page)),
+                      'the inventory row does not render this tool\'s signed photo URL')
+        self.assertIn('/storage/v1/object/sign/', page)
+        data = self._photo_bytes(tool.id)
+        self.assertIsNotNone(data)
+        with Image.open(io.BytesIO(data)) as stored:
+            self.assertEqual(stored.format, 'WEBP')
+        self.assertGreater(len(data), 100)
 
     def test_a_tool_without_a_photo_offers_to_add_one(self):
         tool = self._make_tool(code='T-NO-PHOTO', name='Shovel')
@@ -319,10 +328,10 @@ class ToolPhotoTestCase(unittest.TestCase):
 
         saved = self._tool(tool.id)
         self.assertEqual(saved.image_path, f'tool-images/{saved.id}.webp')
-        self.assertTrue(os.path.isfile(self._photo_file(saved.id)))
+        self.assertIsNotNone(self._photo_bytes(saved.id))
 
         page = self.client.get('/hdc/tool-rental/inventory').get_data(as_text=True)
-        self.assertIn(f'/hdc_static/tool-images/{saved.id}.webp', page)
+        self.assertIn(f'tool-images/{saved.id}.webp', page)
 
     def test_replacing_a_photo_changes_the_cache_stamp(self):
         tool = self._make_tool(code='T-REPLACE', name='Drill')
@@ -340,21 +349,20 @@ class ToolPhotoTestCase(unittest.TestCase):
         self.assertIn(str(tool.id), second)
         self.assertNotEqual(first[str(tool.id)], second[str(tool.id)],
                             'a replaced photo kept its old cache stamp')
-        self.assertEqual(len(os.listdir(self.photo_dir)), 1,
-                         'replacing a photo left another file behind')
+        self.assertEqual(len(self._stored_photo_names()), 1,
+                         'replacing a photo left another object behind')
 
     def test_removing_a_photo_clears_the_field_and_the_file(self):
         tool = self._make_tool(code='T-REMOVE', name='Scaffolding Clamp')
         self._post_photo(tool, image=_jpeg())
-        self.assertTrue(os.path.isfile(self._photo_file(tool.id)))
+        self.assertIsNotNone(self._photo_bytes(tool.id))
 
         response = self._post_photo(tool, payload={'action': 'remove'})
         self.assertEqual(response.status_code, 302)
 
         saved = self._tool(tool.id)
         self.assertIsNone(saved.image_path)
-        self.assertFalse(os.path.exists(self._photo_file(tool.id)),
-                         'the photo file survived its removal')
+        self.assertIsNone(self._photo_bytes(tool.id))
 
         page = self.client.get('/hdc/tool-rental/inventory').get_data(as_text=True)
         self.assertNotIn(f'tool-images/{tool.id}.webp', page)
@@ -381,7 +389,7 @@ class ToolPhotoTestCase(unittest.TestCase):
         body = self.client.get('/hdc/tool-rental/inventory').get_data(as_text=True)
         self.assertEqual(self._tool(tool.id).image_path, before,
                          'a refused upload changed the stored photo')
-        self.assertTrue(os.path.isfile(self._photo_file(tool.id)))
+        self.assertIsNotNone(self._photo_bytes(tool.id))
         self.assertIn(f'tool-images/{tool.id}.webp', body)
 
     def test_oversize_upload_is_refused(self):
@@ -396,9 +404,9 @@ class ToolPhotoTestCase(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
 
         body = self.client.get('/hdc/tool-rental/inventory').get_data(as_text=True)
-        self.assertIn('the limit is 12 MB', body)
+        self.assertIn('exceeds the 12 MB limit', body)
         self.assertIsNone(self._tool(tool.id).image_path)
-        self.assertFalse(os.path.exists(self._photo_file(tool.id)))
+        self.assertIsNone(self._photo_bytes(tool.id))
 
     def test_upload_without_a_file_is_refused(self):
         tool = self._make_tool(code='T-EMPTY', name='Spirit Level')
@@ -414,7 +422,7 @@ class ToolPhotoTestCase(unittest.TestCase):
         self._post_photo(tool, image=_jpeg())
 
         page = self.client.get(f'/hdc/tool-rental/tool/{tool.id}').get_data(as_text=True)
-        self.assertIn(f'/hdc_static/tool-images/{tool.id}.webp', page)
+        self.assertIn(f'tool-images/{tool.id}.webp', page)
         self.assertIn('data-tool-photo="view"', page)
         self.assertIn('toolPhotoViewerModal', page)
         self.assertIn('Change / remove photo', page,
@@ -429,7 +437,7 @@ class ToolPhotoTestCase(unittest.TestCase):
         self._post_photo(tool, image=_jpeg())
 
         page = self.client.get('/hdc/tool-rental/dashboard').get_data(as_text=True)
-        self.assertIn(f'/hdc_static/tool-images/{tool.id}.webp', page)
+        self.assertIn(f'tool-images/{tool.id}.webp', page)
         self.assertIn('data-tool-photo="view"', page)
         self.assertIn('toolPhotoViewerModal', page)
 
@@ -438,7 +446,7 @@ class ToolPhotoTestCase(unittest.TestCase):
         tool = self._make_tool(code='T-GONE', name='Lost Photo')
         tool.image_path = f'tool-images/{tool.id}.webp'
         db.session.commit()
-        self.assertFalse(os.path.exists(self._photo_file(tool.id)))
+        self.assertIsNone(self._photo_bytes(tool.id))
 
         page = self.client.get('/hdc/tool-rental/inventory').get_data(as_text=True)
         self.assertNotIn(f'tool-images/{tool.id}.webp', page)
@@ -452,14 +460,14 @@ class ToolPhotoTestCase(unittest.TestCase):
         self._post_photo(tool, image=_jpeg())
         tool_id = int(tool.id)      # switching context detaches the ORM object
 
-        reader = HDCUser(username='storekeeper', role='staff',
-                         password_hash=generate_password_hash('Store@1234'))
+        reader = HDCUser(username='storekeeper', role='staff')
+        supabase_auth.provision_user(reader, 'Store@1234')
         db.session.add(reader)
         db.session.commit()
 
         self._switch_user('storekeeper', 'Store@1234')
         listing = self.client.get('/hdc/tool-rental/inventory').get_data(as_text=True)
-        self.assertIn(f'/hdc_static/tool-images/{tool_id}.webp', listing,
+        self.assertIn(f'tool-images/{tool_id}.webp', listing,
                       'a reader cannot see the saved photo')
         self.assertIn('data-tool-photo="view"', listing)
         self.assertNotIn('data-tool-photo="edit"', listing,
@@ -474,7 +482,7 @@ class ToolPhotoTestCase(unittest.TestCase):
         self.assertNotIn('/hdc/tool-rental/inventory', refused.headers['Location'])
         self.assertIsNotNone(self._tool(tool_id).image_path,
                              'a reader removed the photo')
-        self.assertTrue(os.path.isfile(self._photo_file(tool_id)))
+        self.assertIsNotNone(self._photo_bytes(tool_id))
 
     # ==================================================================
     # P-11 — the dialog returns only to a tools page

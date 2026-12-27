@@ -2,8 +2,7 @@
 
 All buckets are private.  The server uses the service-role key for writes and
 for short-lived signed read URLs; the browser receives only a signed URL, never
-the service-role key.  With no Supabase configuration these helpers are not
-called and the existing local filesystem implementation remains in use.
+the service-role key.  There is no filesystem fallback.
 """
 
 from __future__ import annotations
@@ -14,7 +13,6 @@ from urllib.parse import unquote, urlsplit
 
 from flask import current_app, has_app_context
 
-from hdc.config import supabase_storage_enabled
 from hdc.services.supabase_client import SupabaseAPIError, client
 
 REMOTE_SCHEME = 'supabase://'
@@ -33,16 +31,6 @@ _ENV_KEYS = {
     'tool_photos': ('SUPABASE_TOOL_PHOTOS_BUCKET', 'SUPABASE_STORAGE_BUCKET_TOOL_PHOTOS'),
     'backups': ('SUPABASE_BACKUPS_BUCKET', 'SUPABASE_STORAGE_BUCKET_BACKUPS'),
 }
-
-
-def storage_enabled():
-    # Factory-created apps can explicitly select SQLite while the process
-    # environment contains Supabase variables.  Honor the app's aligned flag
-    # first, just as the Auth adapter does.
-    if has_app_context():
-        return bool(current_app.config.get(
-            'HDC_SUPABASE_STORAGE_ENABLED', supabase_storage_enabled()))
-    return bool(supabase_storage_enabled())
 
 
 def bucket(kind):

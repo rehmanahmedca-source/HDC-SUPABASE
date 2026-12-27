@@ -159,17 +159,16 @@ def _txn_direction(tx_type):
 
 def party_money_by_name():
     """``{name_key: {in, out, count, balance}}`` from non-void ledger rows."""
+    name_key = func.lower(func.trim(func.coalesce(AccountTransaction.party_name, '')))
     rows = (db.session.query(
-                func.lower(func.trim(func.coalesce(AccountTransaction.party_name, ''))),
+                name_key,
                 AccountTransaction.type,
                 func.coalesce(func.sum(AccountTransaction.amount), 0.0),
                 func.count(AccountTransaction.id))
             .filter(AccountTransaction.is_void == False,  # noqa: E712
                     AccountTransaction.party_name.isnot(None),
                     func.trim(func.coalesce(AccountTransaction.party_name, '')) != '')
-            .group_by(
-                func.lower(func.trim(func.coalesce(AccountTransaction.party_name, ''))),
-                AccountTransaction.type)
+            .group_by(name_key, AccountTransaction.type)
             .all())
     out = {}
     for key, tx_type, amount, count in rows:

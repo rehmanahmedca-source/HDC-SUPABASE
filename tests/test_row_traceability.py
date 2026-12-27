@@ -27,7 +27,7 @@ os.environ.setdefault('HDC_ENV', 'test')
 os.environ.setdefault('HDC_SECRET_KEY', 'unit-test-secret')
 os.environ.setdefault('HDC_BOOTSTRAP_ADMIN_PASSWORD', 'Admin@1234')
 
-from hdc.app import create_app                                    # noqa: E402
+from qa_support import create_test_app                                    # noqa: E402
 from hdc.extensions import db                                     # noqa: E402
 from hdc.models.accounts import Expense                           # noqa: E402
 from hdc.models.auth import UserActivity                          # noqa: E402
@@ -56,7 +56,7 @@ class _Obj:
 class RowTraceabilityTestCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='hdc-trace-test-')
-        self.app = create_app({'HDC_DB_PATH': os.path.join(self.tmp, 'test.db'),
+        self.app = create_test_app({
                                'HDC_INSTANCE_DIR': self.tmp})
         self.ctx = self.app.app_context()
         self.ctx.push()

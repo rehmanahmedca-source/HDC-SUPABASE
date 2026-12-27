@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Generate a source/runtime inventory and bounded smoke evidence in isolation.
 
-No external DB option by design: bootstrapping may migrate a database.
+No external DB option by design: the fixture uses disposable PostgreSQL and
+fake Supabase Auth/Storage doubles, because bootstrapping may migrate a database.
 Usage: python scripts/qa_inventory.py --output qa/inventory.json
 """
 import argparse
@@ -26,8 +27,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix='hdc-inventory-') as tmp:
         os.environ.update(HDC_ENV='test', HDC_SECRET_KEY='inventory-only',
                           HDC_BOOTSTRAP_ADMIN_PASSWORD='Inventory-only-123!',
-                          HDC_INSTANCE_DIR=tmp, HDC_DB_PATH=tmp + '/qa.db')
-        from hdc.app import create_app
+                          HDC_INSTANCE_DIR=tmp)
+        from scripts._qa_postgres import create_app
         from hdc.extensions import db
         from hdc.models.auth import HDCUser
         from sqlalchemy import text
@@ -50,12 +51,21 @@ def main():
                     'constraints': sorted(str(c) for c in table.constraints if type(c).__name__ in
                                           ('CheckConstraint', 'UniqueConstraint')),
                     'indexes': sorted(i.name for i in table.indexes)})
-            result['database'] = {pragma: [list(r) for r in db.session.execute(text('PRAGMA ' + pragma))]
-                                  for pragma in ('integrity_check', 'foreign_key_check', 'journal_mode', 'foreign_keys')}
-        with client.session_transaction() as session:
-            session['_user_id'] = str(uid)
-            session['_fresh'] = True
-            session['_csrf_token'] = 'inventory-csrf'
+            result['database'] = {
+                'hdc_tables': db.session.execute(text(
+                    "SELECT COUNT(*) FROM information_schema.tables "
+                    "WHERE table_schema = 'public' AND table_name LIKE 'hdc_%'"
+                )).scalar(),
+                'foreign_key_constraints': db.session.execute(text(
+                    "SELECT COUNT(*) FROM pg_constraint WHERE contype = 'f'"
+                )).scalar(),
+                'unvalidated_foreign_keys': db.session.execute(text(
+                    "SELECT COUNT(*) FROM pg_constraint "
+                    "WHERE contype = 'f' AND NOT convalidated"
+                )).scalar(),
+            }
+        from tests.qa_support import establish_test_session
+        establish_test_session(client, uid, csrf_token='inventory-csrf')
         result['routes'] = []
         result['csrf_checks'] = []
         for rule in sorted(app.url_map.iter_rules(), key=lambda r: (r.rule, r.endpoint)):
@@ -119,11 +129,14 @@ def main():
             db.session.remove()
             db.engine.dispose()
         # Second bootstrap must preserve seed identities/counts and integrity.
-        app2 = create_app({'TESTING': True})
+        app2 = create_app({'TESTING': True}, reset=False)
         with app2.app_context():
             result['repeat_bootstrap'] = {'admin_count': HDCUser.query.filter_by(username='admin').count(),
                                           'admin_id_preserved': HDCUser.query.filter_by(username='admin').one().id == uid,
-                                          'integrity': db.session.execute(text('PRAGMA integrity_check')).scalar()}
+                                          'unvalidated_foreign_keys': db.session.execute(text(
+                                              "SELECT COUNT(*) FROM pg_constraint "
+                                              "WHERE contype = 'f' AND NOT convalidated"
+                                          )).scalar()}
             db.session.remove()
             db.engine.dispose()
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)

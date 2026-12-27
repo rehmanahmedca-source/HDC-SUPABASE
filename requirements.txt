@@ -10,3 +10,8 @@ Pillow>=10,<13
 # Supabase Postgres (the Auth and Storage integrations use Supabase's HTTPS
 # APIs directly, so no additional client SDK is required).
 psycopg[binary]>=3.1,<4
+# Disposable PostgreSQL for the test suite only (tests/qa_support.py): starts a
+# throwaway server — and provides pg_dump/pg_restore — so regression tests run
+# against real Postgres with no external service. A deployment can instead set
+# HDC_TEST_DATABASE_URL to a dedicated disposable database.
+pgserver>=0.1.4

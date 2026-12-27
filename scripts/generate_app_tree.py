@@ -33,12 +33,12 @@ _TMP = tempfile.mkdtemp(prefix='hdc-app-tree-')
 os.environ.update({
     'HDC_ENV': 'test', 'HDC_SECRET_KEY': 'app-tree-only',
     'HDC_BOOTSTRAP_ADMIN_PASSWORD': 'App-Tree-Only-123',
-    'HDC_INSTANCE_DIR': _TMP, 'HDC_DB_PATH': os.path.join(_TMP, 'tree.db'),
+    'HDC_INSTANCE_DIR': _TMP, 
 })
 
 from bs4 import BeautifulSoup, NavigableString  # noqa: E402
 
-from hdc.app import create_app  # noqa: E402
+from scripts._qa_postgres import create_app  # noqa: E402
 from hdc.extensions import db  # noqa: E402
 from hdc.services.permissions import PAGE_TREE, page_id_for_path  # noqa: E402
 
@@ -354,7 +354,7 @@ def render_items(node, prefix, lines):
 
 
 def gather():
-    app = create_app({'TESTING': True, 'HDC_DB_PATH': os.environ['HDC_DB_PATH'],
+    app = create_app({'TESTING': True, 
                       'HDC_INSTANCE_DIR': _TMP})
     seed(app)
     client = app.test_client()

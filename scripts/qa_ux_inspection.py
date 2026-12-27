@@ -4,9 +4,9 @@ root=Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root))
 out=root/'qa/ux_inspection'; out.mkdir(parents=True,exist_ok=True)
 tmp=tempfile.mkdtemp(prefix='hdc-ux-audit-')
-os.environ.update(HDC_ENV='test',HDC_SECRET_KEY='ux-audit-only',HDC_BOOTSTRAP_ADMIN_PASSWORD='Responsive-Qa-Only-123',HDC_INSTANCE_DIR=tmp,HDC_DB_PATH=tmp+'/qa.db')
+os.environ.update(HDC_ENV='test',HDC_SECRET_KEY='ux-audit-only',HDC_BOOTSTRAP_ADMIN_PASSWORD='Responsive-Qa-Only-123',HDC_INSTANCE_DIR=tmp)
 from werkzeug.serving import make_server
-from hdc.app import create_app
+from scripts._qa_postgres import create_app
 from hdc.extensions import db
 from hdc.models.projects import Project, Stage
 from hdc.models.materials import MaterialCategory, MaterialSubcategory, MaterialClassification, MaterialV2

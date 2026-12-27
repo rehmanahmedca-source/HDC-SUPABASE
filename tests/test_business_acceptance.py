@@ -145,5 +145,9 @@ class BusinessAcceptanceTest(IsolatedAppTest):
         self.assertEqual(float(wages[0]['Wage']),1250)
         with self.app.app_context():
             from sqlalchemy import text
-            self.assertEqual(db.session.execute(text('PRAGMA integrity_check')).scalar(),'ok')
-            self.assertEqual(db.session.execute(text('PRAGMA foreign_key_check')).all(),[])
+            self.assertGreater(db.session.execute(text(
+                "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public'"
+            )).scalar(), 0)
+            self.assertEqual(db.session.execute(text(
+                "SELECT COUNT(*) FROM pg_constraint WHERE contype = 'f' AND NOT convalidated"
+            )).scalar(), 0)

@@ -746,15 +746,16 @@ def register(app):
             SupplierLedger.entry_type == 'debit'
         ).group_by(SupplierLedger.supplier_id).all())
 
+        credit_kind = func.lower(func.coalesce(SupplierLedger.reference_type, 'payment'))
         credit_kind_rows = db.session.query(
             SupplierLedger.supplier_id,
-            func.lower(func.coalesce(SupplierLedger.reference_type, 'payment')),
+            credit_kind,
             func.coalesce(func.sum(SupplierLedger.amount), 0.0)
         ).filter(
             SupplierLedger.is_void == False,
             SupplierLedger.entry_type == 'credit',
-            func.lower(func.coalesce(SupplierLedger.reference_type, 'payment')).in_(['payment', 'tip', 'settlement'])
-        ).group_by(SupplierLedger.supplier_id, func.lower(func.coalesce(SupplierLedger.reference_type, 'payment'))).all()
+            credit_kind.in_(['payment', 'tip', 'settlement'])
+        ).group_by(SupplierLedger.supplier_id, credit_kind).all()
 
         credit_total_rows = dict(db.session.query(
             SupplierLedger.supplier_id,

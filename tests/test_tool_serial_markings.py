@@ -13,7 +13,7 @@ os.environ.setdefault('HDC_ENV', 'test')
 os.environ.setdefault('HDC_SECRET_KEY', 'unit-test-secret')
 os.environ.setdefault('HDC_BOOTSTRAP_ADMIN_PASSWORD', 'Admin@1234')
 
-from hdc.app import create_app                                    # noqa: E402
+from qa_support import create_test_app                                    # noqa: E402
 from hdc.extensions import db                                     # noqa: E402
 from hdc.models.projects import Project                           # noqa: E402
 from hdc.models.tool_rental import (                              # noqa: E402
@@ -36,8 +36,8 @@ ADMIN_PASSWORD = os.environ['HDC_BOOTSTRAP_ADMIN_PASSWORD']
 class ToolSerialMarkingsTestCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='hdc-tool-serial-markings-')
-        self.app = create_app({
-            'HDC_DB_PATH': os.path.join(self.tmp, 'test.db'),
+        self.app = create_test_app({
+            
             'HDC_INSTANCE_DIR': self.tmp,
             'TESTING': True,
         })

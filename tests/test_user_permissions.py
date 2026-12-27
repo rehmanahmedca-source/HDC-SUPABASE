@@ -8,30 +8,31 @@ os.environ.setdefault('HDC_ENV', 'test')
 os.environ.setdefault('HDC_SECRET_KEY', 'unit-test-secret')
 os.environ.setdefault('HDC_BOOTSTRAP_ADMIN_PASSWORD', 'Admin@1234')
 
-from hdc.app import create_app
+from qa_support import create_test_app, establish_test_session
 from hdc.extensions import db
 from hdc.models.auth import ActivityLog, HDCUser, UserActivity
 from hdc.models.projects import Project, Stage
-from werkzeug.security import check_password_hash, generate_password_hash
+from hdc.services import supabase_auth
 
 
 class UserPermissionsTestCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='hdc-user-access-')
-        self.app = create_app({
-            'HDC_DB_PATH': os.path.join(self.tmp.name, 'test.db'),
+        self.app = create_test_app({
             'HDC_INSTANCE_DIR': self.tmp.name,
             'TESTING': True,
         })
         self.client = self.app.test_client()
         self.csrf = 'user-access-test-csrf'
+        self.staff_password = 'Staff#Password2026'
         with self.app.app_context():
             admin = HDCUser.query.filter_by(username='admin').one()
-            user = HDCUser(username='stage-supervisor', password_hash='unused', role='manager')
+            user = HDCUser(username='stage-supervisor', role='manager')
             first_project = Project(name='North House', project_code='NA-1')
             second_project = Project(name='South House', project_code='NA-2')
             db.session.add_all([user, first_project, second_project])
             db.session.flush()
+            supabase_auth.provision_user(user, self.staff_password)
             allowed = Stage(project_id=first_project.id, name='Foundation')
             denied = Stage(project_id=second_project.id, name='Roof')
             db.session.add_all([allowed, denied])
@@ -52,10 +53,7 @@ class UserPermissionsTestCase(unittest.TestCase):
             self.allowed_stage_id = allowed.id
             self.denied_stage_id = denied.id
             self.allowed_project_id = first_project.id
-        with self.client.session_transaction() as session:
-            session['_user_id'] = str(self.user_id)
-            session['_fresh'] = True
-            session['_csrf_token'] = self.csrf
+        establish_test_session(self.client, self.user_id, self.staff_password, self.csrf)
 
     def tearDown(self):
         with self.app.app_context():
@@ -64,10 +62,8 @@ class UserPermissionsTestCase(unittest.TestCase):
         self.tmp.cleanup()
 
     def _sign_in_as_admin(self):
-        with self.client.session_transaction() as session:
-            session['_user_id'] = str(self.admin_id)
-            session['_fresh'] = True
-            session['_csrf_token'] = self.csrf
+        establish_test_session(
+            self.client, self.admin_id, os.environ['HDC_BOOTSTRAP_ADMIN_PASSWORD'], self.csrf)
 
     def test_custom_page_read_is_enforced_and_write_is_separate(self):
         self.assertEqual(self.client.get('/hdc/stages').status_code, 200)
@@ -148,14 +144,13 @@ class UserPermissionsTestCase(unittest.TestCase):
         hub's "New Rental" action opens.
         """
         with self.app.app_context():
-            user = HDCUser(username='rental-operator', password_hash='unused', role='manager')
+            user = HDCUser(username='rental-operator', role='manager')
             db.session.add(user)
+            db.session.flush()
+            supabase_auth.provision_user(user, 'Rental#Password2026')
             db.session.commit()
             user_id = user.id
-        with self.client.session_transaction() as session:
-            session['_user_id'] = str(user_id)
-            session['_fresh'] = True
-            session['_csrf_token'] = self.csrf
+        establish_test_session(self.client, user_id, 'Rental#Password2026', self.csrf)
 
         response = self.client.get('/hdc/tool-rental')
         self.assertEqual(response.status_code, 200)
@@ -205,9 +200,7 @@ class UserPermissionsTestCase(unittest.TestCase):
         self.assertIn('id="createRentalForm"', failed_create.get_data(as_text=True))
 
     def test_admin_saves_page_grants_and_stage_scope(self):
-        with self.client.session_transaction() as session:
-            session['_user_id'] = str(self.admin_id)
-            session['_fresh'] = True
+        self._sign_in_as_admin()
         response = self.client.post('/hdc/users', data={
             '_csrf_token': self.csrf, 'action': 'configure_permissions',
             'user_id': str(self.user_id), 'custom_permissions': '1', 'role': 'staff',
@@ -225,34 +218,28 @@ class UserPermissionsTestCase(unittest.TestCase):
             self.assertEqual(json.loads(user.allowed_stage_ids_json), [self.allowed_stage_id])
             self.assertEqual(json.loads(user.write_stage_ids_json), [self.allowed_stage_id])
 
-    def test_admin_page_explains_password_viewing_and_recovery(self):
-        # Passwords used to be unviewable one-way hashes; administrators can now
-        # view them (encrypted copy, see tests/test_password_viewing.py). The
-        # reset flow from the previous change is still there for forgotten ones.
+    def test_admin_page_explains_supabase_password_management(self):
         self._sign_in_as_admin()
         response = self.client.get('/hdc/users')
         self.assertEqual(response.status_code, 200)
         body = response.get_data(as_text=True)
-        self.assertIn('Viewing passwords:', body)
-        self.assertIn('<th>Password</th>', body)
-        # This fixture account only has a hash, so it has nothing to show yet.
-        self.assertIn('Not saved yet', body)
-        self.assertNotIn('not viewable', body)
-        self.assertNotIn('passwords are stored as one-way hashes', body)
+        self.assertIn('Supabase Auth', body)
+        self.assertIn('Managed by Supabase Auth', body)
         self.assertIn('Password / reset', body)
         self.assertIn('Confirm new password', body)
+        self.assertIn('Passwords cannot be viewed or recovered', body)
+        self.assertNotIn('Viewing passwords:', body)
         self.assertIn('Suspend', body)
         self.assertIn('Active', body)
 
-    def test_admin_resets_password_with_confirmation_and_audit_redaction(self):
-        old_password = 'Old#Password2026'
+    def test_admin_resets_provider_password_with_confirmation_and_audit_redaction(self):
+        old_password = self.staff_password
         new_password = 'New#Password2026'
         with self.app.app_context():
             user = db.session.get(HDCUser, self.user_id)
-            user.password_hash = generate_password_hash(old_password)
-            db.session.commit()
-            old_hash = user.password_hash
             old_auth_version = user.auth_version
+            old_identity = user.supabase_id
+            old_email = user.auth_email
         self._sign_in_as_admin()
 
         mismatch = self.client.post('/hdc/users', data={
@@ -262,8 +249,8 @@ class UserPermissionsTestCase(unittest.TestCase):
         }, follow_redirects=True)
         self.assertIn('do not match', mismatch.get_data(as_text=True))
         with self.app.app_context():
-            user = db.session.get(HDCUser, self.user_id)
-            self.assertTrue(check_password_hash(user.password_hash, old_password))
+            grant = supabase_auth.sign_in(old_email, old_password)
+            self.assertEqual(grant['user']['id'], old_identity)
 
         response = self.client.post('/hdc/users', data={
             '_csrf_token': self.csrf, 'action': 'reset_password',
@@ -273,29 +260,30 @@ class UserPermissionsTestCase(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
         with self.app.app_context():
             user = db.session.get(HDCUser, self.user_id)
-            self.assertTrue(check_password_hash(user.password_hash, new_password))
-            self.assertFalse(check_password_hash(user.password_hash, old_password))
             self.assertEqual(user.auth_version, old_auth_version + 1)
-            new_hash = user.password_hash
+            self.assertEqual(user.supabase_id, old_identity)
+            grant = supabase_auth.sign_in(old_email, new_password)
+            self.assertEqual(grant['user']['id'], old_identity)
+            from hdc.services.supabase_client import SupabaseAPIError
+            with self.assertRaises(SupabaseAPIError):
+                supabase_auth.sign_in(old_email, old_password)
             change = (UserActivity.query
                       .filter_by(entity_type='hdc_user', entity_id=str(self.user_id), event_type='update')
                       .order_by(UserActivity.id.desc()).first())
             self.assertIsNotNone(change)
-            changed = json.loads(change.changed_fields)
-            self.assertEqual(changed['password_hash'], {'old': '[redacted]', 'new': '[redacted]'})
-            # The encrypted viewable copy is redacted for the same reason.
-            self.assertEqual(changed['password_vault'], {'old': '[redacted]', 'new': '[redacted]'})
-            self.assertNotIn(user.password_vault, change.changed_fields)
-            event = ActivityLog.query.filter_by(entity_type='user_account', entity_id=str(self.user_id)).order_by(ActivityLog.id.desc()).first()
+            self.assertNotIn(old_password, change.changed_fields)
+            self.assertNotIn(new_password, change.changed_fields)
+            event = ActivityLog.query.filter_by(
+                entity_type='user_account', entity_id=str(self.user_id)
+            ).order_by(ActivityLog.id.desc()).first()
             self.assertIsNotNone(event)
-            self.assertNotIn(old_hash, event.description)
-            self.assertNotIn(new_hash, event.description)
+            self.assertNotIn(old_password, event.description)
+            self.assertNotIn(new_password, event.description)
 
     def test_suspend_blocks_new_login_and_invalidates_existing_session(self):
-        password = 'Staff#Password2026'
+        password = self.staff_password
         with self.app.app_context():
             user = db.session.get(HDCUser, self.user_id)
-            user.password_hash = generate_password_hash(password)
             user.is_active = True
             user.permissions_json = None
             db.session.commit()
@@ -354,9 +342,7 @@ class UserPermissionsTestCase(unittest.TestCase):
             self.assertTrue(db.session.get(HDCUser, self.admin_id).is_active)
 
     def test_admin_can_open_the_permissions_editor(self):
-        with self.client.session_transaction() as session:
-            session['_user_id'] = str(self.admin_id)
-            session['_fresh'] = True
+        self._sign_in_as_admin()
         response = self.client.get('/hdc/users')
         self.assertEqual(response.status_code, 200)
         body = response.get_data(as_text=True)

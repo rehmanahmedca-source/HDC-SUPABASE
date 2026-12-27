@@ -438,12 +438,12 @@ def seed_demo(client, app):
                                            date=_pkt_today(), category='Misc',
                                            amount=2500.0, remarks='QA personal'))
         if StageDrawing.query.count() == 0:
-            from hdc.config import get_runtime_settings
-            folder = get_runtime_settings().stage_drawings_dir
-            os.makedirs(folder, exist_ok=True)
+            from hdc.services import supabase_storage
             stored = 'qa-drawing.pdf'
-            with open(os.path.join(folder, stored), 'wb') as handle:
-                handle.write(b'%PDF-1.4\n% QA placeholder\n')
+            supabase_storage.upload(
+                supabase_storage.bucket('drawings'), stored,
+                b'%PDF-1.4\n% QA placeholder\n',
+                content_type='application/pdf', upsert=False)
             db.session.add(StageDrawing(stage_id=sa1, original_name='QA drawing.pdf',
                                         stored_name=stored))
         db.session.commit()
@@ -688,13 +688,13 @@ def main():
         parser.error('unknown viewport(s): %s (known: %s)' % (', '.join(unknown), ', '.join(VIEWPORTS)))
 
     from werkzeug.serving import make_server
-    from hdc.app import create_app
+    from scripts._qa_postgres import create_app
     from hdc.extensions import db
 
     tmp = tempfile.mkdtemp(prefix='hdc-responsive-audit-')
     os.environ.update(HDC_ENV='test', HDC_SECRET_KEY='responsive-audit-only',
                       HDC_BOOTSTRAP_ADMIN_PASSWORD=ADMIN_PASSWORD,
-                      HDC_INSTANCE_DIR=tmp, HDC_DB_PATH=os.path.join(tmp, 'audit.db'))
+                      HDC_INSTANCE_DIR=tmp)
     app = create_app({'TESTING': True})
     started = time.time()
     with app.test_client() as client:

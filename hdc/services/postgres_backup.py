@@ -1,8 +1,7 @@
 """Postgres logical backup helpers used by the admin backup service.
 
-Supabase Postgres is not a SQLite file.  Logical custom-format dumps are the
-portable backup unit here; the surrounding ZIP/manifest format stays familiar
-to operators.  The PostgreSQL client tools must be installed on the app host
+Logical custom-format dumps are the portable backup unit here; the surrounding
+ZIP/manifest format stays familiar to operators.  The PostgreSQL client tools must be installed on the app host
 (or supplied by the deployment image).
 """
 

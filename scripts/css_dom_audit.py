@@ -19,13 +19,12 @@ from html.parser import HTMLParser
 os.environ.setdefault('HDC_ENV', 'test')
 os.environ.setdefault('HDC_SECRET_KEY', 'audit-only')
 os.environ.setdefault('HDC_BOOTSTRAP_ADMIN_PASSWORD', 'Admin@1234')
-# Defaults point at a throwaway database so the audit is safe to run anywhere;
-# set HDC_DB_PATH to audit a real (seeded) database instead.
+# The shared QA factory uses a disposable PostgreSQL database and provider
+# doubles, so the audit never touches a real database.
 os.environ.setdefault('HDC_INSTANCE_DIR', tempfile.gettempdir() + '/hdc_css_audit')
-os.environ.setdefault('HDC_DB_PATH', tempfile.gettempdir() + '/hdc_css_audit/audit.db')
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
-from hdc.app import create_app  # noqa: E402
+from scripts._qa_postgres import create_app  # noqa: E402
 
 NAME_RE = re.compile(
     r'(customer|supplier|vendor|party|worker|subcontractor|staff|employee|person|'

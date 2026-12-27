@@ -33,8 +33,8 @@ Apply::
 
     python3 scripts/backfill_owner_party_names.py --apply
 
-Run with the same environment as the web app (HDC_DB_PATH).  Take a copy of the
-database file first if you want a guaranteed way back.
+Run with the same Supabase Postgres environment as the web app.  Take a
+PostgreSQL backup first if you want a guaranteed way back.
 """
 
 import argparse
@@ -44,7 +44,6 @@ import sys
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from hdc.app import create_app                                     # noqa: E402
-from hdc.config import get_runtime_settings                        # noqa: E402
 from hdc.extensions import db                                      # noqa: E402
 from hdc.models.accounts import AccountTransaction                 # noqa: E402
 from hdc.models.projects import Project                            # noqa: E402
@@ -88,9 +87,8 @@ def main():
     args = parser.parse_args()
 
     app = create_app()
-    settings = get_runtime_settings()
     with app.app_context():
-        print(f"db_path : {settings.db_path}")
+        print('database : Supabase Postgres')
         changes = list(_planned_changes())
         print(f"rows to re-file: {len(changes)}")
         for txn, expected in changes[:50]:

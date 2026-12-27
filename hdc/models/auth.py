@@ -14,18 +14,10 @@ class HDCUser(UserMixin, db.Model):
     __tablename__ = 'hdc_user'
     id            = db.Column(db.Integer, primary_key=True)
     username      = db.Column(db.String(80), unique=True, nullable=False)
-    # Nullable because Supabase Auth owns passwords in full BaaS mode.  SQLite
-    # local mode continues to populate this one-way hash.
-    password_hash = db.Column(db.String(200), nullable=True)
-    # Supabase Auth identity (GoTrue UUID) and its login email.  These columns
-    # link the identity provider to the local authorization/permission row.
+    # Supabase Auth owns credentials.  These columns link the provider identity
+    # to the local authorization/permission row; no local password is stored.
     supabase_id = db.Column(db.String(36), unique=True, nullable=True)
     auth_email = db.Column(db.String(255), unique=True, nullable=True)
-    # Encrypted, administrator-viewable copy of the password (Fernet token; see
-    # hdc.services.password_vault). Login never reads it - it authenticates
-    # against password_hash only. NULL for passwords set before this column
-    # existed, or when the vault could not be used; never plain text.
-    password_vault = db.Column(db.Text, nullable=True)
     role          = db.Column(db.String(20), default='admin')   # admin/manager/accountant
     # Flask-Login honors this flag both when establishing and restoring a
     # session. Suspended users stay in the database (and keep their history)

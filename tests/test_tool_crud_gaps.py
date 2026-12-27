@@ -47,9 +47,8 @@ os.environ.setdefault('HDC_BOOTSTRAP_ADMIN_PASSWORD', 'Admin@1234')
 from flask import render_template                                # noqa: E402
 from flask_login import login_user                               # noqa: E402
 from sqlalchemy import event                                     # noqa: E402
-from werkzeug.security import generate_password_hash             # noqa: E402
 
-from hdc.app import create_app                                    # noqa: E402
+from qa_support import create_test_app                                    # noqa: E402
 from hdc.core.admin import _WIPE_TARGETS, _wipe_selected_targets  # noqa: E402
 from hdc.extensions import db                                     # noqa: E402
 from hdc.models.accounts import Account, AccountTransaction       # noqa: E402
@@ -95,8 +94,7 @@ class ToolCrudGapTestCase(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='hdc-tool-crud-test-')
-        self.db_path = os.path.join(self.tmp, 'test.db')
-        self.app = create_app({'HDC_DB_PATH': self.db_path,
+        self.app = create_test_app({
                                'HDC_INSTANCE_DIR': self.tmp})
         self.ctx = self.app.app_context()
         self.ctx.push()
@@ -686,10 +684,7 @@ class ToolCrudGapTestCase(unittest.TestCase):
         `may_access_path` is the very gate the routes enforce, so "no link the
         gate would refuse" is the same statement as "no 403 dead end".
         """
-        user = HDCUser(username='invuser', role='staff',
-                       password_hash=generate_password_hash('Inv@1234'),
-                       permissions_json=json.dumps({
-                           'tool_inventory': {'read': True, 'write': True}}))
+        user = HDCUser(username='invuser', role='staff', permissions_json=json.dumps({'tool_inventory': {'read': True, 'write': True}}), supabase_id='test-invuser', auth_email='invuser@hdc.test')
         db.session.add(user)
         db.session.commit()
         self._make_tool('T-NAV', 'Nav tool', 3)
@@ -714,8 +709,7 @@ class ToolCrudGapTestCase(unittest.TestCase):
 
         # A manager on role defaults keeps the reading tabs it may open — the
         # old role-based nav hid Tracking / Reports / Glance / Serials from it.
-        manager = HDCUser(username='mgr', role='manager',
-                          password_hash=generate_password_hash('Mgr@1234'))
+        manager = HDCUser(username='mgr', role='manager', supabase_id='test-mgr', auth_email='mgr@hdc.test')
         db.session.add(manager)
         db.session.commit()
         with self.app.test_request_context('/hdc/tool-rental/dashboard'):
@@ -745,10 +739,7 @@ class ToolCrudGapTestCase(unittest.TestCase):
         db.session.commit()
         self._create_rental([(tool, 2, 100)], project=self.site)
 
-        scoped = HDCUser(username='scoped', role='manager',
-                         password_hash=generate_password_hash('Scope@1234'),
-                         stage_scope_enabled=True,
-                         allowed_stage_ids_json=json.dumps([stage.id + 999]))
+        scoped = HDCUser(username='scoped', role='manager', stage_scope_enabled=True, allowed_stage_ids_json=json.dumps([stage.id + 999]), supabase_id='test-scoped', auth_email='scoped@hdc.test')
         admin = HDCUser.query.filter_by(username='admin').one()
         db.session.add(scoped)
         db.session.commit()

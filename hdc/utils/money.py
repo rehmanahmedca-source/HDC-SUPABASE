@@ -1,9 +1,8 @@
 """Exact money helpers for the Accounts / Cash Flow layer.
 
-SQLite has no native fixed-point decimal type, and HDC stores amounts in
-``FLOAT`` columns (herited from the original monolith).  Binary floats cannot
-represent paisa exactly, so a long ledger accumulates rounding error and two
-reports that sum the same rows can disagree by a rupee.
+HDC retains ``FLOAT`` columns from the original monolith for its UI surface.
+Binary floats cannot represent paisa exactly, so a long ledger accumulates
+rounding error and reports can disagree by a rupee.
 
 The fix used here (ported from the AMS accounts model) is a **minor-unit
 mirror**: every money column gets an integer ``*_minor`` twin holding paisa,

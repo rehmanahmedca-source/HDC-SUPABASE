@@ -30,13 +30,13 @@ os.environ.setdefault('HDC_ENV', 'test')
 os.environ.setdefault('HDC_SECRET_KEY', 'healthz-test')
 os.environ.setdefault('HDC_BOOTSTRAP_ADMIN_PASSWORD', 'Admin@1234')
 
-from hdc.app import create_app  # noqa: E402
+from qa_support import create_test_app  # noqa: E402
 
 
 class HealthzTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.app = create_app({'TESTING': True})
+        cls.app = create_test_app({'TESTING': True})
 
     def setUp(self):
         self.client = self.app.test_client()

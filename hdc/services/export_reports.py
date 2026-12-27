@@ -96,10 +96,10 @@ def get_supplier_ledger_chronological(supplier_id):
         is_pay = (e.entry_type or '').lower() in ('payment', 'credit')
         amt = float(e.amount or 0)
         items.append({
-            'date': e.date,
+            'date': e.created_at.date() if e.created_at else None,
             'sort_id': e.id,
             'type': (e.entry_type or 'Entry').title(),
-            'description': e.notes or e.entry_type or '',
+            'description': e.note or e.entry_type or '',
             'debit': 0.0 if is_pay else amt,
             'credit': amt if is_pay else 0.0,
         })
@@ -134,7 +134,7 @@ def get_subcontractor_ledger_chronological(sub_id):
         {
             'date': e.created_at.strftime('%Y-%m-%d') if e.created_at else '',
             'type': (e.event_type or 'event').replace('_', ' ').title(),
-            'description': e.description or e.notes or '',
+            'description': e.notes or '',
             'amount': float(e.amount or 0),
         }
         for e in events

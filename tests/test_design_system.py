@@ -32,7 +32,7 @@ os.environ.setdefault('HDC_ENV', 'test')
 os.environ.setdefault('HDC_SECRET_KEY', 'design-system-test')
 os.environ.setdefault('HDC_BOOTSTRAP_ADMIN_PASSWORD', 'Admin@1234')
 
-from hdc.app import create_app  # noqa: E402
+from qa_support import create_test_app, establish_test_session  # noqa: E402
 from hdc.models.auth import HDCUser  # noqa: E402
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -44,16 +44,14 @@ BASE_HTML = os.path.join(BASE_DIR, 'templates', 'hdc', 'shared', 'base.html')
 class DesignSystemTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.app = create_app({'TESTING': True})
+        cls.app = create_test_app({'TESTING': True})
 
     def setUp(self):
         self.ctx = self.app.app_context()
         self.ctx.push()
         self.client = self.app.test_client()
         admin = HDCUser.query.filter_by(username='admin').one()
-        with self.client.session_transaction() as session:
-            session['_user_id'] = str(admin.id)
-            session['_fresh'] = True
+        establish_test_session(self.client, admin.id)
 
     def tearDown(self):
         self.ctx.pop()

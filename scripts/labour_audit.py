@@ -15,13 +15,12 @@ not).  Any drift between those four sources is invisible on screen but shows up
 as over-paid workers, resurrected tips, or wages that silently vanish.
 
 This script re-derives every figure from the tables and reports the drift.
-It opens the database with SQLite's ``mode=ro`` URI, so it can never write to
-(or lock) a production database -- it is safe to run against the live file.
+It reads through a SQLAlchemy PostgreSQL connection and executes no writes,
+so it is safe to run against the configured Supabase database.
 
 Usage:
-    python3 scripts/labour_audit.py --db /path/to/hdc_erp.db
-    python3 scripts/labour_audit.py --db hdc_instance/hdc_erp.db --json audit.json
-    python3 scripts/labour_audit.py --db ... --csv findings.csv --top 25
+    python3 scripts/labour_audit.py --database-url "$SUPABASE_DB_URL"
+    python3 scripts/labour_audit.py --json audit.json --csv findings.csv --top 25
 
 Exit status is 1 when any CRITICAL/HIGH finding is present (use
 ``--exit-zero`` to always return 0, e.g. from a report-only cron job).
@@ -34,9 +33,15 @@ import csv
 import json
 import os
 import re
-import sqlite3
 import sys
 from collections import defaultdict
+
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.exc import SQLAlchemyError
+
+# Allow running as ``python scripts/labour_audit.py`` from any directory:
+# the ``hdc`` package lives at the repository root, not on sys.path yet.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 SEVERITIES = ('CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO')
 
@@ -51,36 +56,42 @@ PAYROLL_RUN_RE = re.compile(r'Payroll run #(\d+)\s')
 
 
 # --------------------------------------------------------------------------
-# database access (read-only)
+# database access (read-only PostgreSQL)
 # --------------------------------------------------------------------------
-def open_db(path):
-    """Open ``path`` read-only; raise a friendly error if it is not a DB."""
-    if not os.path.exists(path):
-        raise SystemExit(f'Database not found: {path}')
-    uri = f'file:{os.path.abspath(path)}?mode=ro'
-    conn = sqlite3.connect(uri, uri=True)
-    conn.row_factory = sqlite3.Row
-    return conn
+def open_db(database_url=None):
+    """Open the configured Supabase Postgres database without bootstrapping."""
+    from hdc.config import normalize_database_url, supabase_database_url
+
+    raw_url = (database_url or supabase_database_url() or '').strip()
+    if not raw_url:
+        raise SystemExit('Set SUPABASE_DB_URL or pass --database-url.')
+    uri = normalize_database_url(raw_url)
+    engine = create_engine(uri, pool_pre_ping=True)
+    # The audit issues SELECT statements only and closes the connection on
+    # completion.  The engine is disposed by run_audit after the connection.
+    connection = engine.connect()
+    return connection.execution_options(postgresql_readonly=True)
 
 
 def columns(conn, table):
     try:
-        return {r['name'] for r in conn.execute(f'PRAGMA table_info({table})')}
-    except sqlite3.DatabaseError:
+        return {column['name'] for column in inspect(conn).get_columns(table)}
+    except SQLAlchemyError:
         return set()
 
 
 def table_exists(conn, table):
-    row = conn.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name=?", (table,)
-    ).fetchone()
-    return row is not None
+    try:
+        return inspect(conn).has_table(table)
+    except SQLAlchemyError:
+        return False
 
 
 def rows(conn, sql, params=()):
     try:
-        return [dict(r) for r in conn.execute(sql, params)]
-    except sqlite3.DatabaseError:
+        result = conn.execute(text(sql), params or {})
+        return [dict(row) for row in result.mappings()]
+    except SQLAlchemyError:
         return []
 
 
@@ -1172,8 +1183,8 @@ ALL_CHECKS = (
 )
 
 
-def run_audit(db_path):
-    conn = open_db(db_path)
+def run_audit(database_url=None):
+    conn = open_db(database_url)
     try:
         d = load(conn)
         findings = []
@@ -1186,7 +1197,9 @@ def run_audit(db_path):
                     f'{fn.__name__} raised {type(exc).__name__}: {exc}'))
         return d, findings
     finally:
+        engine = conn.engine
         conn.close()
+        engine.dispose()
 
 
 def print_report(d, findings, top, show_info=True):
@@ -1241,8 +1254,8 @@ def print_report(d, findings, top, show_info=True):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--db', default=os.environ.get('HDC_DB_PATH'),
-                    help='path to the HDC SQLite database (read-only)')
+    ap.add_argument('--database-url', default=os.environ.get('SUPABASE_DB_URL'),
+                    help='Supabase Postgres URL (read-only audit)')
     ap.add_argument('--json', dest='json_path', help='write findings as JSON')
     ap.add_argument('--csv', dest='csv_path', help='write findings as CSV')
     ap.add_argument('--top', type=int, default=10,
@@ -1251,15 +1264,15 @@ def main(argv=None):
                     help='always exit 0 (report-only mode)')
     args = ap.parse_args(argv)
 
-    if not args.db:
-        ap.error('--db is required (or set HDC_DB_PATH)')
+    if not args.database_url:
+        ap.error('--database-url is required (or set SUPABASE_DB_URL)')
 
-    d, findings = run_audit(args.db)
+    d, findings = run_audit(args.database_url)
     findings = print_report(d, findings, args.top)
 
     if args.json_path:
         with open(args.json_path, 'w', encoding='utf-8') as fh:
-            json.dump({'database': os.path.abspath(args.db),
+            json.dump({'database': 'Supabase Postgres',
                        'findings': findings}, fh, indent=2)
         print(f'JSON written to {args.json_path}')
     if args.csv_path:

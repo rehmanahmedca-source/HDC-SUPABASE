@@ -8,8 +8,6 @@ import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
-os.environ.setdefault('HDC_INSTANCE_DIR', '/home/user/HDC-MAIN/hdc_instance')
-
 from datetime import date, timedelta
 
 from hdc.app import create_app

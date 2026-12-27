@@ -29,7 +29,7 @@ os.environ.setdefault('HDC_ENV', 'test')
 os.environ.setdefault('HDC_SECRET_KEY', 'unit-test-secret')
 os.environ.setdefault('HDC_BOOTSTRAP_ADMIN_PASSWORD', 'Admin@1234')
 
-from hdc.app import create_app                                      # noqa: E402
+from qa_support import create_test_app                                      # noqa: E402
 from hdc.extensions import db                                       # noqa: E402
 from hdc.models.accounts import AccountTransaction                  # noqa: E402
 from hdc.models.cashflow import CashFlowParty                       # noqa: E402
@@ -45,7 +45,7 @@ ADMIN_PASSWORD = os.environ['HDC_BOOTSTRAP_ADMIN_PASSWORD']
 class IntegrationFlowFixesTestCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='hdc-flow-fixes-')
-        self.app = create_app({'HDC_DB_PATH': os.path.join(self.tmp, 'test.db'),
+        self.app = create_test_app({
                                'HDC_INSTANCE_DIR': self.tmp,
                                'TESTING': True})
         self.client = self.app.test_client()
@@ -150,12 +150,14 @@ class IntegrationFlowFixesTestCase(unittest.TestCase):
 
     # F9 ---------------------------------------------------------------------
     def _login_as(self, username, role):
-        from werkzeug.security import generate_password_hash
         from hdc.models.auth import HDCUser
+        from hdc.services import supabase_auth
         with self.app.app_context():
             if not HDCUser.query.filter_by(username=username).first():
-                db.session.add(HDCUser(username=username, role=role,
-                                       password_hash=generate_password_hash('Staff@1234')))
+                user = HDCUser(username=username, role=role)
+                db.session.add(user)
+                db.session.flush()
+                supabase_auth.provision_user(user, 'Staff@1234')
                 db.session.commit()
         # Fresh client: a GET to /hdc/logout does not end the session, so
         # reusing self.client would keep the admin session (a false pass).

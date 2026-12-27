@@ -10,15 +10,13 @@ Moved verbatim from hdc_erp.py; each handler keeps its
 original @app.route decorator and endpoint name.
 """
 
-import os
 from uuid import uuid4
 
-from flask import abort, current_app, flash, jsonify, redirect, render_template, request, send_file, url_for
+from flask import abort, current_app, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 from sqlalchemy import func
 from werkzeug.utils import secure_filename
 
-from hdc.config import get_runtime_settings
 from hdc.extensions import _money_only, _money_write_required, db
 from hdc.models.accounts import Account, OwnerPayment
 from hdc.models.cashflow import CashFlowParty
@@ -26,8 +24,7 @@ from hdc.models.materials import Material, SupplierSite
 from hdc.models.projects import Project, Stage, StageDefinition, StageDrawing, StageRateHistory
 from hdc.models.subcontract import Subcontractor
 from hdc.models.workforce import TimeEntry, Worker
-from hdc.services import supabase_storage
-from hdc.services.drawings import drawing_path, drawing_signed_url, remove_drawing, save_drawing
+from hdc.services.drawings import drawing_signed_url, remove_drawing, save_drawing
 from hdc.services.accounts import _ACCOUNT_COMPANY_TYPES, _accounts_post_owner_receipt, _accounts_set_void_by_source
 from .stages import drawing_return_url
 from hdc.services.aggregation import _apply_aggregated_project_costs, _apply_aggregated_stage_costs, _running_projects_receivable_rows
@@ -44,7 +41,7 @@ from hdc.services.reporting import _build_stage_event_ledger
 from hdc.services.subcontract import _log_subcontract_event, assign_subcontractors_from_form, selected_subcontractor_ids
 from hdc.services.timekeeping import _has_recent_duplicate
 from hdc.utils.dates import _pkt_now_naive, _pkt_today
-from hdc.utils.sqlite import begin_sqlite_write, incoming_foreign_key_reference
+from hdc.utils.database import begin_write, incoming_foreign_key_reference
 from hdc.utils.format import _activity_at_for, _amount_to_words, _flt, _is_pdf_upload, _parse_date
 
 def _link_client_party(project, client_name, *, party_id=None, phone=None):
@@ -138,18 +135,12 @@ def register(app):
         @login_required
         def hdc_stage_drawing_view(did):
             d = StageDrawing.query.get_or_404(did)
-            if supabase_storage.storage_enabled():
-                try:
-                    return redirect(drawing_signed_url(d.stored_name))
-                except Exception as ex:
-                    current_app.logger.warning('Could not sign stage drawing: %s', ex)
-                    flash('Drawing file is not available in Supabase Storage.', 'danger')
-                    return redirect(drawing_return_url(d))
-            path = drawing_path(d.stored_name)
-            if not os.path.exists(path):
-                flash('Drawing file not found on disk.', 'danger')
+            try:
+                return redirect(drawing_signed_url(d.stored_name))
+            except Exception as ex:
+                current_app.logger.warning('Could not sign stage drawing: %s', ex)
+                flash('Drawing file is not available in Supabase Storage.', 'danger')
                 return redirect(drawing_return_url(d))
-            return send_file(path, mimetype='application/pdf', as_attachment=False, download_name=d.original_name)
 
         @app.route('/hdc/stage/drawing/<int:did>/delete', methods=['POST'])
         @_money_write_required()

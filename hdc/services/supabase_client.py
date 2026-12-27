@@ -1,10 +1,9 @@
 """Small, dependency-free client for Supabase Auth and Storage HTTP APIs.
 
-The application already uses SQLAlchemy for Postgres.  Auth and Storage are
-kept behind this module so they can be tested with a fake transport and so the
-SQLite development installation does not need to import an SDK or make network
-calls.  Service-role credentials are read only from the server environment;
-they are never rendered into templates or browser JavaScript.
+The application uses SQLAlchemy for Postgres.  Auth and Storage are kept
+behind this module so they can be tested with a fake transport.  Service-role
+credentials are read only from server configuration and are never rendered into
+templates or browser JavaScript.
 """
 
 from __future__ import annotations
@@ -14,6 +13,8 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urljoin
 from urllib.request import Request, urlopen
+
+from flask import current_app, has_app_context
 
 from hdc.config import _env_first
 
@@ -42,14 +43,22 @@ class SupabaseClient:
 
     def __init__(self, project_url=None, anon_key=None, service_role_key=None,
                  timeout=None, opener=None):
-        self.project_url = (project_url or _env_first(
-            'SUPABASE_URL', 'SUPABASE_PROJECT_URL')).rstrip('/')
-        self.anon_key = (anon_key if anon_key is not None else _env_first(
-            'SUPABASE_ANON_KEY', 'SUPABASE_ANON_KEY'))
-        self.service_role_key = (service_role_key if service_role_key is not None else _env_first(
-            'SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_SERVICE_KEY'))
-        self.timeout = float(timeout or _env_first(
-            'SUPABASE_HTTP_TIMEOUT', default='20') or 20)
+        def setting(explicit, *names):
+            if explicit is not None:
+                return explicit
+            if has_app_context():
+                for name in names:
+                    value = current_app.config.get(name)
+                    if value is not None and str(value).strip():
+                        return str(value).strip()
+            return _env_first(*names)
+
+        self.project_url = str(setting(
+            project_url, 'SUPABASE_URL', 'SUPABASE_PROJECT_URL') or '').rstrip('/')
+        self.anon_key = setting(anon_key, 'SUPABASE_ANON_KEY')
+        self.service_role_key = setting(
+            service_role_key, 'SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_SERVICE_KEY')
+        self.timeout = float(setting(timeout, 'SUPABASE_HTTP_TIMEOUT') or 20)
         self.opener = opener or urlopen
 
     def require_url(self):

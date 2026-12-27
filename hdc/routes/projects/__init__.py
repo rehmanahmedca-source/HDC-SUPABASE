@@ -77,8 +77,8 @@ from hdc.services.timekeeping import (  # noqa: F401
 from hdc.utils.dates import (  # noqa: F401
     _pkt_now_naive, _pkt_today,
 )
-from hdc.utils.sqlite import (  # noqa: F401
-    begin_sqlite_write, incoming_foreign_key_reference,
+from hdc.utils.database import (  # noqa: F401
+    begin_write, incoming_foreign_key_reference,
 )
 from hdc.utils.format import (  # noqa: F401
     _activity_at_for, _amount_to_words, _flt, _is_pdf_upload, _parse_date,

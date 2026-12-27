@@ -4,6 +4,7 @@ See MODULARIZATION_PLAN.md for the module map.
 """
 
 import json
+import re
 from contextlib import contextmanager
 from datetime import date, datetime
 
@@ -43,11 +44,6 @@ _AUDIT_INTERNAL_ROW_RULES = {
 _AUDIT_NOISY_UPDATE_FIELDS = {
     'hdc_time_entry': {'attendance_id', 'check_in', 'check_out', 'overtime', 'wage_calculated', 'activity_at'}
 }
-
-# Columns whose values must never be copied into the audit log, not even in
-# truncated form: the login hash and the encrypted administrator-viewable copy.
-_AUDIT_REDACTED_FIELDS = frozenset({'password_hash', 'password_vault'})
-
 
 @contextmanager
 def _audit_paused():
@@ -94,6 +90,37 @@ def _audit_repr(v):
     return txt
 
 
+_SENSITIVE_AUDIT_KEY = re.compile(
+    r'(^|_)(password|passwd|secret|token|api_?key|authorization)(_|$)', re.IGNORECASE)
+
+
+def _redact_sensitive_audit_data(value, key=''):
+    """Recursively remove credentials from audit payloads.
+
+    Change maps commonly nest old/new values, so redact those leaves rather
+    than discarding the useful shape of the change record.
+    """
+    if isinstance(value, dict):
+        redacted = {}
+        for child_key, child_value in value.items():
+            if _SENSITIVE_AUDIT_KEY.search(str(child_key)):
+                if (isinstance(child_value, dict) and
+                        set(child_value).issubset({'old', 'new'})):
+                    redacted[child_key] = {
+                        part: '[redacted]' for part in child_value
+                    }
+                else:
+                    redacted[child_key] = '[redacted]'
+            else:
+                redacted[child_key] = _redact_sensitive_audit_data(child_value, child_key)
+        return redacted
+    if isinstance(value, (list, tuple)):
+        return [_redact_sensitive_audit_data(item, key) for item in value]
+    if key and _SENSITIVE_AUDIT_KEY.search(str(key)):
+        return '[redacted]'
+    return value
+
+
 def _audit_entity_id(obj):
     val = getattr(obj, 'id', None)
     if val is None:
@@ -116,18 +143,10 @@ def _audit_change_map(obj):
                 continue
             old_val = hist.deleted[0] if hist.deleted else None
             new_val = hist.added[0] if hist.added else getattr(obj, key, None)
-            # Password hashes must never be copied into an audit log. They
-            # are not usable as the user's password, but leaking them would
-            # still enable offline guessing and extend their lifetime. The
-            # same goes for the encrypted viewable copy: it is only as safe
-            # as the key, and the log is a second place it must not live.
-            if key in _AUDIT_REDACTED_FIELDS:
-                changed[key] = {'old': '[redacted]', 'new': '[redacted]'}
-            else:
-                changed[key] = {'old': _audit_repr(old_val), 'new': _audit_repr(new_val)}
+            changed[key] = {'old': _audit_repr(old_val), 'new': _audit_repr(new_val)}
     except Exception:
         return {}
-    return changed
+    return _redact_sensitive_audit_data(changed)
 
 
 def _audit_summary(event_type, entity_type, entity_id, changed=None):
@@ -287,14 +306,15 @@ def _record_user_activity(event_type, entity_type, entity_id='', summary='', cha
         return None
     try:
         uid, uname = _audit_actor_snapshot()
+        safe_changed = _redact_sensitive_audit_data(changed or {})
         row = UserActivity(
             user_id=uid,
             username=uname or 'system',
             event_type=str(event_type or 'system')[:20],
             entity_type=str(entity_type or 'unknown')[:80],
             entity_id=str(entity_id or '')[:80],
-            changed_fields=json.dumps(changed or {}, ensure_ascii=False),
-            summary=(summary or _audit_summary(event_type, entity_type, entity_id, changed))[:500],
+            changed_fields=json.dumps(safe_changed, ensure_ascii=False),
+            summary=(summary or _audit_summary(event_type, entity_type, entity_id, safe_changed))[:500],
             request_path=_audit_path()[:255]
         )
         db.session.info['_audit_skip'] = True
@@ -332,13 +352,14 @@ def _capture_user_activity_after_flush(session_obj, flush_context):
         if _audit_is_noise_event(event_type, entity_type, changed, obj):
             return
         summary_txt, payload = _audit_custom_summary_payload(obj, event_type, changed)
+        safe_payload = _redact_sensitive_audit_data(payload or changed)
         row = UserActivity(
             user_id=uid,
             username=(uname or 'system')[:80],
             event_type=event_type,
             entity_type=entity_type[:80],
             entity_id=entity_id[:80],
-            changed_fields=json.dumps(payload or changed, ensure_ascii=False),
+            changed_fields=json.dumps(safe_payload, ensure_ascii=False),
             summary=(summary_txt or _audit_summary(event_type, entity_type, entity_id, changed))[:500],
             request_path=path[:255]
         )

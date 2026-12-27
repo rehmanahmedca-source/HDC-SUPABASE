@@ -7,10 +7,11 @@ unified double-entry-ish accounts, Purchase V2 (supplier → PO → delivery →
 stage-scoped usage), payroll, subcontractors, office/personal management,
 estimation engine, reports and backups.
 
-Stack: **Flask 3 + Flask-Login + Flask-SQLAlchemy + SQLite (WAL) + openpyxl**,
-served by gunicorn (`wsgi:app`). Optional full Supabase mode uses Postgres,
-Storage, and Supabase Auth while retaining SQLite for local development; see
-[`SUPABASE.md`](SUPABASE.md) for setup, generated SQL, and migration steps.
+Stack: **Flask 3 + Flask-Login + Flask-SQLAlchemy + Supabase Postgres +
+openpyxl**, served by gunicorn (`wsgi:app`). The app is Supabase-only:
+business data lives in Supabase Postgres, identity in Supabase Auth, and
+drawings/tool photos/backups in private Supabase Storage buckets; see
+[`SUPABASE.md`](SUPABASE.md) for setup and the generated SQL.
 
 > This repo was converted from a 20,101-line single-file app into a modular
 > monolith with zero behaviour change. Read
@@ -313,69 +314,56 @@ coverage is in `tests/test_money_permissions.py`:
 .venv/bin/python -m unittest discover -s tests -p 'test_money_permissions.py' -v
 ```
 
-## Viewing user passwords
+## Passwords and Supabase Auth
 
-Administrators can see any account's current password on **User Management**
-(`/hdc/users`, the eye button in the *Password* column). That is a deliberate
-convenience trade-off, so it is built to keep the risk small:
+Passwords are owned by Supabase Auth (GoTrue). The app never stores a password
+hash or a reversible copy in Postgres: `hdc_user` holds only the linked
+`supabase_id`, `auth_email`, role and permission columns. Login, refresh and
+logout go through the Auth HTTPS API, and Flask-Login sessions are validated
+against the provider on every request; there is no local-login fallback.
 
-- **Login is unchanged.** It checks the one-way `password_hash`. The viewable
-  copy (`hdc_user.password_vault`) is a separate *encrypted* token (Fernet, from
-  the `cryptography` package) that only the admin reveal route decrypts. The key
-  is `HDC_PASSWORD_VAULT_KEY`, or - when that is unset - derived from
-  `HDC_SECRET_KEY`, so a copy of the database or a backup does not reveal any
-  password on its own.
-- **Admins only**, through `POST /hdc/users/<id>/password` with a CSRF token; the
-  response is `no-store`. The page never contains a password: it is fetched on
-  click and hides again after 30 seconds.
-- **Every view is logged** in the Event Recorder (filter *Event type -> View*):
-  who looked at whose account, never the password itself.
-- **Existing passwords cannot be recovered.** They were saved only as one-way
-  hashes, so accounts created before this feature show *Not saved yet* until an
-  admin sets a new password once (*Password / reset*). Passwords set by the app
-  from now on - new user, reset, first admin, `scripts/reset_admin_password.py` -
-  are viewable. A copy is only shown while it still matches the account's
-  current hash, so a stale password is never displayed.
-- **Missing library or key.** Without the `cryptography` package or a key the
-  site keeps working (logins, creating users, resets) and the page says why
-  viewing is off. Install with `pip install -r requirements.txt`; the deploy
-  webhook only pulls and reloads (see `helpbook.txt` section 1).
-- **Rotating the key** (or `HDC_SECRET_KEY` when no dedicated key is set) makes
-  the saved copies unreadable. Logins are unaffected, and an account is viewable
-  again once its password is set again.
-
-Anyone with admin access can see every password, so keep admin accounts to
-people you trust. Tests: `tests/test_password_viewing.py`.
+Administrators manage accounts from **User Management** (`/hdc/users`): creating
+a user provisions its Auth identity, and resetting a password updates it through
+the Admin API. Nobody - including administrators - can view an existing
+password. The first administrator is provisioned at bootstrap from
+`HDC_BOOTSTRAP_ADMIN_USERNAME` / `HDC_BOOTSTRAP_ADMIN_PASSWORD`; see
+`scripts/reset_admin_password.py` to repair a lost bootstrap login.
 
 ## Run
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+cp .env.example .env   # then fill in the Supabase values
 
-# development (fresh scratch DB so bootstrap never touches real data)
-HDC_DB_PATH=/tmp/hdc_dev.db HDC_INSTANCE_DIR=/tmp/hdc_dev_inst \
-  .venv/bin/python hdc_erp.py        # 0.0.0.0:$PORT (5000) -> /hdc/login
-
-# production (gunicorn; terminate HTTPS at the reverse proxy)
-HDC_ENV=prod \
+# development (point SUPABASE_DB_URL at a disposable Supabase branch/project)
+HDC_ENV=dev \
 HDC_SECRET_KEY='<strong-random>' \
 HDC_BOOTSTRAP_ADMIN_USERNAME='admin' \
 HDC_BOOTSTRAP_ADMIN_PASSWORD='<strong-random-password>' \
-HDC_DB_PATH=/srv/hdc/hdc_instance/hdc_erp.db \
+SUPABASE_DB_URL='postgresql://...' SUPABASE_URL='https://<project>.supabase.co' \
+SUPABASE_ANON_KEY='...' SUPABASE_SERVICE_ROLE_KEY='...' \
+  .venv/bin/python hdc_erp.py        # 0.0.0.0:$PORT (5000) -> /hdc/login
+
+# production (gunicorn; terminate HTTPS at the reverse proxy;
+# pg_dump/pg_restore must be installed for backup/restore)
+HDC_ENV=prod HDC_SECRET_KEY='...' SUPABASE_DB_URL='postgresql://...' \
+SUPABASE_URL='https://<project>.supabase.co' SUPABASE_ANON_KEY='...' \
+SUPABASE_SERVICE_ROLE_KEY='...' \
   gunicorn 'wsgi:app' --bind 0.0.0.0:5000 --workers 2
 ```
 
-Production refuses to start without `HDC_SECRET_KEY`, and refuses to create
-its first admin without `HDC_BOOTSTRAP_ADMIN_PASSWORD`. The development-only
-fallback admin password is not used when `HDC_ENV=prod`.
+Production refuses to start without `HDC_SECRET_KEY`, a Supabase Postgres URL,
+or the Auth/Storage API keys, and refuses to create its first admin without
+`HDC_BOOTSTRAP_ADMIN_PASSWORD`.
 
-Config is environment-driven: `HDC_ENV`, `HDC_DB_PATH`, `HDC_INSTANCE_DIR`,
-`HDC_SECRET_KEY`, `HDC_BOOTSTRAP_ADMIN_USERNAME`,
-`HDC_BOOTSTRAP_ADMIN_PASSWORD`, `HDC_DEFAULT_ADMIN_PASSWORD` (development
-only), `HDC_PASSWORD_VAULT_KEY` (optional, see *Viewing user passwords*), `PORT`,
-plus an optional `.env` file for local development. Session cookies are HttpOnly,
-SameSite=Lax, and Secure in production. Never commit a real database or
-backup archive (see `.gitignore`).
+Config is environment-driven: `HDC_ENV`, `HDC_SECRET_KEY`,
+`HDC_BOOTSTRAP_ADMIN_USERNAME`, `HDC_BOOTSTRAP_ADMIN_PASSWORD`, `SUPABASE_DB_URL`
+(or `SUPABASE_DATABASE_URL`), `SUPABASE_URL`, `SUPABASE_ANON_KEY`,
+`SUPABASE_SERVICE_ROLE_KEY`, optional bucket overrides, `HDC_INSTANCE_DIR`
+(scratch space for temporary backup/restore processing only), `PORT`, plus an
+optional `.env` file. Session cookies are HttpOnly, SameSite=Lax, and Secure in
+production. Never commit real credentials, a database dump, or a backup archive
+(see `.gitignore`).
 
 ## Test
 
@@ -383,19 +371,17 @@ backup archive (see `.gitignore`).
 .venv/bin/python scripts/check_layers.py   # layering rules + acyclic imports
 .venv/bin/python -m compileall -q hdc hdc_erp.py wsgi.py
 
-# Differential checks require an external copy of the pre-split app:
-.venv/bin/python scripts/parity_check.py --baseline /path/to/legacy-copy
-.venv/bin/python tests/smoke_test.py --baseline /path/to/legacy-copy
+# Fresh-database smoke flow on disposable PostgreSQL:
+.venv/bin/python tests/smoke_worker.py . /tmp/hdc-smoke-instance /tmp/hdc-smoke.json
 ```
 
 The full suite (deploy hook, database guard, labour fixes, traceability):
 `.venv/bin/python -m unittest discover -s tests -p 'test_*.py'`.
 
-The differential harness boots the legacy baseline and new package side by
-side (fresh scratch DBs), logs in, GETs ~90 pages/APIs, writes a project →
-stage → worker → expense → time-entry → supplier → material → account flow,
-and diffs every status code and table count. The baseline is intentionally
-not shipped in this repository because it included a live database archive.
+The smoke worker boots the app against disposable PostgreSQL/Supabase test
+doubles, logs in, GETs ~90 pages/APIs, and writes a project → stage → worker →
+expense → time-entry → supplier → material → account flow, recording every
+status code and table count as JSON.
 
 ## Working with modules
 

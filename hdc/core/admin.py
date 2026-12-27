@@ -5,9 +5,7 @@ See MODULARIZATION_PLAN.md for the module map.
 
 import os
 import shutil
-import sqlite3
 import tempfile
-from pathlib import Path
 
 from flask import current_app
 from sqlalchemy import text
@@ -19,9 +17,7 @@ from hdc.models.workforce import TimeEntry
 from hdc.services import supabase_storage
 from hdc.services.audit import _audit_paused
 from hdc.services.backups import (
-    BACKUP_DB_ARCNAME,
     BACKUP_PG_ARCNAME,
-    BACKUP_ESTIMATION_ARCNAME,
     materialize_backup,
     _restore_backup_files,
     _safe_extract_zip,
@@ -29,130 +25,56 @@ from hdc.services.backups import (
 )
 from hdc.services.subcontract import _reconcile_subcontract_links
 from hdc.services.timekeeping import _reconcile_worker_time_entries, _repair_worker_work_ledger_links
-from hdc.utils.sqlite import begin_sqlite_write, incoming_foreign_key_reference
+from hdc.utils.database import begin_write, incoming_foreign_key_reference
 
 def _validate_restore_database(path):
-    """Read-only checks must finish before any target file/session is touched."""
-    if db.engine.dialect.name == 'postgresql':
-        if not str(path).lower().endswith('.dump'):
-            raise ValueError('Supabase Postgres restores require a .dump backup archive member.')
-        from hdc.services.postgres_backup import validate_dump
-        try:
-            validate_dump(path, {'hdc_user', 'hdc_project', 'hdc_account', 'hdc_account_txn'})
-        except Exception as exc:
-            raise ValueError(f'Backup database dump is invalid or unreadable: {exc}') from exc
-        return
-    if not os.path.isfile(path):
-        raise ValueError('Backup database is missing.')
+    """Validate a PostgreSQL dump before any live database is touched."""
+    if db.engine.dialect.name != 'postgresql':
+        raise RuntimeError('Restore requires Supabase Postgres.')
+    if not str(path).lower().endswith('.dump'):
+        raise ValueError('Supabase Postgres restores require a .dump backup file.')
+    from hdc.services.postgres_backup import validate_dump
     try:
-        with sqlite3.connect(Path(path).resolve().as_uri() + '?mode=ro', uri=True) as con:
-            if con.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
-                raise ValueError('Backup database failed integrity checking.')
-            tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            required = {'hdc_user', 'hdc_project', 'hdc_account', 'hdc_account_txn'}
-            if not required.issubset(tables):
-                raise ValueError('Backup database is missing required HDC tables.')
-            if con.execute('PRAGMA foreign_key_check').fetchone() is not None:
-                raise ValueError('Backup database contains broken foreign keys.')
-    except sqlite3.Error as exc:
-        raise ValueError('Backup database is invalid or unreadable.') from exc
+        validate_dump(path, {'hdc_user', 'hdc_project', 'hdc_account', 'hdc_account_txn'})
+    except Exception as exc:
+        raise ValueError(f'Backup database dump is invalid or unreadable: {exc}') from exc
 
 
-def _restore_from_paths(db_path, estimation_path=None):
-    # Both raw database uploads and ZIPs take this path. An extension is not
-    # proof that an upload is a database. Never replace live data before validation.
+def _restore_from_paths(db_path):
+    """Restore a validated custom-format dump into the active Supabase database."""
     _validate_restore_database(db_path)
-    settings = get_runtime_settings()
-    if db.engine.dialect.name == 'postgresql':
-        from hdc.services.postgres_backup import restore_dump
-        db.session.remove()
-        db.engine.dispose()
-        restore_dump(db_path)
-        if estimation_path and os.path.exists(estimation_path):
-            shutil.copy2(estimation_path, settings.estimation_store)
-        _ensure_bootstrap_once(force=True)
-        return
-    # SQLite file-swap restore remains below for local development/backups.
-    target_db = settings.db_path
+    from hdc.services.postgres_backup import restore_dump
     db.session.remove()
     db.engine.dispose()
-    # Keep an independent WAL-aware recovery snapshot until migrations succeed.
-    # Operators must quiesce other workers for a restore (see hardening guide).
-    # Atomic replacement requires snapshots on the database's filesystem,
-    # which need not be the same mount as HDC_INSTANCE_DIR.
-    with tempfile.TemporaryDirectory(prefix='restore-', dir=os.path.dirname(target_db)) as tmp:
-        recovery = os.path.join(tmp, 'previous.db')
-        candidate = os.path.join(tmp, 'candidate.db')
-        for source, destination in ((target_db, recovery), (db_path, candidate)):
-            with sqlite3.connect(Path(source).resolve().as_uri() + '?mode=ro', uri=True) as src:
-                with sqlite3.connect(destination) as dst:
-                    src.backup(dst)
-        old_estimation = None
-        if os.path.exists(settings.estimation_store):
-            old_estimation = Path(settings.estimation_store).read_bytes()
-
-        def replace_database(source):
-            db.session.remove()
-            db.engine.dispose()
-            for sidecar in (target_db + '-wal', target_db + '-shm'):
-                if os.path.exists(sidecar):
-                    os.remove(sidecar)
-            os.replace(source, target_db)
-
-        try:
-            replace_database(candidate)
-            if estimation_path and os.path.exists(estimation_path):
-                shutil.copy2(estimation_path, settings.estimation_store)
-            _ensure_bootstrap_once(force=True)
-        except Exception:
-            replace_database(recovery)
-            if old_estimation is not None:
-                Path(settings.estimation_store).write_bytes(old_estimation)
-            elif os.path.exists(settings.estimation_store):
-                os.remove(settings.estimation_store)
-            raise
+    restore_dump(db_path)
+    _ensure_bootstrap_once(force=True)
 
 
 def _restore_from_backup_zip(zip_path):
-    """Replace the live database with an archive, then merge its operator files.
-
-    Order matters: the archive is unpacked into a scratch directory, verified
-    there, and only then allowed anywhere near live data.  Photos and drawings
-    are merged afterwards — they are never a reason to roll back a database
-    that has already been swapped successfully.
-    """
+    """Verify and restore a Storage/local-scratch ZIP, then merge Storage files."""
     if supabase_storage.is_remote_uri(zip_path):
         with tempfile.TemporaryDirectory(prefix='restore-remote-') as remote_tmp:
             local_path = os.path.join(remote_tmp, os.path.basename(str(zip_path)))
             materialize_backup(zip_path, local_path)
             return _restore_from_backup_zip(local_path)
-    tmpdir = tempfile.mkdtemp(prefix='restore-extract-', dir=get_runtime_settings().instance_dir)
+    settings = get_runtime_settings()
+    os.makedirs(settings.instance_dir, exist_ok=True)
+    tmpdir = tempfile.mkdtemp(prefix='restore-extract-', dir=settings.instance_dir)
     try:
         _safe_extract_zip(zip_path, tmpdir)
-        db_file = os.path.join(tmpdir, BACKUP_DB_ARCNAME)
-        pg_file = os.path.join(tmpdir, BACKUP_PG_ARCNAME)
-        if not os.path.exists(db_file) and os.path.exists(pg_file):
-            db_file = pg_file
-        if not os.path.exists(db_file):
-            raise ValueError('Backup ZIP must contain hdc_erp.db or hdc_erp.dump')
-        # Manifest checksums (when the archive has one) plus the integrity,
-        # required-table and foreign-key gate — all before the live swap.
+        dump_file = os.path.join(tmpdir, BACKUP_PG_ARCNAME)
+        if not os.path.exists(dump_file):
+            raise ValueError('Backup ZIP must contain hdc_erp.dump')
         report = _verify_extracted_backup(tmpdir)
         if not report['ok']:
             raise ValueError('Backup verification failed: ' + '; '.join(report['errors']))
-        est_file = os.path.join(tmpdir, BACKUP_ESTIMATION_ARCNAME)
-        _restore_from_paths(db_file, est_file if os.path.exists(est_file) else None)
+        _restore_from_paths(dump_file)
         try:
             return _restore_backup_files(tmpdir)
-        except Exception as exc:                # pragma: no cover - defensive
-            # The database is already restored; losing a photo is not worth
-            # undoing it, so report and carry on.
+        except Exception as exc:  # pragma: no cover - defensive provider boundary
             return {'copied': 0, 'dirs': [], 'errors': [f'file restore skipped: {exc}']}
     finally:
-        try:
-            shutil.rmtree(tmpdir, ignore_errors=True)
-        except Exception:
-            pass
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
 
 _WIPE_TARGETS = {
@@ -336,106 +258,81 @@ def _wipe_selected_targets(target_keys):
     keys = [k for k in (target_keys or []) if k in _WIPE_TARGETS]
     if not keys:
         return {'targets': [], 'tables': 0}
-
+    if db.engine.dialect.name != 'postgresql':
+        raise RuntimeError('Data wipes require Supabase Postgres.')
     tables = []
-    for k in keys:
-        for t in _WIPE_TARGETS[k]['tables']:
-            if t not in tables:
-                tables.append(t)
-
+    for key in keys:
+        for table in _WIPE_TARGETS[key]['tables']:
+            if table not in tables:
+                tables.append(table)
     wipe_tools = 'tools' in keys
     wipe_accounts = 'accounts' in keys
-    protected_wipe = bool({'projects', 'expenses'} & set(keys))
-    if protected_wipe or db.engine.dialect.name == 'postgresql':
-        # Lock before checking, and keep the lock through the delete. Foreign
-        # keys stay enabled; defer them to commit for cross-target ordering.
-        conn = db.session.connection()
-        begin_sqlite_write(conn)
-        try:
-            for target in tables:
-                dependency = incoming_foreign_key_reference(conn, target, excluded_tables=tables)
-                if dependency:
-                    raise ValueError(f'Cannot wipe: {dependency[0]} still references {target}. '
-                                     'Select the related data groups or retain the history.')
-            if not wipe_accounts:
-                for target, prefix in (('hdc_expense', 'expense'), ('hdc_owner_payment', 'owner_payment'),
-                                       ('hdc_tool_rental_payment', 'tool_rental_payment'),
-                                       ('hdc_tool_rental_discount', 'tool_rental_discount')):
-                    if target not in tables:
-                        continue
-                    found = conn.execute(text(
-                        f'SELECT 1 FROM hdc_account_txn AS txn JOIN "{target}" AS source '
-                        'ON txn.source_id = source.id '
-                        'WHERE lower(txn.source_type) = :prefix '
-                        'OR lower(txn.source_type) LIKE :pattern LIMIT 1'),
-                        {'prefix': prefix, 'pattern': prefix + ':%'}).first()
-                    if found:
-                        raise ValueError(f'Cannot wipe {target}: Accounts still contains linked history. '
-                                         'Retain the history or select Accounts as well.')
-            postgres_dropped = None
-            if conn.dialect.name == 'sqlite':
-                conn.exec_driver_sql('PRAGMA defer_foreign_keys=ON')
-            else:
-                # Most application FKs are not DEFERRABLE, so SET CONSTRAINTS
-                # cannot make arbitrary wipe ordering work on Postgres. Drop
-                # only constraints touching the selected tables inside this
-                # transaction, delete, then recreate them before commit. Any
-                # failure rolls back both the deletes and the DDL.
-                from hdc.core.postgres import (
-                    drop_foreign_keys as drop_postgres_foreign_keys,
-                    restore_foreign_keys as restore_postgres_foreign_keys,
-                )
-                postgres_dropped = drop_postgres_foreign_keys(conn, tables)
-            for table in tables:
-                conn.exec_driver_sql('DELETE FROM "' + table.replace('"', '""') + '"')
-            if postgres_dropped is not None:
-                restore_postgres_foreign_keys(conn, postgres_dropped)
-            db.session.commit()
-        except Exception:
-            db.session.rollback()
-            raise
-    # Before the deletes: tool rent that was posted to Accounts must not
-    # survive as orphan income.
-    # Postgres has already performed the transactional wipe above.  Keep the
-    # legacy foreign-key-disabled path SQLite-only, otherwise Postgres rows are
-    # deleted a second time after the first commit.
-    if not protected_wipe and db.engine.dialect.name == 'sqlite':
+    conn = db.session.connection()
+    begin_write(conn)
+    try:
         if wipe_tools and not wipe_accounts:
             _void_tool_rental_ledger_income()
-        db.session.execute(text('PRAGMA foreign_keys=OFF'))
-        try:
-            for tbl in tables:
-                db.session.execute(text(f'DELETE FROM {tbl}'))
-            db.session.commit()
-        except Exception:
-            db.session.rollback()
-            raise
-        finally:
-            db.session.execute(text('PRAGMA foreign_keys=ON'))
-            db.session.commit()
-
-    # After the deletes: links into wiped Accounts tables are now dead.
+            # Raw-SQL executes on the session connection below do not
+            # autoflush ORM changes, so push the void flags explicitly.
+            db.session.flush()
+        # An Accounts-only wipe unlinks tool-rental rows instead of deleting
+        # them (see _drop_dead_tool_rental_account_links), so the two
+        # tool-rental references into Accounts must not block it.  Their dead
+        # rows are removed below, before the dropped FKs are restored.
+        dependency_exclusions = list(tables)
+        if wipe_accounts and not wipe_tools:
+            dependency_exclusions += ['hdc_tool_rental_account_txn', 'hdc_tool_rental_payment']
+        for target in tables:
+            dependency = incoming_foreign_key_reference(conn, target, excluded_tables=dependency_exclusions)
+            if dependency:
+                raise ValueError(f'Cannot wipe: {dependency[0]} still references {target}. '
+                                 'Select the related data groups or retain the history.')
+        if not wipe_accounts:
+            for target, prefix in (('hdc_expense', 'expense'), ('hdc_owner_payment', 'owner_payment'),
+                                   ('hdc_tool_rental_payment', 'tool_rental_payment'),
+                                   ('hdc_tool_rental_discount', 'tool_rental_discount')):
+                if target not in tables:
+                    continue
+                found = conn.execute(text(
+                    f'SELECT 1 FROM hdc_account_txn AS txn JOIN "{target}" AS source '
+                    'ON txn.source_id = source.id '
+                    'WHERE (lower(txn.source_type) = :prefix '
+                    'OR lower(txn.source_type) LIKE :pattern) '
+                    'AND COALESCE(txn.is_void, FALSE) = FALSE LIMIT 1'),
+                    {'prefix': prefix, 'pattern': prefix + ':%'}).first()
+                if found:
+                    raise ValueError(f'Cannot wipe {target}: Accounts still contains linked history. '
+                                     'Retain the history or select Accounts as well.')
+        from hdc.core.postgres import drop_foreign_keys, restore_foreign_keys
+        dropped = drop_foreign_keys(conn, tables)
+        for table in tables:
+            conn.exec_driver_sql('DELETE FROM "' + table.replace('"', '""') + '"')
+        if wipe_accounts and not wipe_tools:
+            # Remove dead tool-rental account links now, inside the wipe
+            # transaction, so restoring the FKs above validates cleanly.
+            conn.execute(text(
+                'DELETE FROM hdc_tool_rental_account_txn '
+                'WHERE account_txn_id NOT IN (SELECT id FROM hdc_account_txn)'))
+            conn.execute(text(
+                'UPDATE hdc_tool_rental_payment SET received_to_account_id = NULL '
+                'WHERE received_to_account_id IS NOT NULL '
+                'AND received_to_account_id NOT IN (SELECT id FROM hdc_account)'))
+        restore_foreign_keys(conn, dropped)
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
     if wipe_accounts and not wipe_tools:
         _drop_dead_tool_rental_account_links()
-
-    # Recreate essential admin/default masters if they were wiped.
-    # This is system reseed work; keep it out of user-facing activity logs.
     with _audit_paused():
         _bootstrap_hdc()
-
-    # Reclaim space after large wipes. VACUUM cannot run inside a normal
-    # PostgreSQL transaction, so use autocommit there.
     try:
-        with db.engine.connect() as conn:
-            if conn.dialect.name == 'sqlite':
-                conn.execute(text('VACUUM'))
-            else:
-                conn = conn.execution_options(isolation_level='AUTOCOMMIT')
-                conn.execute(text('VACUUM (ANALYZE)'))
-            conn.commit()
+        with db.engine.connect() as connection:
+            connection = connection.execution_options(isolation_level='AUTOCOMMIT')
+            connection.execute(text('VACUUM (ANALYZE)'))
+            connection.commit()
     except Exception as ex:
         current_app.logger.warning('Post-wipe vacuum skipped: %s', ex)
-
     return {'targets': keys, 'tables': len(tables)}
 
 

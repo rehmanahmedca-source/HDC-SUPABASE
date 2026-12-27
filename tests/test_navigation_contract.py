@@ -33,7 +33,7 @@ os.environ.setdefault('HDC_ENV', 'test')
 os.environ.setdefault('HDC_SECRET_KEY', 'navigation-contract-test')
 os.environ.setdefault('HDC_BOOTSTRAP_ADMIN_PASSWORD', 'Admin@1234')
 
-from hdc.app import create_app  # noqa: E402
+from qa_support import create_test_app  # noqa: E402
 from hdc.core.navigation import (  # noqa: E402
     NAV_SECTIONS,
     nav_endpoints,
@@ -100,7 +100,7 @@ def _normalise(path):
 class NavigationContractTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.app = create_app({'TESTING': True})
+        cls.app = create_test_app({'TESTING': True})
 
     # ------------------------------------------------------------------ data
     def test_navigation_is_non_empty_and_well_formed(self):

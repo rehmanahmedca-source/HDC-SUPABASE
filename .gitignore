@@ -1,19 +1,17 @@
 # HDC ERP — never commit databases, backups, archives, secrets or envs
 hdc_instance/
-# Tool photos are operator data, not code: they are written at runtime under
-# the static folder and must never make the deploy checkout look dirty.
+# Operator files and persistent backups belong in private Supabase Storage.
 static/hdc/tool-images/
 *.db
-*.db-wal
-*.db-shm
-*.sqlite
-*.sqlite3
+*.wal
+*.shm
+*.journal
 *.zip
 *.bak
 backups/
 attached_assets/
 
-# Local env (contains DB path / admin bootstrap password)
+# Local environment (contains Supabase credentials / bootstrap password)
 .env
 
 # Deploy-hook secret + log (created on the server by
@@ -53,10 +51,5 @@ instance/
 # The audits keep their JSON evidence in qa/; the images are throwaway.
 qa/screenshots/
 
-# Runtime bootstrap coordination (same directory as the SQLite database)
+# Runtime bootstrap coordination
 *.bootstrap.lock
-
-# Previous app snapshot (PRD_WIRING_PLAN.md): reference copy, not part of the app
-previous_app/**/__pycache__/
-previous_app/**/*.pyc
-previous_app/**/node_modules/

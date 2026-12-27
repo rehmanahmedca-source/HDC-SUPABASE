@@ -20,6 +20,8 @@ PKG = os.path.join(ROOT, "hdc")
 
 def mod_name(path):
     rel = os.path.relpath(path, ROOT).replace(os.sep, ".")
+    if rel.endswith(".__init__.py"):
+        return rel[: -len(".__init__.py")]
     return rel[:-3] if rel.endswith(".py") else rel
 
 
@@ -84,7 +86,7 @@ def main():
                     violations.append(
                         f"{mod}: {layer} may not import services")
             if d == "hdc.routes" or d.startswith("hdc.routes."):
-                if mod not in ("hdc.app", "hdc.routes.__init__"):
+                if mod not in ("hdc.app", "hdc.routes"):
                     violations.append(
                         f"{mod}: only the factory may import routes")
             if d == "hdc.core" or d.startswith("hdc.core."):

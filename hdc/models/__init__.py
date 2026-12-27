@@ -17,6 +17,29 @@ from hdc.models.tool_rental import (Tool, ToolAudit, ToolAuditLine, ToolCategory
                            ToolRentalPayment, ToolRentalReturn, ToolRentalReturnItem, ToolRentalTransfer,
                            ToolRentalTransferItem, ToolSerial, ToolSerialMovement)
 
+
+def _use_bigint_identifiers():
+    """Use PostgreSQL BIGINT for record identifiers and their references.
+
+    SQLite's dynamic integer typing hid the old 32-bit declarations.  PostgreSQL
+    does not: large signed record IDs must not overflow at insert time.  Other
+    integer fields (quantities, versions and sort orders) deliberately remain
+    unchanged.
+    """
+    from sqlalchemy import BigInteger, Integer
+    from hdc.extensions import db
+
+    for table in db.metadata.tables.values():
+        for column in table.c:
+            if not (column.name == 'id' or column.name.endswith('_id')):
+                continue
+            if isinstance(column.type, Integer) and not isinstance(column.type, BigInteger):
+                column.type = BigInteger()
+
+
+_use_bigint_identifiers()
+
+
 __all__ = [
     "Account",
     "AccountIntentRule",

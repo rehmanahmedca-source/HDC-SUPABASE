@@ -1,43 +1,43 @@
 # HDC ERP on Supabase
 
-This repository supports two explicit backends:
+HDC is **Supabase-only**. There is exactly one backend:
 
-| Concern | Local development / tests | Full Supabase mode |
-| --- | --- | --- |
-| Business data | SQLite through Flask-SQLAlchemy | Supabase Postgres through the same SQLAlchemy models |
-| Stage drawings | `hdc_instance/stage_drawings` | Private `hdc-stage-drawings` Storage bucket |
-| Tool/serial photos | `static/hdc/tool-images` | Private `hdc-tool-photos` Storage bucket |
-| Backup ZIPs | `hdc_instance/backups` | Private `hdc-backups` Storage bucket |
-| Identity and password | Existing local Flask-Login/password hash | Supabase Auth (GoTrue) |
-| HDC authorization | `hdc_user` role and permission columns | The same `hdc_user` row in Supabase Postgres |
+| Concern | Where it lives |
+| --- | --- |
+| Business data | Supabase Postgres through Flask-SQLAlchemy (95 `hdc_*` tables) |
+| Stage drawings | Private `hdc-stage-drawings` Storage bucket |
+| Tool/serial photos | Private `hdc-tool-photos` Storage bucket |
+| Backup archives | Private `hdc-backups` Storage bucket |
+| Identity and password | Supabase Auth (GoTrue); HDC stores only the linked `supabase_id`/`auth_email` |
+| HDC authorization | `hdc_user` role and permission columns in Supabase Postgres |
 
-**Supabase mode is enabled by `SUPABASE_DB_URL`.** If it is unset, the app keeps
-its SQLite/filesystem/local-login behavior. An explicit `HDC_DB_PATH` or a
-SQLAlchemy SQLite factory override also selects SQLite for isolated tests.
-For an explicit rollout check, set `HDC_MODE=full_baas` (or `FULL_BAAS=1` /
-`HDC_FULL_BAAS=1`); this requires a Postgres URL and fails closed if it is
-missing rather than silently selecting SQLite.
+Startup **fails closed**: without a Supabase Postgres URL and the Auth/Storage
+API keys the app refuses to boot. There is no SQLite mode, no local password
+hash, and no filesystem fallback for drawings, photos, or backups.
+`HDC_INSTANCE_DIR` is scratch space for temporary backup/restore processing
+only — it is never a data store.
 
 ## 1. What was converted
 
 - All 95 ORM tables, including `hdc_runtime_flag`, are represented in
-  `supabase/schema.sql`. Integer primary keys become Postgres `SERIAL` columns,
-  dates/times become Postgres timestamp/date types, and money retains the
-  existing float plus integer minor-unit mirror.
+  `supabase/schema.sql`. Identifier columns are Postgres `BIGINT` (see
+  `supabase/migrations/002_bigint_identifiers.sql` for widening an older
+  database), timestamps/dates use Postgres types, and money retains the float
+  plus integer minor-unit mirror columns.
 - Cyclic project/stage/estimation/subcontractor foreign keys are created after
   all tables. The 193 foreign-key blocks are named and guarded so running the
   generated script again does not duplicate them.
-- `supabase/migrations/001_legacy_backfills.sql` contains portable replacements
-  for the old SQLite `datetime()`/`printf()` backfills and partial indexes.
-- `hdc_user` now has nullable `supabase_id` and `auth_email` columns. The old
-  password columns remain for local mode and migrated-row auditing, but are not
-  used for Supabase login.
-- Drawings, tool photos, and backup archives use a server-side Supabase Storage
-  adapter. Buckets are private; reads use short-lived signed URLs.
-- Postgres backup archives use `pg_dump` custom format (`.dump`) inside the same
-  ZIP/manifest format. SQLite backups remain `.db` snapshots in local mode.
-- `scripts/migrate_sqlite_to_supabase.py` copies an existing SQLite database to
-  an empty Supabase database in one transaction, including IDs and sequences.
+- `supabase/migrations/001_postgres_backfills.sql` contains the additive
+  backfills for upgraded databases; the app also heals missing columns/indexes
+  on Postgres at bootstrap (`hdc/core/postgres.py`).
+- `hdc_user` holds `supabase_id` and `auth_email` only. There are no password
+  hash or password-vault columns, and passwords cannot be viewed or recovered
+  by administrators — Auth owns them.
+- Drawings, tool photos, and backup archives use a server-side Supabase
+  Storage adapter. Buckets are private; reads use short-lived signed URLs.
+- Backups are PostgreSQL custom-format dumps (`pg_dump`, `.dump`) inside a
+  checksummed ZIP manifest, uploaded to the `hdc-backups` bucket. Restores are
+  validated with `pg_restore --list` before the live database is touched.
 
 ## 2. Prerequisites
 
@@ -52,13 +52,10 @@ missing rather than silently selecting SQLite.
    ```
 
 3. For the app's backup/restore buttons, install the PostgreSQL client tools
-   (`pg_dump` and `pg_restore`) in the app/deployment image. They are not needed
-   for ordinary SQLite development. Supabase's dashboard backups remain a
-   useful additional safety net.
+   (`pg_dump` and `pg_restore`) in the app/deployment image. Deployment hosts
+   need them; they are not needed just to serve pages.
 4. In Supabase **Authentication → Providers**, enable **Email** authentication.
    Administrator-created users are confirmed by the app through the Admin API.
-
-No Supabase project is required to run or test the SQLite fallback.
 
 ## 3. Create the database schema
 
@@ -83,8 +80,9 @@ To regenerate the artifacts after changing a model, run:
 .venv/bin/python scripts/generate_supabase_schema.py
 ```
 
-Do not run the old SQLite schema migration module against Postgres. The app
-selects the PostgreSQL schema path automatically.
+For an **existing** Postgres database, apply the SQL files in
+`supabase/migrations/` in order after taking a backup. No SQLite migration
+script is shipped: this deployment targets Supabase Postgres only.
 
 ## 4. Configure the application
 
@@ -92,13 +90,14 @@ Copy `.env.example` to `.env` or set these variables in the deployment
 environment. Do not put the service-role key in browser JavaScript, templates,
 logs, or a public environment variable.
 
-| Variable | Required in full mode | Purpose |
+| Variable | Required | Purpose |
 | --- | --- | --- |
-| `SUPABASE_DB_URL` | Yes | Direct Supabase Postgres URL; enables Postgres mode |
-| `HDC_MODE` | Optional | Set `full_baas` to require the full backend; `FULL_BAAS`/`HDC_FULL_BAAS` boolean aliases are also accepted |
+| `SUPABASE_DB_URL` | Yes | Direct Supabase Postgres URL (`postgres://` is normalized) |
 | `SUPABASE_URL` | Yes | Supabase project URL for Auth and Storage HTTPS APIs |
 | `SUPABASE_ANON_KEY` | Yes | Publishable anon key used for password/token API calls |
 | `SUPABASE_SERVICE_ROLE_KEY` | Yes | Server-only Admin API and private Storage access |
+| `HDC_SECRET_KEY` | Yes (prod) | Flask session signing secret |
+| `HDC_BOOTSTRAP_ADMIN_PASSWORD` | First boot | Provisions the first administrator in Supabase Auth |
 | `SUPABASE_AUTH_EMAIL_DOMAIN` | No | Domain for username-derived Auth emails; default `hdc.local` |
 | `SUPABASE_SIGNED_URL_EXPIRES` | No | Signed read URL lifetime in seconds; default `3600` |
 | `SUPABASE_HTTP_TIMEOUT` | No | Supabase HTTP timeout; default `20` seconds |
@@ -106,55 +105,20 @@ logs, or a public environment variable.
 | `SUPABASE_TOOL_PHOTOS_BUCKET` | No | Photo bucket; default `hdc-tool-photos` |
 | `SUPABASE_BACKUPS_BUCKET` | No | Backup bucket; default `hdc-backups` |
 
-`SUPABASE_AUTH_ENABLED=0` and `SUPABASE_STORAGE_ENABLED=0` are deliberate
-DB-only test/deployment overrides. In normal full mode they are not needed.
-Missing Auth or Storage configuration fails closed instead of silently using a
-local password or writing operator files to disk.
-
-Set a strong `HDC_SECRET_KEY`; production also requires the existing production
-secret/cookie settings. Start the app with the usual WSGI command after setting
-the variables.
-
-## 5. Migrate an existing SQLite database
-
-The SQL schema and data copy are separate steps. Use a new/empty Supabase
-database, not the database that is serving live traffic.
-
-1. Apply `supabase/schema.sql` to the empty target.
-2. Back up the SQLite source and confirm the target has no business rows.
-3. Run the migration with explicit confirmation:
-
-   ```bash
-   export SUPABASE_DB_URL='postgresql://...'
-   .venv/bin/python scripts/migrate_sqlite_to_supabase.py \
-     --source /path/to/hdc_erp.db --yes
-   ```
-
-   Add `--files` to copy `hdc_instance/stage_drawings` and
-   `static/hdc/tool-images` to Storage. Set `SUPABASE_URL`, the keys, and bucket
-   variables first when using that option. The script refuses a non-empty
-   target, preserves explicit IDs, resets Postgres sequences, and restores all
-   dropped foreign-key constraints before commit. A failure rolls back the copy
-   and constraint changes.
-
-4. Migrate Auth identities separately. **Password hashes and the encrypted
-   password vault are not copied into Supabase Auth.** For the bootstrap admin,
-   set `HDC_BOOTSTRAP_ADMIN_PASSWORD` once while starting the app to create/link
-   its identity. Other users can be created/reset from **Users** in the app, or
-   created in Supabase Auth and linked by an administrator using their Auth UUID
-   and email in `hdc_user.supabase_id` / `hdc_user.auth_email`.
+Missing configuration fails closed instead of silently using a local password
+or writing operator files to disk. Start the app with the usual WSGI command
+after setting the variables.
 
 For usernames without `@`, the default Auth email is
-`username@hdc.local` (lowercased). Set `SUPABASE_AUTH_EMAIL_DOMAIN` to use a
-different domain, or set `auth_email` explicitly on a migrated row. An username
-that is already an email address is used as the Auth email directly.
+`username@<SUPABASE_AUTH_EMAIL_DOMAIN>` (lowercased). An username that is
+already an email address is used as the Auth email directly.
 
-## 6. Hybrid authorization model
+## 5. Authorization model
 
-Supabase Auth is the identity/session provider; it is not being asked to store
-HDC's business permission model. After a successful password grant, the app
-validates the access token with GoTrue, restores/refreshes the session, and loads
-the matching local `hdc_user` row.
+Supabase Auth is the identity/session provider; it does not store HDC's
+business permission model. After a successful password grant, the app
+validates the access token with GoTrue, restores/refreshes the session, and
+loads the matching local `hdc_user` row.
 
 The local row continues to enforce:
 
@@ -165,19 +129,20 @@ The local row continues to enforce:
 - `is_active` and `auth_version` suspension/session revocation.
 
 Suspending, resetting, or deleting a user also updates the Supabase identity
-when it is linked. Password reveal is disabled in Supabase mode because Auth
-passwords cannot be recovered; use the administrator reset flow.
+when it is linked. Passwords cannot be revealed because Auth passwords are not
+recoverable; use the administrator reset flow.
 
-## 7. Backups and restores
+## 6. Backups and restores
 
-In full mode, the Settings backup action creates a Postgres custom-format dump,
-adds the XLSX export and current drawing/photo objects, writes a checksum
-manifest, and uploads the ZIP to `hdc-backups`. Verify, download, prune, and
-restore operations use the same Storage adapter. Restore requires the PostgreSQL
-client tools and is admin-only. Always take a preflight backup and test a restore
-in a non-production project first.
+The Settings backup action (and `scripts/hdc_backup.py`) creates a Postgres
+custom-format dump, adds the XLSX export and current drawing/photo objects,
+writes a checksum manifest, and uploads the ZIP to `hdc-backups`. Verify,
+download, prune, and restore operations use the same Storage adapter. Restore
+requires the PostgreSQL client tools, is admin-only, and validates the dump
+before replacing data. Always take a preflight backup and test a restore in a
+non-production project first.
 
-## 8. Security and operations
+## 7. Security and operations
 
 - Keep the service-role key server-side and rotate it if exposed. The anon key
   is publishable but is not a substitute for the service-role key.
@@ -187,21 +152,21 @@ in a non-production project first.
   public merely to make images work.
 - Supabase Auth and direct Postgres are separate trust boundaries. Protect the
   app's admin routes and database connection as you would any ERP deployment.
-- The generated SQL and migration scripts are deployment artifacts. Review them
-  and test against a disposable Supabase project before touching production.
+- The generated SQL is a deployment artifact. Review it and test against a
+  disposable Supabase project before touching production.
 
-## 9. Checks
+## 8. Checks
+
+Regression tests run against a disposable PostgreSQL server (the optional
+`pgserver` test dependency) or a dedicated `HDC_TEST_DATABASE_URL`, with fake
+Supabase Auth/Storage HTTP transports — no real project is contacted:
 
 ```bash
-# SQLite regression tests (no Supabase credentials needed)
-PYTHONPATH=tests .venv/bin/python -m unittest \
-  tests.test_tool_photos tests.test_backup_hardening \
-  tests.test_user_permissions tests.test_password_viewing
-
-# Python syntax check for the new integration modules
-.venv/bin/python -m compileall -q hdc scripts
+PYTHONPATH=tests .venv/bin/python -m unittest discover -s tests -p 'test_*.py'
+.venv/bin/python scripts/qa_inventory.py --output /tmp/hdc-inventory.json
+.venv/bin/python scripts/audit_data_integrity.py --database-url "$SUPABASE_DB_URL"
+.venv/bin/python -m compileall -q hdc scripts tests
 ```
 
-The integration adapters are designed for fake-transport/unit testing. A live
-Supabase project is still required for final cloud connection, Auth, Storage,
-and `pg_dump`/`pg_restore` verification.
+Live verification still requires a real Supabase project for final cloud
+connection, Auth, Storage, and `pg_dump`/`pg_restore` checks.

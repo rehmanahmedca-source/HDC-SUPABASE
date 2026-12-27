@@ -128,7 +128,7 @@ def main():
                 '',
             ])
     lines.append('')
-    lines.append('-- Additional indexes from the legacy SQLite migration (Postgres syntax).')
+    lines.append('-- Additional PostgreSQL indexes for upgraded HDC databases.')
     for statement in POSTGRES_INDEX_STATEMENTS:
         lines.append(' '.join(statement.split()) + ';')
         lines.append('')
@@ -137,7 +137,7 @@ def main():
     (OUT / 'schema.sql').write_text('\n'.join(lines), encoding='utf-8')
 
     migration = [
-        '-- Optional backfills for a database upgraded from an older HDC SQLite release.',
+        '-- Optional additive backfills for an existing Supabase Postgres database.',
         '-- Run after schema.sql. Each statement is idempotent; review before applying.',
         'BEGIN;',
         '',
@@ -145,7 +145,7 @@ def main():
     migration.extend(' '.join(statement.split()) + ';' for statement in POSTGRES_BACKFILL_STATEMENTS)
     migration.extend(['', 'COMMIT;', ''])
     (OUT / 'migrations').mkdir(exist_ok=True)
-    (OUT / 'migrations' / '001_legacy_backfills.sql').write_text(
+    (OUT / 'migrations' / '001_postgres_backfills.sql').write_text(
         '\n'.join(migration), encoding='utf-8')
 
     storage = [
@@ -161,7 +161,7 @@ def main():
     storage.append('')
     (OUT / 'storage.sql').write_text('\n'.join(storage), encoding='utf-8')
     print(f'Wrote {OUT / "schema.sql"} ({len(db.metadata.tables)} tables)')
-    print(f'Wrote {OUT / "migrations" / "001_legacy_backfills.sql"}')
+    print(f'Wrote {OUT / "migrations" / "001_postgres_backfills.sql"}')
     print(f'Wrote {OUT / "storage.sql"}')
 
 

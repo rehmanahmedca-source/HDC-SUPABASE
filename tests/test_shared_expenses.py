@@ -36,8 +36,9 @@ os.environ.setdefault('HDC_ENV', 'test')
 os.environ.setdefault('HDC_SECRET_KEY', 'unit-test-secret')
 os.environ.setdefault('HDC_BOOTSTRAP_ADMIN_PASSWORD', 'Admin@1234')
 
-from hdc.app import create_app                                       # noqa: E402
-from hdc.extensions import db                                        # noqa: E402
+from qa_support import create_test_app, establish_test_session                                       # noqa: E402
+from hdc.extensions import db
+from hdc.services import supabase_auth                                        # noqa: E402
 from hdc.models.accounts import Account, AccountTransaction          # noqa: E402
 from hdc.models.auth import HDCUser                                  # noqa: E402
 from hdc.models.cashflow import CashFlowEntry                        # noqa: E402
@@ -179,7 +180,7 @@ class SharedExpenseAppTestCase(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='hdc-shared-test-')
-        self.app = create_app({'HDC_DB_PATH': os.path.join(self.tmp, 'test.db'),
+        self.app = create_test_app({
                                'HDC_INSTANCE_DIR': self.tmp})
         self.ctx = self.app.app_context()
         self.ctx.push()
@@ -221,9 +222,7 @@ class SharedExpenseAppTestCase(unittest.TestCase):
         """
         with self.client.session_transaction() as sess:
             sess.clear()
-            sess['_csrf_token'] = 'shared-test'
-            sess['_user_id'] = str(user.id)
-            sess['_fresh'] = True
+        establish_test_session(self.client, user.id, csrf_token='shared-test')
         from flask import g
         g.pop('_login_user', None)
 
@@ -311,8 +310,10 @@ class SharedExpenseAppTestCase(unittest.TestCase):
         """The module lives in the admin-only Accounts section, so staff is out."""
         self.assertEqual((HDCUser.query.filter_by(username='admin').one().role or ''),
                          'admin')
-        user = HDCUser(username='shared-staff', password_hash='unused', role='staff')
+        user = HDCUser(username='shared-staff', role='staff')
         db.session.add(user)
+        db.session.flush()
+        supabase_auth.provision_user(user, 'Shared-Staff#2026')
         db.session.commit()
         self._act_as(user)
         for url in ('/hdc/accounts/shared', '/hdc/accounts/shared/expenses',

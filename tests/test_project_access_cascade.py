@@ -16,14 +16,14 @@ os.environ.setdefault('HDC_ENV', 'test')
 os.environ.setdefault('HDC_SECRET_KEY', 'unit-test-secret')
 os.environ.setdefault('HDC_BOOTSTRAP_ADMIN_PASSWORD', 'Admin@1234')
 
-from werkzeug.security import generate_password_hash
 from werkzeug.datastructures import MultiDict
 
-from hdc.app import create_app
+from qa_support import create_test_app, establish_test_session
 from hdc.extensions import db
 from hdc.models.auth import HDCUser
 from hdc.models.projects import Project, Stage
 from hdc.models.workforce import TimeEntry, Worker
+from hdc.services import supabase_auth
 from hdc.services.record_permissions import (parse_record_permissions, parse_report_sections,
     record_permissions_from_form, report_section_allowed, report_section_page_grants)
 
@@ -31,8 +31,8 @@ from hdc.services.record_permissions import (parse_record_permissions, parse_rep
 class ProjectAccessCascadeTestCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='hdc-cascade-')
-        self.app = create_app({
-            'HDC_DB_PATH': os.path.join(self.tmp.name, 'test.db'),
+        self.app = create_test_app({
+            
             'HDC_INSTANCE_DIR': self.tmp.name,
             'TESTING': True,
         })
@@ -40,15 +40,14 @@ class ProjectAccessCascadeTestCase(unittest.TestCase):
         self.client = self.app.test_client()
         with self.app.app_context():
             self.admin_id = HDCUser.query.filter_by(username='admin').one().id
-            user = HDCUser(username='cascade_user', role='staff',
-                           password_hash=generate_password_hash('Staff@1234'),
-                           record_scope_enabled=True)
+            user = HDCUser(username='cascade_user', role='staff', record_scope_enabled=True)
             alpha = Project(name='CASCADE alpha project', project_code='CSC-A',
                             owner_lump_sum=5000, contract_type='lump_sum')
             beta = Project(name='CASCADE beta project', project_code='CSC-B')
             worker = Worker(name='CASCADE worker', worker_code='CSC-W1', role_type='Mason')
             db.session.add_all([user, alpha, beta, worker])
             db.session.flush()
+            supabase_auth.provision_user(user, 'Cascade#Password2026')
             granted_stage = Stage(project_id=alpha.id, name='GRANTED-STAGE-ONE')
             hidden_stage = Stage(project_id=alpha.id, name='HIDDEN-STAGE-TWO')
             other_stage = Stage(project_id=beta.id, name='OTHER-PROJECT-STAGE')
@@ -81,10 +80,7 @@ class ProjectAccessCascadeTestCase(unittest.TestCase):
         self.tmp.cleanup()
 
     def sign_in(self, uid):
-        with self.client.session_transaction() as session:
-            session['_user_id'] = str(uid)
-            session['_fresh'] = True
-            session['_csrf_token'] = self.csrf
+        establish_test_session(self.client, uid, csrf_token=self.csrf)
 
     def configure(self, *, pages=None, records=None, sections=None):
         with self.app.app_context():

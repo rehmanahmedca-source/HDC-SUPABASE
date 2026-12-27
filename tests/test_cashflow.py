@@ -27,7 +27,7 @@ os.environ.setdefault('HDC_BOOTSTRAP_ADMIN_PASSWORD', 'Admin@1234')
 
 from datetime import date, timedelta                                # noqa: E402
 
-from hdc.app import create_app                                     # noqa: E402
+from qa_support import create_test_app                                     # noqa: E402
 from hdc.extensions import db                                      # noqa: E402
 from hdc.models.accounts import Account, AccountTransaction        # noqa: E402
 from hdc.utils.dates import _pkt_now_naive                         # noqa: E402
@@ -54,7 +54,7 @@ def _csrf(client, url):
 class CashFlowTestCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='hdc-cashflow-test-')
-        self.app = create_app({'HDC_DB_PATH': os.path.join(self.tmp, 'test.db'),
+        self.app = create_test_app({
                                'HDC_INSTANCE_DIR': self.tmp})
         self.ctx = self.app.app_context()
         self.ctx.push()
