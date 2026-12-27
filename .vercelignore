@@ -1,0 +1,15 @@
+.git
+.venv
+__pycache__
+*.pyc
+node_modules
+tests
+hdc_instance
+*.md
+docs
+qa
+ops
+scripts
+supabase
+DATABASE_AUDIT.md
+browser-evidence.json

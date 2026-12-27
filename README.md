@@ -351,6 +351,12 @@ HDC_ENV=prod \
   gunicorn 'wsgi:app' --bind 0.0.0.0:5000 --workers 2
 ```
 
+**Vercel:** import the repo and set the same four `SUPABASE_*` variables —
+`api/index.py` is the serverless entrypoint and `vercel.json` handles
+routing/static files; `/tmp` scratch, derived session secret, and
+per-request connections are automatic. See `DEPLOY_VERCEL.md` (including
+the `pg_dump` backup limitation on serverless).
+
 Startup refuses to run without a Supabase Postgres URL or the Auth/Storage
 API keys — there is no local fallback. `HDC_SECRET_KEY` remains **required
 to set explicitly** for multi-host deployments (so every host shares one
