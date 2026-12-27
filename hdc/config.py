@@ -98,6 +98,11 @@ class AppSettings:
     database_uri: str
 
 
+def _is_vercel():
+    """True when running on Vercel (serverless, read-only project FS)."""
+    return bool((os.environ.get('VERCEL') or '').strip())
+
+
 def load_settings(instance_dir=None, database_uri=None):
     """Build settings from the required Supabase environment.
 
@@ -113,6 +118,10 @@ def load_settings(instance_dir=None, database_uri=None):
             'The application cannot start without Supabase Postgres.')
     raw_instance = (instance_dir if instance_dir is not None
                     else os.environ.get('HDC_INSTANCE_DIR'))
+    if not raw_instance and _is_vercel():
+        # Serverless filesystems are read-only except /tmp (ephemeral,
+        # per-instance) — the only place scratch work may go on Vercel.
+        raw_instance = '/tmp/hdc_instance'
     return AppSettings(
         base_dir=BASE_DIR,
         instance_dir=_resolve_scratch_path(raw_instance),
@@ -203,6 +212,22 @@ def _resolve_secret_key(settings):
     env_secret = (os.environ.get('HDC_SECRET_KEY') or '').strip()
     if env_secret:
         return env_secret
+    if _is_vercel():
+        # No writable persistent filesystem on Vercel: derive a stable
+        # secret from the Supabase service-role key (already required and
+        # server-only). Stable across instances; rotates with that key.
+        # Set HDC_SECRET_KEY explicitly to decouple it from the API key.
+        import hashlib
+        import hmac
+        material = (os.environ.get('SUPABASE_SERVICE_ROLE_KEY')
+                    or os.environ.get('SUPABASE_ANON_KEY') or '').strip()
+        if material:
+            print('[HDC ERP] Vercel: deriving session secret from Supabase '
+                  'keys (set HDC_SECRET_KEY to override).')
+            return hmac.new(
+                material.encode('utf-8'),
+                b'hdc-flask-session-secret-v1',
+                hashlib.sha256).hexdigest()
     path = os.path.join(settings.instance_dir, '.hdc_secret_key')
     try:
         with open(path, encoding='utf-8') as handle:
@@ -241,7 +266,12 @@ def get_flask_config(settings=None):
     return {
         'SECRET_KEY': secret,
         'SQLALCHEMY_DATABASE_URI': settings.database_uri,
-        'SQLALCHEMY_ENGINE_OPTIONS': {'pool_pre_ping': True},
+        # Serverless: never pool across invocations — each checkout gets a
+        # fresh connection (use Supabase's session-mode pooler or direct).
+        'SQLALCHEMY_ENGINE_OPTIONS': (
+            {'pool_pre_ping': True,
+             'poolclass': __import__('sqlalchemy.pool', fromlist=['NullPool']).NullPool}
+            if _is_vercel() else {'pool_pre_ping': True}),
         'SQLALCHEMY_TRACK_MODIFICATIONS': False,
         'HDC_SUPABASE_MODE': True,
         'HDC_SUPABASE_AUTH_ENABLED': True,

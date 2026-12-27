@@ -39,6 +39,12 @@ def _run(command, *, password=None, input_data=None):
             stderr=subprocess.PIPE, env=env, check=False,
         )
     except FileNotFoundError as exc:
+        if os.environ.get('VERCEL'):
+            raise PostgresBackupError(
+                f'PostgreSQL client tool not found: {command[0]}. Vercel '
+                'serverless functions cannot run pg_dump/pg_restore; take '
+                'backups with scripts/hdc_backup.py from a machine that has '
+                'postgresql-client, or use Supabase point-in-time recovery.') from exc
         raise PostgresBackupError(
             f'PostgreSQL client tool not found: {command[0]}. Install '
             'postgresql-client in the deployment image.') from exc
