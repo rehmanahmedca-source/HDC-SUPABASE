@@ -8,7 +8,9 @@ stage-scoped usage), payroll, subcontractors, office/personal management,
 estimation engine, reports and backups.
 
 Stack: **Flask 3 + Flask-Login + Flask-SQLAlchemy + SQLite (WAL) + openpyxl**,
-served by gunicorn (`wsgi:app`).
+served by gunicorn (`wsgi:app`). Optional full Supabase mode uses Postgres,
+Storage, and Supabase Auth while retaining SQLite for local development; see
+[`SUPABASE.md`](SUPABASE.md) for setup, generated SQL, and migration steps.
 
 > This repo was converted from a 20,101-line single-file app into a modular
 > monolith with zero behaviour change. Read

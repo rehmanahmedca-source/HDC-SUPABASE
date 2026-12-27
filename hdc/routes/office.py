@@ -29,11 +29,17 @@ def register(app):
         staff_count = int(OfficeStaff.query.count() or 0)
         active_staff_count = int(OfficeStaff.query.filter(OfficeStaff.active_status == True).count() or 0)
         office_expense_total = _office_expense_total()
+        today = _pkt_today()
+        month_start = today.replace(day=1)
+        month_end = (today.replace(year=today.year + 1, month=1, day=1)
+                     if today.month == 12 else
+                     today.replace(month=today.month + 1, day=1))
         office_expense_month = float(
             db.session.query(func.coalesce(func.sum(OfficeExpense.amount), 0.0))
             .filter(
                 OfficeExpense.is_void == False,
-                func.strftime('%Y-%m', OfficeExpense.date) == _pkt_today().strftime('%Y-%m')
+                OfficeExpense.date >= month_start,
+                OfficeExpense.date < month_end
             )
             .scalar() or 0.0
         )

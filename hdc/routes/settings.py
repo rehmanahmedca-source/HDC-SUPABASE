@@ -4,6 +4,7 @@ Moved verbatim from hdc_erp.py; each handler keeps its
 original @app.route decorator and endpoint name.
 """
 
+import io
 import os
 import tempfile
 
@@ -13,10 +14,14 @@ from flask_login import login_required, logout_user
 from hdc.config import get_runtime_settings
 from hdc.core.admin import _WIPE_TARGETS, _restore_from_backup_zip, _restore_from_paths, _run_admin_maintenance, _wipe_selected_targets
 from hdc.extensions import _admin_only, db
+from hdc.services import supabase_storage
 from hdc.services.accounts import _run_accounts_backfill
 from hdc.services.backups import (
     _backup_filename,
     _backup_health,
+    backup_exists,
+    backup_location,
+    backup_remove,
     _cleanup_backup_temp_artifacts,
     _create_backup_zip,
     _create_preflight_backup,
@@ -68,7 +73,7 @@ def register(app):
             try:
                 if action == 'create_backup':
                     name = _backup_filename()
-                    dst = os.path.join(get_runtime_settings().backup_dir, name)
+                    dst = backup_location(name)
                     _create_backup_zip(dst)
                     _cleanup_backup_temp_artifacts()
                     flash(f'Backup created: {name} (contains DB + XLSX export).', 'success')
@@ -95,8 +100,8 @@ def register(app):
                     if not name:
                         flash('Please select a backup to verify.', 'warning')
                         return redirect(url_for('hdc_settings'))
-                    src = os.path.join(get_runtime_settings().backup_dir, name)
-                    if not os.path.exists(src):
+                    src = backup_location(name)
+                    if not backup_exists(src):
                         flash('Selected backup file not found.', 'danger')
                         return redirect(url_for('hdc_settings'))
                     report = _verify_backup_zip(src)
@@ -135,8 +140,8 @@ def register(app):
                     if not name:
                         flash('Please select a backup to restore.', 'warning')
                         return redirect(url_for('hdc_settings'))
-                    src = os.path.join(get_runtime_settings().backup_dir, name)
-                    if not os.path.exists(src):
+                    src = backup_location(name)
+                    if not backup_exists(src):
                         flash('Selected backup file not found.', 'danger')
                         return redirect(url_for('hdc_settings'))
                     _safety_snapshot('restore')
@@ -151,12 +156,12 @@ def register(app):
                     if (not name) or (not name.lower().endswith('.zip')):
                         flash('Please select a valid backup file to delete.', 'warning')
                         return redirect(url_for('hdc_settings'))
-                    src = os.path.join(get_runtime_settings().backup_dir, name)
-                    if not os.path.exists(src):
+                    src = backup_location(name)
+                    if not backup_exists(src):
                         flash('Selected backup file not found.', 'danger')
                         return redirect(url_for('hdc_settings'))
                     try:
-                        os.remove(src)
+                        backup_remove(src)
                         flash(f'Backup deleted: {name}', 'success')
                     except Exception as ex_rm:
                         flash(f'Unable to delete backup: {ex_rm}', 'danger')
@@ -168,8 +173,9 @@ def register(app):
                         flash('Please choose a backup file (.zip or .db).', 'warning')
                         return redirect(url_for('hdc_settings'))
                     ext = os.path.splitext(up.filename)[1].lower()
-                    if ext not in ('.zip', '.db'):
-                        flash('Unsupported file type. Use .zip or .db', 'danger')
+                    allowed_extensions = ('.zip', '.db', '.dump') if db.engine.dialect.name == 'postgresql' else ('.zip', '.db')
+                    if ext not in allowed_extensions:
+                        flash('Unsupported file type. Use .zip, .db' + (' or .dump' if db.engine.dialect.name == 'postgresql' else ''), 'danger')
                         return redirect(url_for('hdc_settings'))
                     _safety_snapshot('restore')
                     with tempfile.TemporaryDirectory(dir=get_runtime_settings().backup_dir) as tmpdir:
@@ -223,9 +229,13 @@ def register(app):
         safe_name = os.path.basename(filename or '')
         if not safe_name.lower().endswith('.zip'):
             abort(404)
-        p = os.path.join(get_runtime_settings().backup_dir, safe_name)
-        if not os.path.exists(p):
+        p = backup_location(safe_name)
+        if not backup_exists(p):
             abort(404)
+        if supabase_storage.is_remote_uri(p):
+            data = supabase_storage.download_remote_uri(p)
+            return send_file(io.BytesIO(data), as_attachment=True, download_name=safe_name,
+                             mimetype='application/zip')
         return send_file(p, as_attachment=True, download_name=safe_name)
 
 

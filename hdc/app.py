@@ -148,6 +148,16 @@ def create_app(config_overrides=None):
     app.config.update(get_flask_config(settings))
     if config_overrides:
         app.config.update(config_overrides)
+        # A test/development factory may explicitly select SQLite even when a
+        # deployment environment contains Supabase variables.  Keep the feature
+        # flags aligned with the actual engine selected by that override.
+        selected_uri = str(app.config.get('SQLALCHEMY_DATABASE_URI') or '')
+        if selected_uri.startswith('sqlite:'):
+            app.config['HDC_SUPABASE_MODE'] = False
+            if 'HDC_SUPABASE_AUTH_ENABLED' not in config_overrides:
+                app.config['HDC_SUPABASE_AUTH_ENABLED'] = False
+            if 'HDC_SUPABASE_STORAGE_ENABLED' not in config_overrides:
+                app.config['HDC_SUPABASE_STORAGE_ENABLED'] = False
     # Path-bearing services read this per-app value instead of global module
     # constants.  This is what makes two scratch apps safe in one process.
     app.extensions['hdc_settings'] = settings

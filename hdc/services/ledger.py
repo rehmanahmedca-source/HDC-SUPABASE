@@ -48,11 +48,17 @@ def _personal_expense_total():
 
 
 def _personal_expense_month():
+    today = _pkt_today()
+    month_start = today.replace(day=1)
+    month_end = (today.replace(year=today.year + 1, month=1, day=1)
+                 if today.month == 12 else
+                 today.replace(month=today.month + 1, day=1))
     return float(
         db.session.query(func.coalesce(func.sum(PersonalExpense.amount), 0.0))
         .filter(
             PersonalExpense.is_void == False,
-            func.strftime('%Y-%m', PersonalExpense.date) == _pkt_today().strftime('%Y-%m')
+            PersonalExpense.date >= month_start,
+            PersonalExpense.date < month_end
         )
         .scalar() or 0.0
     )

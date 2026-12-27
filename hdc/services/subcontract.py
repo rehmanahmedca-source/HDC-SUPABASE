@@ -359,7 +359,7 @@ def _ensure_subcontract_payment_void_schema():
     })
     try:
         with db.engine.connect() as conn:
-            conn.execute(text("UPDATE hdc_subcontract_payment SET is_void = COALESCE(is_void, 0)"))
+            conn.execute(text("UPDATE hdc_subcontract_payment SET is_void = COALESCE(is_void, FALSE)"))
             conn.commit()
     except Exception:
         try:

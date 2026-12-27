@@ -32,11 +32,13 @@ from uuid import uuid4
 import openpyxl
 
 from hdc.config import BASE_DIR, get_runtime_settings
+from hdc.services import supabase_storage
 from hdc.utils.dates import PKT_ZONE, _pkt_now_naive
 from hdc.utils.format import _quote_ident, _safe_sheet_name
 
 # --- archive layout -------------------------------------------------------
 BACKUP_DB_ARCNAME = 'hdc_erp.db'
+BACKUP_PG_ARCNAME = 'hdc_erp.dump'
 BACKUP_ESTIMATION_ARCNAME = 'project_estimations.json'
 BACKUP_XLSX_ARCNAME = 'hdc_data_export.xlsx'
 BACKUP_MANIFEST_ARCNAME = 'backup_manifest.json'
@@ -78,6 +80,64 @@ _SLUG_RE = re.compile(r'[^a-z0-9]+')
 def _settings(settings=None):
     """Explicit settings win; otherwise the active app's, or the defaults."""
     return settings if settings is not None else get_runtime_settings()
+
+
+def _using_postgres():
+    try:
+        from hdc.extensions import db
+        return db.engine.dialect.name == 'postgresql'
+    except Exception:
+        return False
+
+
+def _digest_bytes(data):
+    return {'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data)}
+
+
+def backup_location(name, settings=None):
+    """Return a local path or supabase:// URI for one backup archive."""
+    st = _settings(settings)
+    safe_name = os.path.basename(str(name or ''))
+    if supabase_storage.storage_enabled():
+        return supabase_storage.remote_uri(supabase_storage.bucket('backups'), safe_name)
+    return os.path.join(st.backup_dir, safe_name)
+
+
+def backup_exists(location):
+    if supabase_storage.is_remote_uri(location):
+        bucket_name, path = supabase_storage.parse_remote_uri(location)
+        return supabase_storage.object_exists(bucket_name, path)
+    return os.path.isfile(location)
+
+
+def backup_remove(location):
+    if supabase_storage.is_remote_uri(location):
+        supabase_storage.delete_remote_uri(location)
+        return True
+    if os.path.exists(location):
+        os.remove(location)
+        return True
+    return False
+
+
+def backup_size(location):
+    if supabase_storage.is_remote_uri(location):
+        bucket_name, path = supabase_storage.parse_remote_uri(location)
+        for item in supabase_storage.list_objects(bucket_name):
+            if item['path'] == path:
+                return int(item.get('size') or 0)
+        raise FileNotFoundError(location)
+    return os.path.getsize(location)
+
+
+def materialize_backup(location, destination):
+    """Copy/download a backup to a local file for verification or restore."""
+    if supabase_storage.is_remote_uri(location):
+        data = supabase_storage.download_remote_uri(location)
+        Path(destination).write_bytes(data)
+    else:
+        shutil.copy2(location, destination)
+    return destination
 
 
 def _ensure_backup_dir(settings=None):
@@ -184,6 +244,13 @@ def _check_backup_database(path):
     """Read-only integrity gate for a candidate database. Returns error list."""
     if not os.path.isfile(path):
         return ['Backup database is missing.'], 0
+    if str(path).lower().endswith('.dump'):
+        try:
+            from hdc.services.postgres_backup import validate_dump
+            names = validate_dump(path, BACKUP_REQUIRED_TABLES)
+            return [], len(names)
+        except Exception as exc:
+            return [f'Backup database dump is invalid or unreadable ({exc}).'], 0
     errors = []
     con = None
     try:
@@ -214,7 +281,49 @@ def _check_backup_database(path):
 # --------------------------------------------------------------------------
 # creating backups
 # --------------------------------------------------------------------------
+def _create_backup_xlsx_postgres(dst_path, settings=None):
+    """Tabular XLSX export using SQLAlchemy instead of sqlite3/PRAGMA."""
+    from sqlalchemy import inspect as sa_inspect, text
+    from hdc.extensions import db
+    st = _settings(settings)
+    wb = openpyxl.Workbook()
+    if wb.active:
+        wb.remove(wb.active)
+    ws_meta = wb.create_sheet(title='README')
+    ws_meta.append(['Generated At (PKT)', _pkt_now_naive().strftime('%Y-%m-%d %H:%M:%S')])
+    ws_meta.append(['Database', db.engine.url.render_as_string(hide_password=True)])
+    ws_meta.append(['Note', 'Tabular export only; use the ZIP dump for restore.'])
+    inspector = sa_inspect(db.engine)
+    table_names = sorted(inspector.get_table_names(schema='public'))
+    used_sheet_names = {'README'}
+    with db.engine.connect() as con:
+        for tname in table_names:
+            sheet_name = _safe_sheet_name(tname, fallback='Table')
+            base_name = sheet_name
+            suffix = 2
+            while sheet_name in used_sheet_names:
+                tail = f'_{suffix}'
+                sheet_name = base_name[:max(1, 31 - len(tail))] + tail
+                suffix += 1
+            used_sheet_names.add(sheet_name)
+            ws = wb.create_sheet(title=sheet_name)
+            cols = [c['name'] for c in inspector.get_columns(tname, schema='public')]
+            if not cols:
+                ws.append(['(no columns detected)'])
+                continue
+            ws.append(cols)
+            ws.freeze_panes = 'A2'
+            col_csv = ', '.join(_quote_ident(c) for c in cols)
+            rows = con.execute(text(f'SELECT {col_csv} FROM {_quote_ident(tname)}'))
+            for row in rows:
+                ws.append([v.hex() if isinstance(v, (bytes, bytearray)) else v for v in row])
+    wb.save(dst_path)
+    return dst_path
+
+
 def _create_backup_xlsx(dst_path, settings=None):
+    if _using_postgres():
+        return _create_backup_xlsx_postgres(dst_path, settings=settings)
     st = _settings(settings)
     db_path = st.db_path
     wb = openpyxl.Workbook()
@@ -282,6 +391,13 @@ def _create_backup_zip(dst_path, settings=None, include_xlsx=True,
     and stage drawings.
     """
     st = _settings(settings)
+    original_destination = dst_path
+    remote_destination = None
+    if supabase_storage.is_remote_uri(dst_path):
+        remote_destination = supabase_storage.parse_remote_uri(dst_path)
+        fd, dst_path = tempfile.mkstemp(prefix='hdc_remote_backup_', suffix='.zip',
+                                        dir=st.instance_dir)
+        os.close(fd)
     manifest = {
         'schema': BACKUP_MANIFEST_SCHEMA,
         'kind': str(kind or 'manual'),
@@ -297,33 +413,43 @@ def _create_backup_zip(dst_path, settings=None, include_xlsx=True,
 
     xlsx_path = None
     db_snapshot_path = None
-    db_fd, db_snapshot_path = tempfile.mkstemp(prefix='hdc_db_snapshot_', suffix='.db',
+    postgres_mode = _using_postgres()
+    if postgres_mode:
+        from hdc.extensions import db
+        manifest['source_db_path'] = db.engine.url.render_as_string(hide_password=True)
+    snapshot_suffix = '.dump' if postgres_mode else '.db'
+    db_fd, db_snapshot_path = tempfile.mkstemp(prefix='hdc_db_snapshot_', suffix=snapshot_suffix,
                                                dir=st.instance_dir)
     os.close(db_fd)
     try:
-        # Take a consistent SQLite snapshot so WAL data is included in backup DB.
-        src = sqlite3.connect(st.db_path)
-        table_count = 0
-        try:
-            dst = sqlite3.connect(db_snapshot_path)
+        if postgres_mode:
+            from hdc.services.postgres_backup import create_dump, postgres_table_count
+            create_dump(db_snapshot_path)
+            table_count = postgres_table_count()
+        else:
+            # Take a consistent SQLite snapshot so WAL data is included.
+            src = sqlite3.connect(st.db_path)
+            table_count = 0
             try:
-                src.backup(dst)
-                dst.commit()
-                # Sanity-check snapshot integrity and presence of critical tables.
-                cur = dst.cursor()
-                for t in BACKUP_REQUIRED_TABLES:
-                    cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name=?", (t,))
-                    if cur.fetchone() is None:
-                        raise RuntimeError(f'Backup snapshot missing required table: {t}')
-                cur.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' "
-                            "AND name NOT LIKE 'sqlite_%'")
-                table_count = cur.fetchone()[0]
-                cur.close()
+                dst = sqlite3.connect(db_snapshot_path)
+                try:
+                    src.backup(dst)
+                    dst.commit()
+                    cur = dst.cursor()
+                    for t in BACKUP_REQUIRED_TABLES:
+                        cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name=?", (t,))
+                        if cur.fetchone() is None:
+                            raise RuntimeError(f'Backup snapshot missing required table: {t}')
+                    cur.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' "
+                                "AND name NOT LIKE 'sqlite_%'")
+                    table_count = cur.fetchone()[0]
+                    cur.close()
+                finally:
+                    dst.close()
             finally:
-                dst.close()
-        finally:
-            src.close()
+                src.close()
         manifest['counts']['tables'] = table_count
+        db_arcname = BACKUP_PG_ARCNAME if postgres_mode else BACKUP_DB_ARCNAME
 
         if include_xlsx:
             fd, xlsx_path = tempfile.mkstemp(prefix='hdc_data_export_', suffix='.xlsx',
@@ -332,8 +458,8 @@ def _create_backup_zip(dst_path, settings=None, include_xlsx=True,
             _create_backup_xlsx(xlsx_path, settings=st)
 
         with zipfile.ZipFile(dst_path, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
-            zf.write(db_snapshot_path, arcname=BACKUP_DB_ARCNAME)
-            manifest['entries'][BACKUP_DB_ARCNAME] = _digest(db_snapshot_path)
+            zf.write(db_snapshot_path, arcname=db_arcname)
+            manifest['entries'][db_arcname] = _digest(db_snapshot_path)
 
             if os.path.exists(st.estimation_store):
                 zf.write(st.estimation_store, arcname=BACKUP_ESTIMATION_ARCNAME)
@@ -343,7 +469,19 @@ def _create_backup_zip(dst_path, settings=None, include_xlsx=True,
                 zf.write(xlsx_path, arcname=BACKUP_XLSX_ARCNAME)
                 manifest['entries'][BACKUP_XLSX_ARCNAME] = _digest(xlsx_path)
 
-            if include_files:
+            if include_files and supabase_storage.storage_enabled():
+                for bucket_kind, arc_root, prefix in (
+                    ('tool_photos', BACKUP_TOOL_PHOTOS_ARC, 'tool-images'),
+                    ('drawings', BACKUP_STAGE_DRAWINGS_ARC, ''),
+                ):
+                    bucket_name = supabase_storage.bucket(bucket_kind)
+                    for item in supabase_storage.list_objects(bucket_name, prefix):
+                        arcname = f"{arc_root}/{item['path']}"
+                        data = supabase_storage.download(bucket_name, item['path'])
+                        zf.writestr(arcname, data)
+                        manifest['entries'][arcname] = _digest_bytes(data)
+                        manifest['counts']['files'] += 1
+            elif include_files:
                 for source_root, arc_root in (
                     (_tool_photo_dir(), BACKUP_TOOL_PHOTOS_ARC),
                     (st.stage_drawings_dir, BACKUP_STAGE_DRAWINGS_ARC),
@@ -357,6 +495,15 @@ def _create_backup_zip(dst_path, settings=None, include_xlsx=True,
             # Written last, from memory, so it can describe everything above.
             zf.writestr(BACKUP_MANIFEST_ARCNAME,
                         json.dumps(manifest, indent=2, sort_keys=True))
+    except Exception:
+        # If archive construction fails before the upload block, do not leave
+        # the temporary remote-destination ZIP behind either.
+        if remote_destination and os.path.exists(dst_path):
+            try:
+                os.remove(dst_path)
+            except OSError:
+                pass
+        raise
     finally:
         for stale in (db_snapshot_path, xlsx_path):
             try:
@@ -364,6 +511,29 @@ def _create_backup_zip(dst_path, settings=None, include_xlsx=True,
                     os.remove(stale)
             except Exception:
                 pass
+    if remote_destination is not None:
+        bucket_name, object_name = remote_destination
+        try:
+            with open(dst_path, 'rb') as handle:
+                supabase_storage.upload(bucket_name, object_name, handle.read(),
+                                        content_type='application/zip', upsert=True)
+        finally:
+            # The temporary archive must survive until the upload has read it,
+            # but must not leak if the network upload fails.
+            if os.path.exists(dst_path):
+                os.remove(dst_path)
+        return original_destination
+    if supabase_storage.storage_enabled():
+        bucket_name = supabase_storage.bucket('backups')
+        object_name = os.path.basename(dst_path)
+        try:
+            with open(dst_path, 'rb') as handle:
+                supabase_storage.upload(bucket_name, object_name, handle.read(),
+                                        content_type='application/zip', upsert=True)
+        finally:
+            if os.path.exists(dst_path):
+                os.remove(dst_path)
+        return supabase_storage.remote_uri(bucket_name, object_name)
     return dst_path
 
 
@@ -382,10 +552,10 @@ def _create_preflight_backup(reason='manual', settings=None):
         name = (f'{PREFLIGHT_PREFIX}{slug}_'
                 f"{_pkt_now_naive().strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:8]}.zip")
         dst = os.path.join(st.backup_dir, name)
-        _create_backup_zip(dst, settings=st, include_xlsx=False,
-                           include_files=True, kind=f'preflight:{slug}',
-                           notes=[f'automatic safety snapshot before {slug}'])
-        return {'ok': True, 'name': name, 'path': dst, 'error': None}
+        created = _create_backup_zip(dst, settings=st, include_xlsx=False,
+                                     include_files=True, kind=f'preflight:{slug}',
+                                     notes=[f'automatic safety snapshot before {slug}'])
+        return {'ok': True, 'name': name, 'path': created, 'error': None}
     except Exception as exc:
         return {'ok': False, 'name': None, 'path': None, 'error': str(exc)}
 
@@ -393,8 +563,39 @@ def _create_preflight_backup(reason='manual', settings=None):
 # --------------------------------------------------------------------------
 # listing, inspecting, verifying
 # --------------------------------------------------------------------------
+def _storage_datetime(value):
+    if not value:
+        return _pkt_now_naive()
+    try:
+        parsed = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+        if parsed.tzinfo is not None:
+            parsed = parsed.astimezone(PKT_ZONE).replace(tzinfo=None)
+        return parsed
+    except (TypeError, ValueError):
+        return _pkt_now_naive()
+
+
 def _list_backups(settings=None):
     st = _settings(settings)
+    if supabase_storage.storage_enabled():
+        rows = []
+        bucket_name = supabase_storage.bucket('backups')
+        for item in supabase_storage.list_objects(bucket_name):
+            name = os.path.basename(item['path'])
+            if not name.lower().endswith('.zip'):
+                continue
+            modified = _storage_datetime(item.get('updated_at') or item.get('created_at'))
+            row = {
+                'name': name,
+                'size': int(item.get('size') or 0),
+                'modified': modified,
+                'path': supabase_storage.remote_uri(bucket_name, item['path']),
+                'preflight': name.startswith(PREFLIGHT_PREFIX),
+            }
+            row['moment'] = _backup_moment(row)
+            rows.append(row)
+        rows.sort(key=lambda row: row['modified'], reverse=True)
+        return rows
     rows = []
     try:
         names = os.listdir(st.backup_dir)
@@ -447,8 +648,11 @@ def _verify_extracted_backup(extract_dir, report=None):
     """
     report = report if report is not None else _blank_report(extract_dir)
     db_file = os.path.join(extract_dir, BACKUP_DB_ARCNAME)
+    pg_file = os.path.join(extract_dir, BACKUP_PG_ARCNAME)
+    if not os.path.exists(db_file) and os.path.exists(pg_file):
+        db_file = pg_file
     if not os.path.exists(db_file):
-        report['errors'].append('Archive does not contain hdc_erp.db.')
+        report['errors'].append('Archive does not contain hdc_erp.db or hdc_erp.dump.')
         return report
 
     manifest = None
@@ -496,6 +700,14 @@ def _verify_backup_zip(zip_path, settings=None):
     the manifest checksums when the archive has one, and runs the same
     integrity/foreign-key gate the restore path uses.
     """
+    if supabase_storage.is_remote_uri(zip_path):
+        with tempfile.TemporaryDirectory(prefix='hdc-remote-verify-') as tmpdir:
+            local_path = os.path.join(tmpdir, os.path.basename(str(zip_path)))
+            materialize_backup(zip_path, local_path)
+            report = _verify_backup_zip(local_path, settings=settings)
+            report['path'] = str(zip_path)
+            report['name'] = os.path.basename(str(zip_path))
+            return report
     report = _blank_report(zip_path)
     if not os.path.isfile(report['path']):
         report['errors'].append('Backup file not found.')
@@ -537,10 +749,10 @@ def _backup_health(settings=None, max_age_hours=DEFAULT_MAX_AGE_HOURS, now=None)
     if age_hours is not None and age_hours > float(max_age_hours or 0):
         warnings.append(
             f'Newest backup is {age_hours:.1f} h old (expected daily).')
-    if disk_total and total > disk_total * DISK_SHARE_WATERMARK:
+    if disk_total and not supabase_storage.storage_enabled() and total > disk_total * DISK_SHARE_WATERMARK:
         warnings.append('Backups now use more than '
                         f'{int(DISK_SHARE_WATERMARK * 100)}% of the disk.')
-    if disk_free and disk_free < DISK_LOW_WATER_BYTES:
+    if disk_free and not supabase_storage.storage_enabled() and disk_free < DISK_LOW_WATER_BYTES:
         warnings.append('Less than '
                         f'{DISK_LOW_WATER_BYTES // (1024 * 1024)} MB free on the backup disk.')
 
@@ -557,7 +769,8 @@ def _backup_health(settings=None, max_age_hours=DEFAULT_MAX_AGE_HOURS, now=None)
         'disk_free_bytes': disk_free,
         'disk_total_bytes': disk_total,
         'warnings': warnings,
-        'backup_dir': st.backup_dir,
+        'backup_dir': (supabase_storage.remote_uri(supabase_storage.bucket('backups'), '')
+                       if supabase_storage.storage_enabled() else st.backup_dir),
     }
 
 
@@ -601,9 +814,7 @@ def _prune_saved_backups(keep_latest=10, settings=None, max_bytes=0):
 
 def _remove_backup(row):
     try:
-        if os.path.exists(row['path']):
-            os.remove(row['path'])
-        return True
+        return backup_remove(row['path'])
     except Exception:
         return False
 
@@ -723,6 +934,26 @@ def _restore_backup_files(extract_dir, settings=None, app=None):
     """
     st = _settings(settings)
     report = {'copied': 0, 'dirs': [], 'errors': []}
+    if supabase_storage.storage_enabled():
+        for arc_root, bucket_kind, prefix in (
+            (BACKUP_TOOL_PHOTOS_ARC, 'tool_photos', 'tool-images'),
+            (BACKUP_STAGE_DRAWINGS_ARC, 'drawings', ''),
+        ):
+            source = os.path.join(extract_dir, *arc_root.split('/'))
+            if not os.path.isdir(source):
+                continue
+            bucket_name = supabase_storage.bucket(bucket_kind)
+            for full, rel in _iter_files(source):
+                try:
+                    object_name = f'{prefix}/{rel}' if prefix else rel
+                    with open(full, 'rb') as handle:
+                        supabase_storage.upload(bucket_name, object_name, handle.read(),
+                                                content_type='application/octet-stream', upsert=True)
+                    report['copied'] += 1
+                except Exception as exc:
+                    report['errors'].append(f'Cannot restore {rel}: {exc}')
+            report['dirs'].append(supabase_storage.remote_uri(bucket_name, prefix))
+        return report
     for arc_root, dest_root in (
         (BACKUP_TOOL_PHOTOS_ARC, _tool_photo_dir(app)),
         (BACKUP_STAGE_DRAWINGS_ARC, st.stage_drawings_dir),
@@ -760,7 +991,8 @@ def _cleanup_backup_temp_artifacts(settings=None):
             p = os.path.join(st.instance_dir, name)
             if not os.path.isfile(p):
                 continue
-            if (name.startswith('hdc_db_snapshot_') and name.endswith('.db')) or \
+            if (name.startswith('hdc_db_snapshot_') and name.endswith(('.db', '.dump'))) or \
+               (name.startswith('hdc_remote_backup_') and name.endswith('.zip')) or \
                (name.startswith('hdc_data_export_') and name.endswith('.xlsx')):
                 try:
                     os.remove(p)

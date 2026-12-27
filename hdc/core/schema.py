@@ -9,6 +9,17 @@ from hdc.extensions import db
 from hdc.utils.dates import _pkt_now_naive
 
 def _ensure_timeentry_unique_indexes():
+    if db.engine.dialect.name != 'sqlite':
+        from hdc.core.postgres import POSTGRES_INDEX_STATEMENTS
+        with db.engine.connect() as conn:
+            for statement in POSTGRES_INDEX_STATEMENTS:
+                if 'uq_time_entry_active_worker_checkin' in statement:
+                    try:
+                        conn.execute(text(statement))
+                        conn.commit()
+                    except Exception:
+                        conn.rollback()
+        return
     with db.engine.connect() as conn:
         try:
             conn.execute(text("""
@@ -36,18 +47,22 @@ def _ensure_timeentry_attendance_day_schema():
 
 
 def _ensure_runtime_flags_table():
-    db.session.execute(text("""
-        CREATE TABLE IF NOT EXISTS hdc_runtime_flag (
-            key VARCHAR(80) PRIMARY KEY,
-            value TEXT,
-            updated_at DATETIME
-        )
-    """))
-    db.session.commit()
+    # Use the ORM definition so the same table has SERIAL/TIMESTAMP types on
+    # Postgres and remains compatible with existing SQLite databases.
+    from hdc.models.core import RuntimeFlag
+    RuntimeFlag.__table__.create(db.engine, checkfirst=True)
 
 
 def _run_migrations():
-    """Safely add new columns to existing tables (SQLite-compatible)."""
+    """Safely add new columns to existing tables (SQLite-compatible).
+
+    Postgres uses the ORM/PostgreSQL migration path instead; none of the raw
+    SQLite DDL below is ever sent to Supabase.
+    """
+    if db.engine.dialect.name != 'sqlite':
+        from hdc.core.postgres import ensure_postgres_schema
+        ensure_postgres_schema()
+        return
     with db.engine.connect() as conn:
         try:
             conn.execute(text("""
@@ -1054,8 +1069,18 @@ def _run_migrations():
 
 
 def _ensure_table_columns_sqlite(table_name, columns):
-    """Best-effort column auto-heal for SQLite tables on legacy DB files."""
+    """Best-effort additive column healing for legacy database files.
+
+    The historical function name is retained for compatibility with routes and
+    scripts.  On Postgres it delegates to the ORM-aware additive migration;
+    SQLite keeps its original PRAGMA-based implementation.
+    """
     if not table_name or not columns:
+        return
+    if db.engine.dialect.name != 'sqlite':
+        from hdc.core.postgres import ensure_additive_column
+        for col_name in columns:
+            ensure_additive_column(table_name, col_name)
         return
     with db.engine.connect() as conn:
         try:

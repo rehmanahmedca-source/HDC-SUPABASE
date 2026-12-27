@@ -271,6 +271,7 @@ def _role_may_read(path):
 # --- Login Manager ---------------------------------------------------------
 def load_user(uid):
     from hdc.models.auth import HDCUser
+    from hdc.services import supabase_auth
     user = db.session.get(HDCUser, int(uid))
     # Do not restore a suspended user's existing Flask-Login session. Merely
     # blocking future logins would leave already-open sessions usable.
@@ -283,4 +284,33 @@ def load_user(uid):
         return None
     if presented_version != current_version:
         return None
+
+    if supabase_auth.auth_enabled():
+        # A Flask session alone is not proof of Supabase identity.  Validate
+        # the access token with GoTrue on restoration and refresh it once when
+        # possible.  Failure is fail-closed; local permissions are never used
+        # to bypass an invalid provider session.
+        if not getattr(user, 'supabase_id', None):
+            return None
+        access_token = session.get('_supabase_access_token')
+        if not access_token:
+            return None
+        try:
+            supabase_auth.validate_identity(access_token, user.supabase_id)
+        except Exception:
+            refresh_token = session.get('_supabase_refresh_token')
+            if not refresh_token:
+                return None
+            try:
+                payload = supabase_auth.refresh_session(refresh_token)
+                new_access, new_refresh, supabase_id = supabase_auth.session_tokens(payload)
+                if not new_access or str(supabase_id) != str(user.supabase_id):
+                    return None
+                supabase_auth.validate_identity(new_access, user.supabase_id)
+            except Exception:
+                return None
+            session['_supabase_access_token'] = new_access
+            session['_supabase_refresh_token'] = new_refresh
+            session['_supabase_user_id'] = str(supabase_id)
+            session.modified = True
     return user

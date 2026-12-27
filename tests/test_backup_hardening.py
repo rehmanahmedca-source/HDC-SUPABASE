@@ -28,7 +28,7 @@ from qa_support import IsolatedAppTest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 
-from hdc.services import backups
+from hdc.services import backups, supabase_storage
 from hdc.services.backups import (
     BACKUP_DB_ARCNAME,
     BACKUP_MANIFEST_ARCNAME,
@@ -109,6 +109,27 @@ class BackupCoverageTest(IsolatedAppTest):
         self.assertEqual((photos / 'tool-1.webp').read_bytes(), b'PHOTO-BYTES')
         self.assertEqual((drawings / 'plan.pdf').read_bytes(), b'PDF-BYTES')
         self.assertEqual(report['errors'], [])
+
+    def test_remote_destination_uploads_before_removing_temporary_zip(self):
+        """A Storage upload must read the archive, not a deleted tempfile."""
+        uploaded = []
+
+        def capture_upload(bucket, object_name, data, **_kwargs):
+            uploaded.append((bucket, object_name, bytes(data)))
+
+        destination = supabase_storage.remote_uri('backups', 'remote-test.zip')
+        with self.app.app_context(), \
+                patch.object(supabase_storage, 'storage_enabled', return_value=True), \
+                patch.object(supabase_storage, 'upload', side_effect=capture_upload):
+            created = _create_backup_zip(
+                destination, include_xlsx=False, include_files=False)
+
+        self.assertEqual(created, destination)
+        self.assertEqual(len(uploaded), 1)
+        self.assertEqual(uploaded[0][0:2], ('backups', 'remote-test.zip'))
+        self.assertTrue(uploaded[0][2].startswith(b'PK'))
+        instance_dir = Path(self.app.extensions['hdc_settings'].instance_dir)
+        self.assertEqual(list(instance_dir.glob('hdc_remote_backup_*.zip')), [])
 
     def test_tampered_archive_fails_verification(self):
         archive = self._archive('good.zip')

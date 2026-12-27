@@ -14,8 +14,9 @@ from flask_login import current_user, login_required
 from hdc.extensions import _admin_only, db
 from hdc.models.auth import ActivityLog, HDCUser
 from hdc.models.projects import Project, Stage
+from hdc.services import supabase_auth
 from hdc.services.audit import log_action
-from hdc.services.password_vault import assign_password, vault_problem, viewable_password
+from hdc.services.password_vault import vault_problem, viewable_password
 from hdc.services.permissions import PAGE_CATALOG, PAGE_TREE, permission_editor_grants
 from hdc.services.record_permissions import (record_catalog, record_grant_cards, record_label,
     record_models, record_permissions_from_form, parse_report_sections, report_section_page_grants)
@@ -29,6 +30,18 @@ def _private_json(payload, status=200):
     response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, private'
     response.headers['Pragma'] = 'no-cache'
     return response
+
+
+def _provision_identity(user, raw_password):
+    """Provision Supabase identity without ever falling back to local auth."""
+    try:
+        supabase_auth.provision_user(user, raw_password)
+        return True
+    except Exception as exc:
+        # The broad provider boundary keeps a network/SDK error from leaving a
+        # half-created local user.  No credentials are included in the message.
+        flash(f'Unable to provision Supabase Auth user: {exc}', 'danger')
+        return False
 
 
 def _permissions_from_form(form):
@@ -193,7 +206,8 @@ def register(app):
                     if role not in {'admin', 'manager', 'accountant', 'staff'}:
                         role = 'manager'
                     user = HDCUser(username=uname, role=role)
-                    assign_password(user, raw_pwd)
+                    if not _provision_identity(user, raw_pwd):
+                        return redirect(url_for('hdc_users'))
                     _save_access_from_form(user, request.form)
                     db.session.add(user)
                     db.session.commit()
@@ -202,6 +216,11 @@ def register(app):
                 uid = request.form.get('user_id', type=int)
                 u   = HDCUser.query.get(uid)
                 if u and u.id != current_user.id:
+                    try:
+                        supabase_auth.delete_identity(u)
+                    except Exception as exc:
+                        flash(f'Unable to delete Supabase Auth identity: {exc}', 'danger')
+                        return redirect(url_for('hdc_users'))
                     db.session.delete(u); db.session.commit()
                     flash('User deleted.', 'success')
                 else:
@@ -224,6 +243,11 @@ def register(app):
                           HDCUser.query.filter_by(role='admin', is_active=True).count() <= 1):
                         flash('The last active administrator cannot be suspended.', 'warning')
                     else:
+                        try:
+                            supabase_auth.set_identity_active(user, should_be_active)
+                        except Exception as exc:
+                            flash(f'Unable to update Supabase Auth status: {exc}', 'danger')
+                            return redirect(url_for('hdc_users'))
                         user.is_active = should_be_active
                         # Invalidate already-issued sessions when suspending;
                         # they stay invalid even after later reactivation.
@@ -271,7 +295,11 @@ def register(app):
                     elif new_pwd != confirm_pwd:
                         flash('The new password and confirmation do not match.', 'danger')
                     else:
-                        assign_password(user, new_pwd)
+                        try:
+                            supabase_auth.reset_user_password(user, new_pwd)
+                        except Exception as exc:
+                            flash(f'Unable to reset Supabase Auth password: {exc}', 'danger')
+                            return redirect(url_for('hdc_users'))
                         user.auth_version = int(user.auth_version or 0) + 1
                         log_action(current_user, 'update',
                                    f'Password reset for user {user.username}.',
@@ -293,7 +321,8 @@ def register(app):
         record_cards_by_user = {user.id: record_grant_cards(user, catalog) for user in users}
         project_options, stages_by_project, stage_projects, stage_labels = _cascade_options()
         return render_template('users/users.html', users=users, stages=stages,
-            password_vault_problem=vault_problem(),
+            password_vault_problem=(('Supabase Auth manages passwords; local password viewing is disabled.'
+                                     if supabase_auth.auth_enabled() else vault_problem())),
             record_catalog=catalog,
             record_cards_by_user=record_cards_by_user,
             project_options=project_options,
@@ -323,6 +352,11 @@ def register(app):
         user = db.session.get(HDCUser, user_id)
         if user is None:
             return _private_json({'ok': False, 'message': 'User not found.'}, 404)
+        if supabase_auth.auth_enabled():
+            return _private_json({
+                'ok': False,
+                'message': 'Supabase Auth passwords cannot be viewed or recovered. Use the administrator password reset flow.',
+            }, 409)
         password = viewable_password(user)
         if password is None:
             problem = vault_problem()

@@ -30,6 +30,7 @@ from hdc.services.record_permissions import report_section_allowed
 from hdc.services.reporting import _project_report_data
 from hdc.utils.dates import _pkt_now, _pkt_today
 from hdc.utils.format import _parse_date
+from hdc.utils.sql import sql_date
 
 
 def _require_report_section(section, project_id=None):
@@ -146,7 +147,7 @@ def register(app):
 
         if worker_worker_id:
             wdq = (db.session.query(
-                    func.date(TimeEntry.check_in).label('work_date'),
+                    sql_date(TimeEntry.check_in).label('work_date'),
                     Worker.name.label('worker_name'),
                     Project.name.label('project_name'),
                     Stage.name.label('stage_name'),
@@ -159,12 +160,12 @@ def register(app):
                   .filter(TimeEntry.is_void == False))
             wdq = _apply_worker_filters(wdq)
             worker_detail_rows = (wdq.group_by(
-                                    func.date(TimeEntry.check_in),
+                                    sql_date(TimeEntry.check_in),
                                     Worker.name,
                                     Project.name,
                                     Stage.name
                                   )
-                                  .order_by(func.date(TimeEntry.check_in).desc(), Project.name.asc(), Stage.name.asc())
+                                  .order_by(sql_date(TimeEntry.check_in).desc(), Project.name.asc(), Stage.name.asc())
                                   .all())
             worker_grand_days = len({str(r.work_date) for r in worker_detail_rows if r.work_date})
             worker_grand_hours = sum(float(r.total_hours or 0) for r in worker_detail_rows)
@@ -174,7 +175,7 @@ def register(app):
                     Worker.id.label('worker_id'),
                     Worker.name.label('worker_name'),
                     Worker.role_type.label('worker_trade'),
-                    func.count(func.distinct(func.date(TimeEntry.check_in))).label('days_worked'),
+                    func.count(func.distinct(sql_date(TimeEntry.check_in))).label('days_worked'),
                     func.coalesce(func.sum(TimeEntry.hours), 0.0).label('total_hours'),
                     func.coalesce(func.sum(TimeEntry.wage_calculated), 0.0).label('total_wage')
                   )

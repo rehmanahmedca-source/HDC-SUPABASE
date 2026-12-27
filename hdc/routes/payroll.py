@@ -18,6 +18,7 @@ from hdc.services.ledger import _payroll_payable_balance
 from hdc.services.timekeeping import _has_recent_duplicate
 from hdc.utils.dates import _pkt_now, _pkt_now_naive, _pkt_today
 from hdc.utils.format import _flt, _parse_date
+from hdc.utils.sql import sql_date
 
 def register(app):
     """Register Payroll runs, salary cards and history."""
@@ -283,7 +284,7 @@ def register(app):
                                 .order_by(TimeEntry.check_in.asc())
                                 .all()) if worker_ids else []
 
-            first_entry_raw = (db.session.query(TimeEntry.worker_id, func.min(func.date(TimeEntry.check_in)))
+            first_entry_raw = (db.session.query(TimeEntry.worker_id, func.min(sql_date(TimeEntry.check_in)))
                                .filter(TimeEntry.worker_id.in_(worker_ids), TimeEntry.is_void == False)
                                .group_by(TimeEntry.worker_id)
                                .all()) if worker_ids else []

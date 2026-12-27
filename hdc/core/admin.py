@@ -9,16 +9,20 @@ import sqlite3
 import tempfile
 from pathlib import Path
 
+from flask import current_app
 from sqlalchemy import text
 
 from hdc.config import get_runtime_settings
 from hdc.core.bootstrap import _bootstrap_hdc, _ensure_bootstrap_once
 from hdc.extensions import db
 from hdc.models.workforce import TimeEntry
+from hdc.services import supabase_storage
 from hdc.services.audit import _audit_paused
 from hdc.services.backups import (
     BACKUP_DB_ARCNAME,
+    BACKUP_PG_ARCNAME,
     BACKUP_ESTIMATION_ARCNAME,
+    materialize_backup,
     _restore_backup_files,
     _safe_extract_zip,
     _verify_extracted_backup,
@@ -29,6 +33,15 @@ from hdc.utils.sqlite import begin_sqlite_write, incoming_foreign_key_reference
 
 def _validate_restore_database(path):
     """Read-only checks must finish before any target file/session is touched."""
+    if db.engine.dialect.name == 'postgresql':
+        if not str(path).lower().endswith('.dump'):
+            raise ValueError('Supabase Postgres restores require a .dump backup archive member.')
+        from hdc.services.postgres_backup import validate_dump
+        try:
+            validate_dump(path, {'hdc_user', 'hdc_project', 'hdc_account', 'hdc_account_txn'})
+        except Exception as exc:
+            raise ValueError(f'Backup database dump is invalid or unreadable: {exc}') from exc
+        return
     if not os.path.isfile(path):
         raise ValueError('Backup database is missing.')
     try:
@@ -46,10 +59,20 @@ def _validate_restore_database(path):
 
 
 def _restore_from_paths(db_path, estimation_path=None):
-    # Both raw .db uploads and ZIPs take this path. An extension is not proof
-    # that an upload is a database. Never replace live data before validation.
+    # Both raw database uploads and ZIPs take this path. An extension is not
+    # proof that an upload is a database. Never replace live data before validation.
     _validate_restore_database(db_path)
     settings = get_runtime_settings()
+    if db.engine.dialect.name == 'postgresql':
+        from hdc.services.postgres_backup import restore_dump
+        db.session.remove()
+        db.engine.dispose()
+        restore_dump(db_path)
+        if estimation_path and os.path.exists(estimation_path):
+            shutil.copy2(estimation_path, settings.estimation_store)
+        _ensure_bootstrap_once(force=True)
+        return
+    # SQLite file-swap restore remains below for local development/backups.
     target_db = settings.db_path
     db.session.remove()
     db.engine.dispose()
@@ -98,12 +121,20 @@ def _restore_from_backup_zip(zip_path):
     are merged afterwards — they are never a reason to roll back a database
     that has already been swapped successfully.
     """
+    if supabase_storage.is_remote_uri(zip_path):
+        with tempfile.TemporaryDirectory(prefix='restore-remote-') as remote_tmp:
+            local_path = os.path.join(remote_tmp, os.path.basename(str(zip_path)))
+            materialize_backup(zip_path, local_path)
+            return _restore_from_backup_zip(local_path)
     tmpdir = tempfile.mkdtemp(prefix='restore-extract-', dir=get_runtime_settings().instance_dir)
     try:
         _safe_extract_zip(zip_path, tmpdir)
         db_file = os.path.join(tmpdir, BACKUP_DB_ARCNAME)
+        pg_file = os.path.join(tmpdir, BACKUP_PG_ARCNAME)
+        if not os.path.exists(db_file) and os.path.exists(pg_file):
+            db_file = pg_file
         if not os.path.exists(db_file):
-            raise ValueError('Backup ZIP must contain hdc_erp.db')
+            raise ValueError('Backup ZIP must contain hdc_erp.db or hdc_erp.dump')
         # Manifest checksums (when the archive has one) plus the integrity,
         # required-table and foreign-key gate — all before the live swap.
         report = _verify_extracted_backup(tmpdir)
@@ -315,7 +346,7 @@ def _wipe_selected_targets(target_keys):
     wipe_tools = 'tools' in keys
     wipe_accounts = 'accounts' in keys
     protected_wipe = bool({'projects', 'expenses'} & set(keys))
-    if protected_wipe:
+    if protected_wipe or db.engine.dialect.name == 'postgresql':
         # Lock before checking, and keep the lock through the delete. Foreign
         # keys stay enabled; defer them to commit for cross-target ordering.
         conn = db.session.connection()
@@ -332,24 +363,43 @@ def _wipe_selected_targets(target_keys):
                                        ('hdc_tool_rental_discount', 'tool_rental_discount')):
                     if target not in tables:
                         continue
-                    found = conn.exec_driver_sql(
+                    found = conn.execute(text(
                         f'SELECT 1 FROM hdc_account_txn AS txn JOIN "{target}" AS source '
-                        'ON txn.source_id = source.id WHERE lower(txn.source_type) = ? '
-                        'OR lower(txn.source_type) LIKE ? LIMIT 1',
-                        (prefix, prefix + ':%')).first()
+                        'ON txn.source_id = source.id '
+                        'WHERE lower(txn.source_type) = :prefix '
+                        'OR lower(txn.source_type) LIKE :pattern LIMIT 1'),
+                        {'prefix': prefix, 'pattern': prefix + ':%'}).first()
                     if found:
                         raise ValueError(f'Cannot wipe {target}: Accounts still contains linked history. '
                                          'Retain the history or select Accounts as well.')
-            conn.exec_driver_sql('PRAGMA defer_foreign_keys=ON')
+            postgres_dropped = None
+            if conn.dialect.name == 'sqlite':
+                conn.exec_driver_sql('PRAGMA defer_foreign_keys=ON')
+            else:
+                # Most application FKs are not DEFERRABLE, so SET CONSTRAINTS
+                # cannot make arbitrary wipe ordering work on Postgres. Drop
+                # only constraints touching the selected tables inside this
+                # transaction, delete, then recreate them before commit. Any
+                # failure rolls back both the deletes and the DDL.
+                from hdc.core.postgres import (
+                    drop_foreign_keys as drop_postgres_foreign_keys,
+                    restore_foreign_keys as restore_postgres_foreign_keys,
+                )
+                postgres_dropped = drop_postgres_foreign_keys(conn, tables)
             for table in tables:
                 conn.exec_driver_sql('DELETE FROM "' + table.replace('"', '""') + '"')
+            if postgres_dropped is not None:
+                restore_postgres_foreign_keys(conn, postgres_dropped)
             db.session.commit()
         except Exception:
             db.session.rollback()
             raise
     # Before the deletes: tool rent that was posted to Accounts must not
     # survive as orphan income.
-    if not protected_wipe:
+    # Postgres has already performed the transactional wipe above.  Keep the
+    # legacy foreign-key-disabled path SQLite-only, otherwise Postgres rows are
+    # deleted a second time after the first commit.
+    if not protected_wipe and db.engine.dialect.name == 'sqlite':
         if wipe_tools and not wipe_accounts:
             _void_tool_rental_ledger_income()
         db.session.execute(text('PRAGMA foreign_keys=OFF'))
@@ -373,10 +423,18 @@ def _wipe_selected_targets(target_keys):
     with _audit_paused():
         _bootstrap_hdc()
 
-    # Reclaim space after large wipes.
-    with db.engine.connect() as conn:
-        conn.execute(text('VACUUM'))
-        conn.commit()
+    # Reclaim space after large wipes. VACUUM cannot run inside a normal
+    # PostgreSQL transaction, so use autocommit there.
+    try:
+        with db.engine.connect() as conn:
+            if conn.dialect.name == 'sqlite':
+                conn.execute(text('VACUUM'))
+            else:
+                conn = conn.execution_options(isolation_level='AUTOCOMMIT')
+                conn.execute(text('VACUUM (ANALYZE)'))
+            conn.commit()
+    except Exception as ex:
+        current_app.logger.warning('Post-wipe vacuum skipped: %s', ex)
 
     return {'targets': keys, 'tables': len(tables)}
 

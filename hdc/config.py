@@ -39,6 +39,104 @@ def _load_local_env():
 _load_local_env()
 
 
+def _env_first(*names, default=''):
+    """Return the first non-empty environment value from ``names``."""
+    for name in names:
+        value = (os.environ.get(name) or '').strip()
+        if value:
+            return value
+    return default
+
+
+def supabase_database_url():
+    """Return the configured Supabase Postgres connection URL, if any."""
+    return _env_first('SUPABASE_DB_URL', 'SUPABASE_DATABASE_URL')
+
+
+def normalize_database_url(raw_url):
+    """Make a Postgres URL usable by SQLAlchemy without changing its host.
+
+    Supabase dashboard URLs commonly start with ``postgresql://`` or
+    ``postgres://``.  SQLAlchemy needs an explicit DBAPI name; psycopg 3 is
+    preferred, with psycopg2 as a compatibility option for older deployments.
+    """
+    value = (raw_url or '').strip()
+    if value.startswith('postgres://'):
+        value = 'postgresql://' + value[len('postgres://'):]
+    if value.startswith('postgresql://'):
+        try:
+            import psycopg  # noqa: F401
+            return 'postgresql+psycopg://' + value[len('postgresql://'):]
+        except ImportError:
+            return 'postgresql+psycopg2://' + value[len('postgresql://'):]
+    return value
+
+
+def _env_flag(name, default=False):
+    raw = (os.environ.get(name) or '').strip().lower()
+    if not raw:
+        return default
+    return raw in ('1', 'true', 'yes', 'on')
+
+
+def _is_postgres_uri(value):
+    return str(value or '').strip().lower().startswith(
+        ('postgresql:', 'postgresql+', 'postgres:'))
+
+
+def _is_sqlite_uri(value):
+    return str(value or '').strip().lower().startswith('sqlite:')
+
+
+def full_baas_requested():
+    """Return whether the operator explicitly requested the full BaaS mode.
+
+    ``HDC_MODE=full_baas`` is the readable deployment setting.  The boolean
+    aliases are accepted for existing environment-driven launchers.  This is
+    a validation request, not a second database selector: the actual connection
+    still comes from ``SUPABASE_DB_URL`` (or an explicit SQLite factory path).
+    """
+    for name in ('HDC_MODE', 'HDC_DEPLOYMENT_MODE', 'HDC_BACKEND'):
+        if (os.environ.get(name) or '').strip().lower() == 'full_baas':
+            return True
+    return any(_env_flag(name) for name in ('FULL_BAAS', 'HDC_FULL_BAAS'))
+
+
+def supabase_mode():
+    """Whether the application should use its Supabase Postgres backend."""
+    return bool(supabase_database_url())
+
+
+def supabase_auth_enabled():
+    """Whether login should be delegated to Supabase Auth.
+
+    In full Supabase mode this is deliberately true even while credentials are
+    incomplete.  The Auth service then raises a useful configuration error;
+    it must never silently authenticate against the old local password hash.
+    ``SUPABASE_AUTH_ENABLED=0`` is available for a deliberate DB-only test
+    deployment, and ``SUPABASE_AUTH_ENABLED=1`` can enable Auth with SQLite for
+    isolated integration tests.
+    """
+    if (os.environ.get('SUPABASE_AUTH_ENABLED') or '').strip():
+        return _env_flag('SUPABASE_AUTH_ENABLED')
+    if supabase_mode():
+        return True
+    return _env_flag('SUPABASE_AUTH_ENABLED')
+
+
+def supabase_storage_enabled():
+    """Whether operator files should use Supabase Storage.
+
+    As with Auth, full Supabase mode fails closed instead of writing operator
+    files to the checkout when Storage variables are missing.
+    """
+    if (os.environ.get('SUPABASE_STORAGE_ENABLED') or '').strip():
+        return _env_flag('SUPABASE_STORAGE_ENABLED')
+    if supabase_mode():
+        return True
+    return _env_flag('SUPABASE_STORAGE_ENABLED')
+
+
 def _resolve_path(raw_path, default_path):
     val = (raw_path or '').strip()
     if not val:
@@ -59,14 +157,20 @@ class AppSettings:
     db_path: str
     estimation_store: str
     backup_dir: str
+    # Empty means the legacy SQLite URI.  Keeping this on the settings object
+    # makes app-factory overrides deterministic and avoids reading a different
+    # database URL in a second request or worker.
+    database_uri: str = ''
 
 
-def load_settings(instance_dir=None, db_path=None):
+def load_settings(instance_dir=None, db_path=None, database_uri=None):
     """Build settings from current environment values.
 
     This is intentionally called for every ``create_app`` invocation rather
     than only at module import time.  It makes app-factory tests and command
-    line tools with separate databases deterministic.
+    line tools with separate databases deterministic.  ``database_uri`` is an
+    explicit factory/CLI backend override; an explicit SQLite URI remains a
+    deliberate local development choice, not a silent fallback.
     """
     _load_local_env()
     raw_instance = (instance_dir if instance_dir is not None
@@ -76,7 +180,8 @@ def load_settings(instance_dir=None, db_path=None):
         os.path.join(BASE_DIR, 'hdc_instance')
     )
 
-    raw_db = db_path if db_path is not None else os.environ.get('HDC_DB_PATH')
+    raw_db = (db_path if db_path is not None and str(db_path).strip()
+              else os.environ.get('HDC_DB_PATH'))
     if raw_db is None or not str(raw_db).strip():
         raw_db = (
             os.path.join(resolved_instance, 'hdc_erp_integrated.db')
@@ -85,6 +190,34 @@ def load_settings(instance_dir=None, db_path=None):
         )
     resolved_db = _resolve_path(raw_db, os.path.join(resolved_instance, 'hdc_erp.db'))
 
+    # An explicit SQLAlchemy URI is the strongest factory/CLI override.  An
+    # explicit HDC_DB_PATH/db_path is the equivalent path-based escape hatch.
+    # Otherwise SUPABASE_DB_URL selects Postgres.
+    explicit_uri = str(database_uri or '').strip()
+    explicit_db_path = ((db_path is not None and bool(str(db_path).strip()))
+                        or bool((os.environ.get('HDC_DB_PATH') or '').strip()))
+    if explicit_uri:
+        database_uri = normalize_database_url(explicit_uri)
+        if (full_baas_requested() and not _is_postgres_uri(database_uri)
+                and not _is_sqlite_uri(database_uri)):
+            raise RuntimeError(
+                'full_baas mode requires a Postgres database URI; refusing to '
+                'use an unsupported backend silently.')
+    else:
+        supabase_url = '' if explicit_db_path else supabase_database_url()
+        if full_baas_requested() and not explicit_db_path and not supabase_url:
+            raise RuntimeError(
+                'full_baas mode requires SUPABASE_DB_URL (or SUPABASE_DATABASE_URL). '
+                'Refusing to silently fall back to SQLite; set a database URL or '
+                'choose the local SQLite mode explicitly.')
+        if (full_baas_requested() and supabase_url
+                and not _is_postgres_uri(supabase_url)):
+            raise RuntimeError(
+                'full_baas mode requires a Postgres SUPABASE_DB_URL '
+                '(postgresql:// or postgres://); refusing to use another backend.')
+        database_uri = (normalize_database_url(supabase_url) if supabase_url
+                        else f'sqlite:///{resolved_db}')
+
     return AppSettings(
         base_dir=BASE_DIR,
         instance_dir=resolved_instance,
@@ -92,6 +225,7 @@ def load_settings(instance_dir=None, db_path=None):
         db_path=resolved_db,
         estimation_store=os.path.join(resolved_instance, 'project_estimations.json'),
         backup_dir=os.path.join(resolved_instance, 'backups'),
+        database_uri=database_uri,
     )
 
 
@@ -120,14 +254,15 @@ def settings_for_app(config_overrides=None):
     overrides = config_overrides or {}
     instance_dir = overrides.get('HDC_INSTANCE_DIR')
     db_path = overrides.get('HDC_DB_PATH')
-    if db_path is None:
-        uri = str(overrides.get('SQLALCHEMY_DATABASE_URI') or '')
+    uri = str(overrides.get('SQLALCHEMY_DATABASE_URI') or '').strip()
+    if db_path is None and _is_sqlite_uri(uri):
         prefix = 'sqlite:///'
-        if uri.startswith(prefix):
+        if uri.lower().startswith(prefix):
             raw = uri[len(prefix):].split('?', 1)[0]
             if raw and raw != ':memory:':
                 db_path = raw
-    return load_settings(instance_dir=instance_dir, db_path=db_path)
+    return load_settings(instance_dir=instance_dir, db_path=db_path,
+                         database_uri=uri or None)
 
 
 def get_runtime_settings():
@@ -163,10 +298,49 @@ def get_flask_config(settings=None):
               'built-in dev key. Set HDC_SECRET_KEY in production.')
 
     secure_cookie = environment in ('prod', 'production')
+    database_uri = settings.database_uri or f'sqlite:///{settings.db_path}'
+    postgres_selected = _is_postgres_uri(database_uri)
+    sqlite_selected = _is_sqlite_uri(database_uri)
+    engine_options = {}
+    if postgres_selected:
+        # Supabase poolers and short-lived network connections benefit from a
+        # ping before checkout.  No credentials are placed in Flask templates
+        # or exposed through a context processor.
+        engine_options['pool_pre_ping'] = True
+
+    # Flags must describe the URI that will actually be used, not merely an
+    # inherited SUPABASE_DB_URL.  This matters when HDC_DB_PATH explicitly
+    # selects local SQLite while Supabase variables remain in the environment.
+    if postgres_selected:
+        supabase_enabled = True
+        auth_enabled = _env_flag('SUPABASE_AUTH_ENABLED', True)
+        storage_enabled = _env_flag('SUPABASE_STORAGE_ENABLED', True)
+    elif sqlite_selected:
+        supabase_enabled = False
+        auth_enabled = _env_flag('SUPABASE_AUTH_ENABLED', False)
+        storage_enabled = _env_flag('SUPABASE_STORAGE_ENABLED', False)
+    else:
+        supabase_enabled = supabase_mode()
+        auth_enabled = supabase_auth_enabled()
+        storage_enabled = supabase_storage_enabled()
     return {
         'SECRET_KEY': secret,
-        'SQLALCHEMY_DATABASE_URI': f'sqlite:///{settings.db_path}',
+        'SQLALCHEMY_DATABASE_URI': database_uri,
+        'SQLALCHEMY_ENGINE_OPTIONS': engine_options,
         'SQLALCHEMY_TRACK_MODIFICATIONS': False,
+        'HDC_SUPABASE_MODE': supabase_enabled,
+        'HDC_SUPABASE_AUTH_ENABLED': auth_enabled,
+        'HDC_SUPABASE_STORAGE_ENABLED': storage_enabled,
+        'SUPABASE_URL': _env_first('SUPABASE_URL', 'SUPABASE_PROJECT_URL'),
+        'SUPABASE_DRAWINGS_BUCKET': _env_first(
+            'SUPABASE_DRAWINGS_BUCKET', 'SUPABASE_STORAGE_BUCKET_DRAWINGS',
+            default='hdc-stage-drawings'),
+        'SUPABASE_TOOL_PHOTOS_BUCKET': _env_first(
+            'SUPABASE_TOOL_PHOTOS_BUCKET', 'SUPABASE_STORAGE_BUCKET_TOOL_PHOTOS',
+            default='hdc-tool-photos'),
+        'SUPABASE_BACKUPS_BUCKET': _env_first(
+            'SUPABASE_BACKUPS_BUCKET', 'SUPABASE_STORAGE_BUCKET_BACKUPS',
+            default='hdc-backups'),
         # Explicit cookie policy; production is expected to run behind HTTPS.
         # Empty keeps the clickjacking default (X-Frame-Options: SAMEORIGIN);
         # set it to a CSP source list (e.g. "'self' https://portal.example") to
