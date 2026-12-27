@@ -22,6 +22,7 @@ Everything else verified clean.
 | Primary keys in `public` | 95 (one per table) |
 | Sequences | 94 (one per `BIGSERIAL id`; `hdc_runtime_flag` has no `id`) |
 | Views / functions / triggers | 0 / 0 / 0 |
+| Row Level Security enabled | 95 / 95 tables (deny-by-default for Data-API roles; app connects as owner) |
 | CHECK constraints in `public` | 0 (validation is application-level) |
 | Extensions | `plpgsql` only (supplied by PostgreSQL itself) |
 

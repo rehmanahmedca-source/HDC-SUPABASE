@@ -128,6 +128,13 @@ def main():
                 '',
             ])
     lines.append('')
+    # Defense in depth: the app connects directly as the table owner, which
+    # bypasses RLS, but enabling it (with no policies) denies the anon and
+    # authenticated Data-API roles any access to HDC tables by default.
+    lines.append('-- Row Level Security: deny direct Data-API access (app uses owner connection).')
+    for table in _tables():
+        lines.append(f'ALTER TABLE {table.name} ENABLE ROW LEVEL SECURITY;')
+    lines.append('')
     lines.append('-- Additional PostgreSQL indexes for upgraded HDC databases.')
     for statement in POSTGRES_INDEX_STATEMENTS:
         lines.append(' '.join(statement.split()) + ';')
