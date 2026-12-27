@@ -40,8 +40,9 @@ os.environ.setdefault('HDC_ENV', 'test')
 os.environ.setdefault('HDC_SECRET_KEY', 'unit-test-secret')
 os.environ.setdefault('HDC_BOOTSTRAP_ADMIN_PASSWORD', 'Admin@1234')
 
-from hdc.app import create_app                                      # noqa: E402
-from hdc.extensions import db                                       # noqa: E402
+from qa_support import create_test_app, establish_test_session                                      # noqa: E402
+from hdc.extensions import db
+from hdc.services import supabase_auth                                       # noqa: E402
 from hdc.models.auth import HDCUser                                 # noqa: E402
 from hdc.models.cashflow import CashFlowParty, PartyCategory        # noqa: E402
 from hdc.services.cashflow_register import ensure_party, save_cf_party  # noqa: E402
@@ -56,7 +57,7 @@ PARTIES_URL = '/hdc/parties'
 class PartyCategoriesTestCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='hdc-party-categories-')
-        self.app = create_app({'HDC_DB_PATH': os.path.join(self.tmp, 'test.db'),
+        self.app = create_test_app({
                                'HDC_INSTANCE_DIR': self.tmp,
                                'TESTING': True})
         self.client = self.app.test_client()
@@ -66,10 +67,10 @@ class PartyCategoriesTestCase(unittest.TestCase):
             admin = HDCUser.query.filter_by(username='admin').one()
             self.users['admin'] = admin.id
             for role in ('accountant', 'staff', 'manager'):
-                user = HDCUser(username='pc-' + role, password_hash='unused',
-                               role=role)
+                user = HDCUser(username='pc-' + role, role=role)
                 db.session.add(user)
                 db.session.flush()
+                supabase_auth.provision_user(user, 'Party#Password2026')
                 self.users[role] = user.id
             db.session.commit()
 
@@ -97,9 +98,7 @@ class PartyCategoriesTestCase(unittest.TestCase):
         token = self._token()
         with self.client.session_transaction() as session:
             session.clear()
-            session['_csrf_token'] = token
-            session['_user_id'] = str(self.users[role])
-            session['_fresh'] = True
+        establish_test_session(self.client, self.users[role], csrf_token=token)
 
     def _post(self, data, follow=True):
         data = dict(data)

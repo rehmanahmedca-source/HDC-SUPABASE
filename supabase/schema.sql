@@ -6,7 +6,7 @@ BEGIN;
 
 -- hdc_account
 CREATE TABLE IF NOT EXISTS hdc_account (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	name VARCHAR(120) NOT NULL, 
 	type VARCHAR(20) NOT NULL, 
 	opening_balance FLOAT, 
@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS hdc_account (
 
 -- hdc_account_intent_rule
 CREATE TABLE IF NOT EXISTS hdc_account_intent_rule (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	tx_type VARCHAR(60) NOT NULL, 
 	label VARCHAR(120), 
 	direction VARCHAR(12), 
@@ -64,10 +64,10 @@ CREATE TABLE IF NOT EXISTS hdc_account_intent_rule (
 
 -- hdc_account_reconciliation
 CREATE TABLE IF NOT EXISTS hdc_account_reconciliation (
-	id SERIAL NOT NULL, 
-	account_id INTEGER NOT NULL, 
-	previous_reconciliation_id INTEGER, 
-	adjustment_transaction_id INTEGER, 
+	id BIGSERIAL NOT NULL, 
+	account_id BIGINT NOT NULL, 
+	previous_reconciliation_id BIGINT, 
+	adjustment_transaction_id BIGINT, 
 	reconciliation_date DATE NOT NULL, 
 	period_start_at TIMESTAMP WITHOUT TIME ZONE, 
 	period_end_at TIMESTAMP WITHOUT TIME ZONE, 
@@ -99,30 +99,30 @@ CREATE TABLE IF NOT EXISTS hdc_account_reconciliation (
 
 -- hdc_account_txn
 CREATE TABLE IF NOT EXISTS hdc_account_txn (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	date DATE, 
 	amount FLOAT, 
 	amount_minor BIGINT, 
 	type VARCHAR(40), 
-	from_account_id INTEGER NOT NULL, 
-	to_account_id INTEGER, 
-	executed_by_account_id INTEGER NOT NULL, 
-	project_id INTEGER, 
-	stage_id INTEGER, 
+	from_account_id BIGINT NOT NULL, 
+	to_account_id BIGINT, 
+	executed_by_account_id BIGINT NOT NULL, 
+	project_id BIGINT, 
+	stage_id BIGINT, 
 	related_entity_type VARCHAR(40), 
-	related_entity_id INTEGER, 
+	related_entity_id BIGINT, 
 	party_name VARCHAR(120), 
 	category VARCHAR(20) NOT NULL, 
 	note VARCHAR(400), 
 	reference_id VARCHAR(120), 
 	group_id VARCHAR(64), 
 	source_type VARCHAR(80), 
-	source_id INTEGER, 
+	source_id BIGINT, 
 	is_void BOOLEAN, 
 	created_at TIMESTAMP WITHOUT TIME ZONE, 
-	reversal_of_txn_id INTEGER, 
-	reversed_by_txn_id INTEGER, 
-	reconciliation_id INTEGER, 
+	reversal_of_txn_id BIGINT, 
+	reversed_by_txn_id BIGINT, 
+	reconciliation_id BIGINT, 
 	void_reason VARCHAR(300), 
 	voided_by VARCHAR(80), 
 	voided_at TIMESTAMP WITHOUT TIME ZONE, 
@@ -134,8 +134,8 @@ CREATE TABLE IF NOT EXISTS hdc_account_txn (
 
 -- hdc_activity_log
 CREATE TABLE IF NOT EXISTS hdc_activity_log (
-	id SERIAL NOT NULL, 
-	user_id INTEGER, 
+	id BIGSERIAL NOT NULL, 
+	user_id BIGINT, 
 	username VARCHAR(80), 
 	action_type VARCHAR(40) NOT NULL, 
 	description TEXT NOT NULL, 
@@ -147,12 +147,12 @@ CREATE TABLE IF NOT EXISTS hdc_activity_log (
 
 -- hdc_alert
 CREATE TABLE IF NOT EXISTS hdc_alert (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	key VARCHAR(120), 
 	level VARCHAR(20), 
 	message TEXT NOT NULL, 
-	project_id INTEGER, 
-	stage_id INTEGER, 
+	project_id BIGINT, 
+	stage_id BIGINT, 
 	resolved BOOLEAN, 
 	created_at TIMESTAMP WITHOUT TIME ZONE, 
 	PRIMARY KEY (id)
@@ -160,7 +160,7 @@ CREATE TABLE IF NOT EXISTS hdc_alert (
 
 -- hdc_allowance_category
 CREATE TABLE IF NOT EXISTS hdc_allowance_category (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	name VARCHAR(100) NOT NULL, 
 	description VARCHAR(250), 
 	is_active BOOLEAN, 
@@ -171,10 +171,10 @@ CREATE TABLE IF NOT EXISTS hdc_allowance_category (
 
 -- hdc_attendance
 CREATE TABLE IF NOT EXISTS hdc_attendance (
-	id SERIAL NOT NULL, 
-	project_id INTEGER NOT NULL, 
-	worker_id INTEGER NOT NULL, 
-	stage_id INTEGER, 
+	id BIGSERIAL NOT NULL, 
+	project_id BIGINT NOT NULL, 
+	worker_id BIGINT NOT NULL, 
+	stage_id BIGINT, 
 	date DATE NOT NULL, 
 	hours_worked FLOAT, 
 	overtime_hours FLOAT, 
@@ -188,8 +188,8 @@ CREATE TABLE IF NOT EXISTS hdc_attendance (
 
 -- hdc_attendance_day
 CREATE TABLE IF NOT EXISTS hdc_attendance_day (
-	id SERIAL NOT NULL, 
-	worker_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	worker_id BIGINT NOT NULL, 
 	date DATE NOT NULL, 
 	total_hours FLOAT, 
 	day_value FLOAT, 
@@ -204,8 +204,8 @@ CREATE TABLE IF NOT EXISTS hdc_attendance_day (
 
 -- hdc_attendance_mark
 CREATE TABLE IF NOT EXISTS hdc_attendance_mark (
-	id SERIAL NOT NULL, 
-	worker_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	worker_id BIGINT NOT NULL, 
 	date DATE NOT NULL, 
 	status VARCHAR(20) NOT NULL, 
 	notes VARCHAR(250), 
@@ -217,7 +217,7 @@ CREATE TABLE IF NOT EXISTS hdc_attendance_mark (
 
 -- hdc_cash_day_lock
 CREATE TABLE IF NOT EXISTS hdc_cash_day_lock (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	lock_date DATE NOT NULL, 
 	total_expected FLOAT, 
 	total_counted FLOAT, 
@@ -231,9 +231,9 @@ CREATE TABLE IF NOT EXISTS hdc_cash_day_lock (
 
 -- hdc_cash_day_position
 CREATE TABLE IF NOT EXISTS hdc_cash_day_position (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	position_date DATE NOT NULL, 
-	account_id INTEGER NOT NULL, 
+	account_id BIGINT NOT NULL, 
 	account_name VARCHAR(120), 
 	opening FLOAT, 
 	opening_minor BIGINT, 
@@ -262,7 +262,7 @@ CREATE TABLE IF NOT EXISTS hdc_cash_day_position (
 
 -- hdc_cash_flow_category
 CREATE TABLE IF NOT EXISTS hdc_cash_flow_category (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	name VARCHAR(120) NOT NULL, 
 	direction VARCHAR(10), 
 	is_active BOOLEAN, 
@@ -280,35 +280,35 @@ CREATE TABLE IF NOT EXISTS hdc_cash_flow_category (
 
 -- hdc_cash_flow_entry
 CREATE TABLE IF NOT EXISTS hdc_cash_flow_entry (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	direction VARCHAR(10) NOT NULL, 
 	amount FLOAT, 
 	amount_minor BIGINT, 
-	account_id INTEGER, 
-	destination_account_id INTEGER, 
-	category_id INTEGER, 
-	subcategory_id INTEGER, 
-	party_id INTEGER, 
+	account_id BIGINT, 
+	destination_account_id BIGINT, 
+	category_id BIGINT, 
+	subcategory_id BIGINT, 
+	party_id BIGINT, 
 	party_name VARCHAR(160), 
 	party_type VARCHAR(40), 
 	description VARCHAR(200), 
 	note VARCHAR(500), 
 	reference VARCHAR(80), 
 	date_posted TIMESTAMP WITHOUT TIME ZONE, 
-	project_id INTEGER, 
-	stage_id INTEGER, 
+	project_id BIGINT, 
+	stage_id BIGINT, 
 	created_by VARCHAR(80), 
 	updated_by VARCHAR(80), 
 	source_type VARCHAR(50), 
-	source_id INTEGER, 
-	account_tx_id INTEGER, 
+	source_id BIGINT, 
+	account_tx_id BIGINT, 
 	is_void BOOLEAN, 
 	voided_at TIMESTAMP WITHOUT TIME ZONE, 
 	voided_by VARCHAR(80), 
 	void_reason VARCHAR(300), 
-	amends_entry_id INTEGER, 
-	superseded_by_entry_id INTEGER, 
-	reconciliation_id INTEGER, 
+	amends_entry_id BIGINT, 
+	superseded_by_entry_id BIGINT, 
+	reconciliation_id BIGINT, 
 	idempotency_key VARCHAR(64), 
 	revision INTEGER, 
 	created_at TIMESTAMP WITHOUT TIME ZONE, 
@@ -318,8 +318,8 @@ CREATE TABLE IF NOT EXISTS hdc_cash_flow_entry (
 
 -- hdc_cash_flow_entry_audit
 CREATE TABLE IF NOT EXISTS hdc_cash_flow_entry_audit (
-	id SERIAL NOT NULL, 
-	entry_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	entry_id BIGINT NOT NULL, 
 	action VARCHAR(20) NOT NULL, 
 	before_json TEXT, 
 	after_json TEXT, 
@@ -331,9 +331,9 @@ CREATE TABLE IF NOT EXISTS hdc_cash_flow_entry_audit (
 
 -- hdc_cash_flow_entry_item
 CREATE TABLE IF NOT EXISTS hdc_cash_flow_entry_item (
-	id SERIAL NOT NULL, 
-	entry_id INTEGER NOT NULL, 
-	subcategory_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	entry_id BIGINT NOT NULL, 
+	subcategory_id BIGINT NOT NULL, 
 	item_name VARCHAR(120) NOT NULL, 
 	quantity NUMERIC(18, 3), 
 	unit VARCHAR(30), 
@@ -347,10 +347,10 @@ CREATE TABLE IF NOT EXISTS hdc_cash_flow_entry_item (
 
 -- hdc_cash_flow_party
 CREATE TABLE IF NOT EXISTS hdc_cash_flow_party (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	name VARCHAR(160) NOT NULL, 
 	party_type VARCHAR(40), 
-	category_id INTEGER, 
+	category_id BIGINT, 
 	category_auto BOOLEAN, 
 	phone VARCHAR(40), 
 	note VARCHAR(300), 
@@ -362,8 +362,8 @@ CREATE TABLE IF NOT EXISTS hdc_cash_flow_party (
 
 -- hdc_cash_flow_subcategory
 CREATE TABLE IF NOT EXISTS hdc_cash_flow_subcategory (
-	id SERIAL NOT NULL, 
-	category_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	category_id BIGINT NOT NULL, 
 	name VARCHAR(120) NOT NULL, 
 	is_active BOOLEAN, 
 	notes VARCHAR(300), 
@@ -374,7 +374,7 @@ CREATE TABLE IF NOT EXISTS hdc_cash_flow_subcategory (
 
 -- hdc_custom_formula
 CREATE TABLE IF NOT EXISTS hdc_custom_formula (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	name VARCHAR(100) NOT NULL, 
 	category VARCHAR(50), 
 	expression VARCHAR(500) NOT NULL, 
@@ -386,11 +386,11 @@ CREATE TABLE IF NOT EXISTS hdc_custom_formula (
 
 -- hdc_delivery
 CREATE TABLE IF NOT EXISTS hdc_delivery (
-	id SERIAL NOT NULL, 
-	purchase_id INTEGER NOT NULL, 
-	material_id INTEGER NOT NULL, 
-	project_id INTEGER NOT NULL, 
-	stage_id INTEGER, 
+	id BIGSERIAL NOT NULL, 
+	purchase_id BIGINT NOT NULL, 
+	material_id BIGINT NOT NULL, 
+	project_id BIGINT NOT NULL, 
+	stage_id BIGINT, 
 	quantity FLOAT, 
 	date DATE, 
 	notes VARCHAR(300), 
@@ -404,11 +404,11 @@ CREATE TABLE IF NOT EXISTS hdc_delivery (
 
 -- hdc_estimation
 CREATE TABLE IF NOT EXISTS hdc_estimation (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	name VARCHAR(120) NOT NULL, 
 	total_cost FLOAT, 
 	status VARCHAR(20), 
-	project_id INTEGER, 
+	project_id BIGINT, 
 	created_at TIMESTAMP WITHOUT TIME ZONE, 
 	updated_at TIMESTAMP WITHOUT TIME ZONE, 
 	PRIMARY KEY (id)
@@ -416,8 +416,8 @@ CREATE TABLE IF NOT EXISTS hdc_estimation (
 
 -- hdc_estimation_stage
 CREATE TABLE IF NOT EXISTS hdc_estimation_stage (
-	id SERIAL NOT NULL, 
-	estimation_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	estimation_id BIGINT NOT NULL, 
 	stage_name VARCHAR(120) NOT NULL, 
 	calc_type VARCHAR(20), 
 	rate FLOAT, 
@@ -429,11 +429,11 @@ CREATE TABLE IF NOT EXISTS hdc_estimation_stage (
 
 -- hdc_expense
 CREATE TABLE IF NOT EXISTS hdc_expense (
-	id SERIAL NOT NULL, 
-	project_id INTEGER NOT NULL, 
-	stage_id INTEGER, 
-	tip_worker_id INTEGER, 
-	category_id INTEGER, 
+	id BIGSERIAL NOT NULL, 
+	project_id BIGINT NOT NULL, 
+	stage_id BIGINT, 
+	tip_worker_id BIGINT, 
+	category_id BIGINT, 
 	amount FLOAT, 
 	date DATE, 
 	remarks VARCHAR(200), 
@@ -447,7 +447,7 @@ CREATE TABLE IF NOT EXISTS hdc_expense (
 
 -- hdc_expense_category
 CREATE TABLE IF NOT EXISTS hdc_expense_category (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	name VARCHAR(80) NOT NULL, 
 	active_status BOOLEAN, 
 	created_at TIMESTAMP WITHOUT TIME ZONE, 
@@ -457,14 +457,14 @@ CREATE TABLE IF NOT EXISTS hdc_expense_category (
 
 -- hdc_labour_ledger
 CREATE TABLE IF NOT EXISTS hdc_labour_ledger (
-	id SERIAL NOT NULL, 
-	worker_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	worker_id BIGINT NOT NULL, 
 	date DATE, 
 	entry_type VARCHAR(20) NOT NULL, 
 	amount FLOAT, 
-	project_id INTEGER, 
-	stage_id INTEGER, 
-	time_entry_id INTEGER, 
+	project_id BIGINT, 
+	stage_id BIGINT, 
+	time_entry_id BIGINT, 
 	notes TEXT, 
 	is_void BOOLEAN, 
 	void_reason VARCHAR(250), 
@@ -476,8 +476,8 @@ CREATE TABLE IF NOT EXISTS hdc_labour_ledger (
 
 -- hdc_labour_rate_history
 CREATE TABLE IF NOT EXISTS hdc_labour_rate_history (
-	id SERIAL NOT NULL, 
-	worker_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	worker_id BIGINT NOT NULL, 
 	old_rate FLOAT, 
 	new_rate FLOAT, 
 	effective_from DATE, 
@@ -488,21 +488,21 @@ CREATE TABLE IF NOT EXISTS hdc_labour_rate_history (
 
 -- hdc_loan
 CREATE TABLE IF NOT EXISTS hdc_loan (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	loan_code VARCHAR(30), 
 	direction VARCHAR(10) NOT NULL, 
-	party_id INTEGER, 
+	party_id BIGINT, 
 	party_name VARCHAR(160) NOT NULL, 
 	party_type VARCHAR(40), 
 	phone VARCHAR(40), 
-	party_account_id INTEGER, 
+	party_account_id BIGINT, 
 	principal FLOAT, 
 	principal_minor BIGINT, 
 	interest_rate FLOAT, 
 	purpose VARCHAR(200), 
 	start_date DATE, 
 	due_date DATE, 
-	account_id INTEGER, 
+	account_id BIGINT, 
 	status VARCHAR(10), 
 	closed_at TIMESTAMP WITHOUT TIME ZONE, 
 	closed_by VARCHAR(80), 
@@ -516,19 +516,19 @@ CREATE TABLE IF NOT EXISTS hdc_loan (
 
 -- hdc_loan_movement
 CREATE TABLE IF NOT EXISTS hdc_loan_movement (
-	id SERIAL NOT NULL, 
-	loan_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	loan_id BIGINT NOT NULL, 
 	kind VARCHAR(20) NOT NULL, 
 	date DATE, 
-	account_id INTEGER, 
+	account_id BIGINT, 
 	amount FLOAT, 
 	amount_minor BIGINT, 
 	principal_amount FLOAT, 
 	principal_amount_minor BIGINT, 
 	interest_amount FLOAT, 
 	interest_amount_minor BIGINT, 
-	cash_flow_entry_id INTEGER, 
-	account_txn_id INTEGER, 
+	cash_flow_entry_id BIGINT, 
+	account_txn_id BIGINT, 
 	source_type VARCHAR(40), 
 	reference VARCHAR(80), 
 	note VARCHAR(500), 
@@ -543,7 +543,7 @@ CREATE TABLE IF NOT EXISTS hdc_loan_movement (
 
 -- hdc_material
 CREATE TABLE IF NOT EXISTS hdc_material (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	name VARCHAR(120) NOT NULL, 
 	unit VARCHAR(30) NOT NULL, 
 	is_active BOOLEAN, 
@@ -553,7 +553,7 @@ CREATE TABLE IF NOT EXISTS hdc_material (
 
 -- hdc_material_category
 CREATE TABLE IF NOT EXISTS hdc_material_category (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	name VARCHAR(120) NOT NULL, 
 	status VARCHAR(20), 
 	is_void BOOLEAN, 
@@ -564,19 +564,19 @@ CREATE TABLE IF NOT EXISTS hdc_material_category (
 
 -- hdc_material_classification
 CREATE TABLE IF NOT EXISTS hdc_material_classification (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	material_kind VARCHAR(10) NOT NULL, 
-	material_id INTEGER NOT NULL, 
-	category_id INTEGER, 
-	subcategory_id INTEGER, 
+	material_id BIGINT NOT NULL, 
+	category_id BIGINT, 
+	subcategory_id BIGINT, 
 	PRIMARY KEY (id), 
 	CONSTRAINT uq_material_classification_item UNIQUE (material_kind, material_id)
 );
 
 -- hdc_material_subcategory
 CREATE TABLE IF NOT EXISTS hdc_material_subcategory (
-	id SERIAL NOT NULL, 
-	category_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	category_id BIGINT NOT NULL, 
 	name VARCHAR(120) NOT NULL, 
 	PRIMARY KEY (id), 
 	CONSTRAINT uq_material_subcategory_name UNIQUE (category_id, name)
@@ -584,10 +584,10 @@ CREATE TABLE IF NOT EXISTS hdc_material_subcategory (
 
 -- hdc_material_usage
 CREATE TABLE IF NOT EXISTS hdc_material_usage (
-	id SERIAL NOT NULL, 
-	project_id INTEGER NOT NULL, 
-	stage_id INTEGER, 
-	material_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	project_id BIGINT NOT NULL, 
+	stage_id BIGINT, 
+	material_id BIGINT NOT NULL, 
 	qty FLOAT, 
 	rate FLOAT, 
 	total FLOAT, 
@@ -599,10 +599,10 @@ CREATE TABLE IF NOT EXISTS hdc_material_usage (
 
 -- hdc_material_v2
 CREATE TABLE IF NOT EXISTS hdc_material_v2 (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	name VARCHAR(120) NOT NULL, 
 	unit VARCHAR(20), 
-	category_id INTEGER, 
+	category_id BIGINT, 
 	status VARCHAR(20), 
 	is_void BOOLEAN, 
 	created_at TIMESTAMP WITHOUT TIME ZONE, 
@@ -612,9 +612,9 @@ CREATE TABLE IF NOT EXISTS hdc_material_v2 (
 
 -- hdc_office_expense
 CREATE TABLE IF NOT EXISTS hdc_office_expense (
-	id SERIAL NOT NULL, 
-	office_staff_id INTEGER, 
-	office_staff_ledger_id INTEGER, 
+	id BIGSERIAL NOT NULL, 
+	office_staff_id BIGINT, 
+	office_staff_ledger_id BIGINT, 
 	date DATE, 
 	category VARCHAR(80), 
 	amount FLOAT, 
@@ -629,7 +629,7 @@ CREATE TABLE IF NOT EXISTS hdc_office_expense (
 
 -- hdc_office_expense_category
 CREATE TABLE IF NOT EXISTS hdc_office_expense_category (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	name VARCHAR(80) NOT NULL, 
 	active_status BOOLEAN, 
 	created_at TIMESTAMP WITHOUT TIME ZONE, 
@@ -639,7 +639,7 @@ CREATE TABLE IF NOT EXISTS hdc_office_expense_category (
 
 -- hdc_office_staff
 CREATE TABLE IF NOT EXISTS hdc_office_staff (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	staff_code VARCHAR(20) NOT NULL, 
 	name VARCHAR(100) NOT NULL, 
 	role_type VARCHAR(80), 
@@ -653,8 +653,8 @@ CREATE TABLE IF NOT EXISTS hdc_office_staff (
 
 -- hdc_office_staff_attendance
 CREATE TABLE IF NOT EXISTS hdc_office_staff_attendance (
-	id SERIAL NOT NULL, 
-	staff_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	staff_id BIGINT NOT NULL, 
 	date DATE NOT NULL, 
 	status VARCHAR(20) NOT NULL, 
 	notes VARCHAR(250), 
@@ -667,8 +667,8 @@ CREATE TABLE IF NOT EXISTS hdc_office_staff_attendance (
 
 -- hdc_office_staff_ledger
 CREATE TABLE IF NOT EXISTS hdc_office_staff_ledger (
-	id SERIAL NOT NULL, 
-	staff_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	staff_id BIGINT NOT NULL, 
 	date DATE, 
 	entry_type VARCHAR(20) NOT NULL, 
 	amount FLOAT, 
@@ -683,10 +683,10 @@ CREATE TABLE IF NOT EXISTS hdc_office_staff_ledger (
 
 -- hdc_owner_payment
 CREATE TABLE IF NOT EXISTS hdc_owner_payment (
-	id SERIAL NOT NULL, 
-	project_id INTEGER NOT NULL, 
-	received_to_account_id INTEGER, 
-	source_entry_id INTEGER, 
+	id BIGSERIAL NOT NULL, 
+	project_id BIGINT NOT NULL, 
+	received_to_account_id BIGINT, 
+	source_entry_id BIGINT, 
 	amount FLOAT, 
 	date DATE, 
 	remarks VARCHAR(200), 
@@ -700,7 +700,7 @@ CREATE TABLE IF NOT EXISTS hdc_owner_payment (
 
 -- hdc_party_category
 CREATE TABLE IF NOT EXISTS hdc_party_category (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	key VARCHAR(60) NOT NULL, 
 	name VARCHAR(120) NOT NULL, 
 	description VARCHAR(300), 
@@ -715,9 +715,9 @@ CREATE TABLE IF NOT EXISTS hdc_party_category (
 
 -- hdc_payroll_item
 CREATE TABLE IF NOT EXISTS hdc_payroll_item (
-	id SERIAL NOT NULL, 
-	run_id INTEGER NOT NULL, 
-	worker_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	run_id BIGINT NOT NULL, 
+	worker_id BIGINT NOT NULL, 
 	total_hours FLOAT, 
 	total_overtime FLOAT, 
 	gross_amount FLOAT, 
@@ -729,7 +729,7 @@ CREATE TABLE IF NOT EXISTS hdc_payroll_item (
 
 -- hdc_payroll_run
 CREATE TABLE IF NOT EXISTS hdc_payroll_run (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	date_from DATE NOT NULL, 
 	date_to DATE NOT NULL, 
 	run_date DATE, 
@@ -741,10 +741,10 @@ CREATE TABLE IF NOT EXISTS hdc_payroll_run (
 
 -- hdc_personal_expense
 CREATE TABLE IF NOT EXISTS hdc_personal_expense (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	beneficiary_name VARCHAR(100) NOT NULL, 
 	beneficiary_type VARCHAR(50), 
-	beneficiary_id INTEGER, 
+	beneficiary_id BIGINT, 
 	date DATE, 
 	category VARCHAR(80), 
 	amount FLOAT, 
@@ -759,7 +759,7 @@ CREATE TABLE IF NOT EXISTS hdc_personal_expense (
 
 -- hdc_personal_expense_category
 CREATE TABLE IF NOT EXISTS hdc_personal_expense_category (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	name VARCHAR(80) NOT NULL, 
 	description VARCHAR(250), 
 	active_status BOOLEAN, 
@@ -770,11 +770,11 @@ CREATE TABLE IF NOT EXISTS hdc_personal_expense_category (
 
 -- hdc_project
 CREATE TABLE IF NOT EXISTS hdc_project (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	project_code VARCHAR(20) NOT NULL, 
 	name VARCHAR(100) NOT NULL, 
 	client VARCHAR(100), 
-	client_party_id INTEGER, 
+	client_party_id BIGINT, 
 	client_phone VARCHAR(30), 
 	location VARCHAR(200), 
 	total_constructed_sqft FLOAT, 
@@ -783,7 +783,7 @@ CREATE TABLE IF NOT EXISTS hdc_project (
 	contract_type VARCHAR(20), 
 	start_date DATE, 
 	status VARCHAR(20), 
-	estimation_id INTEGER, 
+	estimation_id BIGINT, 
 	budget_total FLOAT, 
 	planned_start DATE, 
 	planned_end DATE, 
@@ -794,10 +794,10 @@ CREATE TABLE IF NOT EXISTS hdc_project (
 
 -- hdc_purchase
 CREATE TABLE IF NOT EXISTS hdc_purchase (
-	id SERIAL NOT NULL, 
-	project_id INTEGER NOT NULL, 
-	stage_id INTEGER, 
-	material_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	project_id BIGINT NOT NULL, 
+	stage_id BIGINT, 
+	material_id BIGINT NOT NULL, 
 	entry_type VARCHAR(20), 
 	date DATE, 
 	qty FLOAT, 
@@ -815,10 +815,10 @@ CREATE TABLE IF NOT EXISTS hdc_purchase (
 
 -- hdc_purchase_v2
 CREATE TABLE IF NOT EXISTS hdc_purchase_v2 (
-	id SERIAL NOT NULL, 
-	supplier_id INTEGER NOT NULL, 
-	material_id INTEGER NOT NULL, 
-	category_id INTEGER, 
+	id BIGSERIAL NOT NULL, 
+	supplier_id BIGINT NOT NULL, 
+	material_id BIGINT NOT NULL, 
+	category_id BIGINT, 
 	unit_price FLOAT, 
 	quantity FLOAT, 
 	total_amount FLOAT, 
@@ -844,16 +844,16 @@ CREATE TABLE IF NOT EXISTS hdc_runtime_flag (
 
 -- hdc_shared_expense
 CREATE TABLE IF NOT EXISTS hdc_shared_expense (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	date DATE, 
 	title VARCHAR(160) NOT NULL, 
 	category VARCHAR(80), 
 	total_amount FLOAT, 
 	total_amount_minor BIGINT, 
-	payer_party_id INTEGER, 
-	paid_from_account_id INTEGER, 
-	cf_entry_id INTEGER, 
-	txn_id INTEGER, 
+	payer_party_id BIGINT, 
+	paid_from_account_id BIGINT, 
+	cf_entry_id BIGINT, 
+	txn_id BIGINT, 
 	split_mode VARCHAR(12), 
 	reference VARCHAR(120), 
 	idempotency_key VARCHAR(64), 
@@ -870,11 +870,11 @@ CREATE TABLE IF NOT EXISTS hdc_shared_expense (
 
 -- hdc_shared_party
 CREATE TABLE IF NOT EXISTS hdc_shared_party (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	name VARCHAR(80) NOT NULL, 
 	short_code VARCHAR(20), 
 	kind VARCHAR(20), 
-	account_id INTEGER, 
+	account_id BIGINT, 
 	is_default BOOLEAN, 
 	sort_order INTEGER, 
 	status VARCHAR(20), 
@@ -888,16 +888,16 @@ CREATE TABLE IF NOT EXISTS hdc_shared_party (
 
 -- hdc_shared_settlement
 CREATE TABLE IF NOT EXISTS hdc_shared_settlement (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	date DATE, 
-	from_party_id INTEGER NOT NULL, 
-	to_party_id INTEGER, 
-	to_account_id INTEGER, 
+	from_party_id BIGINT NOT NULL, 
+	to_party_id BIGINT, 
+	to_account_id BIGINT, 
 	amount FLOAT, 
 	amount_minor BIGINT, 
 	note VARCHAR(300), 
-	cf_entry_id INTEGER, 
-	txn_id INTEGER, 
+	cf_entry_id BIGINT, 
+	txn_id BIGINT, 
 	is_void BOOLEAN, 
 	void_reason VARCHAR(300), 
 	voided_by VARCHAR(80), 
@@ -910,9 +910,9 @@ CREATE TABLE IF NOT EXISTS hdc_shared_settlement (
 
 -- hdc_shared_share
 CREATE TABLE IF NOT EXISTS hdc_shared_share (
-	id SERIAL NOT NULL, 
-	expense_id INTEGER NOT NULL, 
-	party_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	expense_id BIGINT NOT NULL, 
+	party_id BIGINT NOT NULL, 
 	amount FLOAT, 
 	amount_minor BIGINT, 
 	percent_bp INTEGER, 
@@ -924,9 +924,9 @@ CREATE TABLE IF NOT EXISTS hdc_shared_share (
 
 -- hdc_staff_allowance
 CREATE TABLE IF NOT EXISTS hdc_staff_allowance (
-	id SERIAL NOT NULL, 
-	staff_id INTEGER NOT NULL, 
-	category_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	staff_id BIGINT NOT NULL, 
+	category_id BIGINT NOT NULL, 
 	amount FLOAT, 
 	effective_date DATE, 
 	is_active BOOLEAN, 
@@ -936,15 +936,15 @@ CREATE TABLE IF NOT EXISTS hdc_staff_allowance (
 
 -- hdc_stage
 CREATE TABLE IF NOT EXISTS hdc_stage (
-	id SERIAL NOT NULL, 
-	project_id INTEGER NOT NULL, 
-	definition_id INTEGER, 
+	id BIGSERIAL NOT NULL, 
+	project_id BIGINT NOT NULL, 
+	definition_id BIGINT, 
 	name VARCHAR(120) NOT NULL, 
 	status VARCHAR(30), 
 	estimated_cost FLOAT, 
 	progress FLOAT, 
 	execution_mode VARCHAR(20), 
-	assigned_subcontractor_id INTEGER, 
+	assigned_subcontractor_id BIGINT, 
 	start_date DATE, 
 	end_date DATE, 
 	contract_basis VARCHAR(30), 
@@ -963,8 +963,8 @@ CREATE TABLE IF NOT EXISTS hdc_stage (
 
 -- hdc_stage_definition
 CREATE TABLE IF NOT EXISTS hdc_stage_definition (
-	id SERIAL NOT NULL, 
-	project_id INTEGER, 
+	id BIGSERIAL NOT NULL, 
+	project_id BIGINT, 
 	name VARCHAR(120) NOT NULL, 
 	default_order INTEGER, 
 	active_status BOOLEAN, 
@@ -975,8 +975,8 @@ CREATE TABLE IF NOT EXISTS hdc_stage_definition (
 
 -- hdc_stage_drawing
 CREATE TABLE IF NOT EXISTS hdc_stage_drawing (
-	id SERIAL NOT NULL, 
-	stage_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	stage_id BIGINT NOT NULL, 
 	original_name VARCHAR(255) NOT NULL, 
 	stored_name VARCHAR(255) NOT NULL, 
 	created_at TIMESTAMP WITHOUT TIME ZONE, 
@@ -987,8 +987,8 @@ CREATE TABLE IF NOT EXISTS hdc_stage_drawing (
 
 -- hdc_stage_rate_history
 CREATE TABLE IF NOT EXISTS hdc_stage_rate_history (
-	id SERIAL NOT NULL, 
-	stage_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	stage_id BIGINT NOT NULL, 
 	changed_at DATE, 
 	old_contract_basis VARCHAR(30), 
 	new_contract_basis VARCHAR(30), 
@@ -1006,8 +1006,8 @@ CREATE TABLE IF NOT EXISTS hdc_stage_rate_history (
 
 -- hdc_subcontract_attendance
 CREATE TABLE IF NOT EXISTS hdc_subcontract_attendance (
-	id SERIAL NOT NULL, 
-	subcontractor_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	subcontractor_id BIGINT NOT NULL, 
 	date DATE NOT NULL, 
 	present_count INTEGER, 
 	work_done_pct FLOAT, 
@@ -1020,11 +1020,11 @@ CREATE TABLE IF NOT EXISTS hdc_subcontract_attendance (
 
 -- hdc_subcontract_event
 CREATE TABLE IF NOT EXISTS hdc_subcontract_event (
-	id SERIAL NOT NULL, 
-	subcontractor_id INTEGER NOT NULL, 
-	project_id INTEGER, 
-	stage_id INTEGER, 
-	actor_user_id INTEGER, 
+	id BIGSERIAL NOT NULL, 
+	subcontractor_id BIGINT NOT NULL, 
+	project_id BIGINT, 
+	stage_id BIGINT, 
+	actor_user_id BIGINT, 
 	event_type VARCHAR(40) NOT NULL, 
 	from_value VARCHAR(250), 
 	to_value VARCHAR(250), 
@@ -1036,11 +1036,11 @@ CREATE TABLE IF NOT EXISTS hdc_subcontract_event (
 
 -- hdc_subcontract_labour_attendance
 CREATE TABLE IF NOT EXISTS hdc_subcontract_labour_attendance (
-	id SERIAL NOT NULL, 
-	subcontractor_id INTEGER NOT NULL, 
-	project_id INTEGER, 
-	stage_id INTEGER NOT NULL, 
-	worker_id INTEGER, 
+	id BIGSERIAL NOT NULL, 
+	subcontractor_id BIGINT NOT NULL, 
+	project_id BIGINT, 
+	stage_id BIGINT NOT NULL, 
+	worker_id BIGINT, 
 	date DATE NOT NULL, 
 	labour_count INTEGER, 
 	wage_rate FLOAT, 
@@ -1058,9 +1058,9 @@ CREATE TABLE IF NOT EXISTS hdc_subcontract_labour_attendance (
 
 -- hdc_subcontract_labour_payment
 CREATE TABLE IF NOT EXISTS hdc_subcontract_labour_payment (
-	id SERIAL NOT NULL, 
-	subcontractor_id INTEGER NOT NULL, 
-	worker_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	subcontractor_id BIGINT NOT NULL, 
+	worker_id BIGINT NOT NULL, 
 	amount FLOAT, 
 	date DATE, 
 	notes VARCHAR(250), 
@@ -1074,8 +1074,8 @@ CREATE TABLE IF NOT EXISTS hdc_subcontract_labour_payment (
 
 -- hdc_subcontract_labour_worker
 CREATE TABLE IF NOT EXISTS hdc_subcontract_labour_worker (
-	id SERIAL NOT NULL, 
-	subcontractor_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	subcontractor_id BIGINT NOT NULL, 
 	name VARCHAR(120) NOT NULL, 
 	phone VARCHAR(30), 
 	trade VARCHAR(80), 
@@ -1087,10 +1087,10 @@ CREATE TABLE IF NOT EXISTS hdc_subcontract_labour_worker (
 
 -- hdc_subcontract_payment
 CREATE TABLE IF NOT EXISTS hdc_subcontract_payment (
-	id SERIAL NOT NULL, 
-	subcontractor_id INTEGER NOT NULL, 
-	project_id INTEGER, 
-	stage_id INTEGER, 
+	id BIGSERIAL NOT NULL, 
+	subcontractor_id BIGINT NOT NULL, 
+	project_id BIGINT, 
+	stage_id BIGINT, 
 	entry_type VARCHAR(20), 
 	amount FLOAT, 
 	date DATE, 
@@ -1105,10 +1105,10 @@ CREATE TABLE IF NOT EXISTS hdc_subcontract_payment (
 
 -- hdc_subcontract_team_attendance
 CREATE TABLE IF NOT EXISTS hdc_subcontract_team_attendance (
-	id SERIAL NOT NULL, 
-	subcontractor_id INTEGER NOT NULL, 
-	project_id INTEGER, 
-	stage_id INTEGER, 
+	id BIGSERIAL NOT NULL, 
+	subcontractor_id BIGINT NOT NULL, 
+	project_id BIGINT, 
+	stage_id BIGINT, 
 	worker_type VARCHAR(80) NOT NULL, 
 	date DATE NOT NULL, 
 	period_from DATE, 
@@ -1127,11 +1127,11 @@ CREATE TABLE IF NOT EXISTS hdc_subcontract_team_attendance (
 
 -- hdc_subcontractor
 CREATE TABLE IF NOT EXISTS hdc_subcontractor (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	subcontractor_code VARCHAR(20), 
-	project_id INTEGER, 
-	stage_id INTEGER, 
-	name VARCHAR(100) NOT NULL, 
+	project_id BIGINT, 
+	stage_id BIGINT, 
+	name VARCHAR(255) NOT NULL, 
 	phone VARCHAR(30), 
 	work_type VARCHAR(100), 
 	contract_type VARCHAR(20), 
@@ -1148,7 +1148,7 @@ CREATE TABLE IF NOT EXISTS hdc_subcontractor (
 
 -- hdc_supplier
 CREATE TABLE IF NOT EXISTS hdc_supplier (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	name VARCHAR(120) NOT NULL, 
 	phone VARCHAR(30), 
 	address VARCHAR(250), 
@@ -1162,21 +1162,21 @@ CREATE TABLE IF NOT EXISTS hdc_supplier (
 
 -- hdc_supplier_category
 CREATE TABLE IF NOT EXISTS hdc_supplier_category (
-	id SERIAL NOT NULL, 
-	supplier_id INTEGER NOT NULL, 
-	category_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	supplier_id BIGINT NOT NULL, 
+	category_id BIGINT NOT NULL, 
 	created_at TIMESTAMP WITHOUT TIME ZONE, 
 	PRIMARY KEY (id)
 );
 
 -- hdc_supplier_ledger
 CREATE TABLE IF NOT EXISTS hdc_supplier_ledger (
-	id SERIAL NOT NULL, 
-	supplier_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	supplier_id BIGINT NOT NULL, 
 	entry_type VARCHAR(20) NOT NULL, 
 	amount FLOAT, 
 	reference_type VARCHAR(50), 
-	reference_id INTEGER, 
+	reference_id BIGINT, 
 	note VARCHAR(300), 
 	is_void BOOLEAN, 
 	void_reason VARCHAR(250), 
@@ -1187,9 +1187,9 @@ CREATE TABLE IF NOT EXISTS hdc_supplier_ledger (
 
 -- hdc_supplier_site
 CREATE TABLE IF NOT EXISTS hdc_supplier_site (
-	id SERIAL NOT NULL, 
-	supplier_id INTEGER NOT NULL, 
-	project_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	supplier_id BIGINT NOT NULL, 
+	project_id BIGINT NOT NULL, 
 	note VARCHAR(200), 
 	created_at TIMESTAMP WITHOUT TIME ZONE, 
 	PRIMARY KEY (id)
@@ -1197,10 +1197,10 @@ CREATE TABLE IF NOT EXISTS hdc_supplier_site (
 
 -- hdc_time_entry
 CREATE TABLE IF NOT EXISTS hdc_time_entry (
-	id SERIAL NOT NULL, 
-	worker_id INTEGER NOT NULL, 
-	project_id INTEGER NOT NULL, 
-	stage_id INTEGER, 
+	id BIGSERIAL NOT NULL, 
+	worker_id BIGINT NOT NULL, 
+	project_id BIGINT NOT NULL, 
+	stage_id BIGINT, 
 	check_in TIMESTAMP WITHOUT TIME ZONE NOT NULL, 
 	check_out TIMESTAMP WITHOUT TIME ZONE NOT NULL, 
 	hours FLOAT, 
@@ -1208,8 +1208,8 @@ CREATE TABLE IF NOT EXISTS hdc_time_entry (
 	qty_sqft FLOAT, 
 	wage_calculated FLOAT, 
 	legacy_calc BOOLEAN, 
-	attendance_id INTEGER, 
-	attendance_day_id INTEGER, 
+	attendance_id BIGINT, 
+	attendance_day_id BIGINT, 
 	is_void BOOLEAN, 
 	void_reason VARCHAR(250), 
 	voided_at TIMESTAMP WITHOUT TIME ZONE, 
@@ -1220,11 +1220,11 @@ CREATE TABLE IF NOT EXISTS hdc_time_entry (
 
 -- hdc_tool
 CREATE TABLE IF NOT EXISTS hdc_tool (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	tool_code VARCHAR(30) NOT NULL, 
 	name VARCHAR(150) NOT NULL, 
 	image_path VARCHAR(255), 
-	category_id INTEGER, 
+	category_id BIGINT, 
 	description VARCHAR(500), 
 	unit VARCHAR(30), 
 	total_quantity FLOAT, 
@@ -1243,12 +1243,12 @@ CREATE TABLE IF NOT EXISTS hdc_tool (
 
 -- hdc_tool_audit
 CREATE TABLE IF NOT EXISTS hdc_tool_audit (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	audit_code VARCHAR(30) NOT NULL, 
 	audit_date DATE, 
 	loc_type VARCHAR(20), 
-	project_id INTEGER, 
-	stage_id INTEGER, 
+	project_id BIGINT, 
+	stage_id BIGINT, 
 	customer_name VARCHAR(150), 
 	location_label VARCHAR(300), 
 	counter_name VARCHAR(150), 
@@ -1275,9 +1275,9 @@ CREATE TABLE IF NOT EXISTS hdc_tool_audit (
 
 -- hdc_tool_audit_line
 CREATE TABLE IF NOT EXISTS hdc_tool_audit_line (
-	id SERIAL NOT NULL, 
-	audit_id INTEGER NOT NULL, 
-	tool_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	audit_id BIGINT NOT NULL, 
+	tool_id BIGINT NOT NULL, 
 	tool_name VARCHAR(150), 
 	tool_code VARCHAR(30), 
 	unit VARCHAR(30), 
@@ -1288,7 +1288,7 @@ CREATE TABLE IF NOT EXISTS hdc_tool_audit_line (
 	status VARCHAR(20), 
 	adjusted_qty FLOAT, 
 	adjust_reason VARCHAR(30), 
-	scrap_id INTEGER, 
+	scrap_id BIGINT, 
 	notes VARCHAR(300), 
 	created_at TIMESTAMP WITHOUT TIME ZONE, 
 	updated_at TIMESTAMP WITHOUT TIME ZONE, 
@@ -1299,7 +1299,7 @@ CREATE TABLE IF NOT EXISTS hdc_tool_audit_line (
 
 -- hdc_tool_category
 CREATE TABLE IF NOT EXISTS hdc_tool_category (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	name VARCHAR(120) NOT NULL, 
 	description VARCHAR(300), 
 	active_status BOOLEAN, 
@@ -1310,11 +1310,11 @@ CREATE TABLE IF NOT EXISTS hdc_tool_category (
 
 -- hdc_tool_movement_log
 CREATE TABLE IF NOT EXISTS hdc_tool_movement_log (
-	id SERIAL NOT NULL, 
-	tool_id INTEGER NOT NULL, 
-	rental_id INTEGER, 
-	transfer_id INTEGER, 
-	return_id INTEGER, 
+	id BIGSERIAL NOT NULL, 
+	tool_id BIGINT NOT NULL, 
+	rental_id BIGINT, 
+	transfer_id BIGINT, 
+	return_id BIGINT, 
 	movement_type VARCHAR(30), 
 	from_location_label VARCHAR(300), 
 	to_location_label VARCHAR(300), 
@@ -1326,9 +1326,9 @@ CREATE TABLE IF NOT EXISTS hdc_tool_movement_log (
 
 -- hdc_tool_purchase
 CREATE TABLE IF NOT EXISTS hdc_tool_purchase (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	purchase_code VARCHAR(30) NOT NULL, 
-	tool_id INTEGER NOT NULL, 
+	tool_id BIGINT NOT NULL, 
 	purchase_date DATE, 
 	qty FLOAT, 
 	unit_cost FLOAT, 
@@ -1345,11 +1345,11 @@ CREATE TABLE IF NOT EXISTS hdc_tool_purchase (
 
 -- hdc_tool_rental
 CREATE TABLE IF NOT EXISTS hdc_tool_rental (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	rental_code VARCHAR(30) NOT NULL, 
 	renter_type VARCHAR(20), 
-	project_id INTEGER, 
-	stage_id INTEGER, 
+	project_id BIGINT, 
+	stage_id BIGINT, 
 	customer_name VARCHAR(150), 
 	customer_phone VARCHAR(40), 
 	customer_address VARCHAR(300), 
@@ -1378,20 +1378,20 @@ CREATE TABLE IF NOT EXISTS hdc_tool_rental (
 
 -- hdc_tool_rental_account_txn
 CREATE TABLE IF NOT EXISTS hdc_tool_rental_account_txn (
-	id SERIAL NOT NULL, 
-	payment_id INTEGER NOT NULL, 
-	account_txn_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	payment_id BIGINT NOT NULL, 
+	account_txn_id BIGINT NOT NULL, 
 	created_at TIMESTAMP WITHOUT TIME ZONE, 
 	PRIMARY KEY (id)
 );
 
 -- hdc_tool_rental_discount
 CREATE TABLE IF NOT EXISTS hdc_tool_rental_discount (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	discount_code VARCHAR(30) NOT NULL, 
-	rental_id INTEGER NOT NULL, 
-	payment_id INTEGER, 
-	return_id INTEGER, 
+	rental_id BIGINT NOT NULL, 
+	payment_id BIGINT, 
+	return_id BIGINT, 
 	discount_date DATE, 
 	amount FLOAT, 
 	reason VARCHAR(40), 
@@ -1407,9 +1407,9 @@ CREATE TABLE IF NOT EXISTS hdc_tool_rental_discount (
 
 -- hdc_tool_rental_item
 CREATE TABLE IF NOT EXISTS hdc_tool_rental_item (
-	id SERIAL NOT NULL, 
-	rental_id INTEGER NOT NULL, 
-	tool_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	rental_id BIGINT NOT NULL, 
+	tool_id BIGINT NOT NULL, 
 	qty_rented FLOAT, 
 	qty_returned FLOAT, 
 	qty_pending FLOAT, 
@@ -1422,14 +1422,14 @@ CREATE TABLE IF NOT EXISTS hdc_tool_rental_item (
 
 -- hdc_tool_rental_payment
 CREATE TABLE IF NOT EXISTS hdc_tool_rental_payment (
-	id SERIAL NOT NULL, 
-	rental_id INTEGER NOT NULL, 
-	return_id INTEGER, 
+	id BIGSERIAL NOT NULL, 
+	rental_id BIGINT NOT NULL, 
+	return_id BIGINT, 
 	payment_date DATE, 
 	amount FLOAT, 
 	discount FLOAT, 
 	payment_mode VARCHAR(30), 
-	received_to_account_id INTEGER, 
+	received_to_account_id BIGINT, 
 	reference VARCHAR(120), 
 	notes VARCHAR(300), 
 	is_void BOOLEAN, 
@@ -1442,8 +1442,8 @@ CREATE TABLE IF NOT EXISTS hdc_tool_rental_payment (
 
 -- hdc_tool_rental_return
 CREATE TABLE IF NOT EXISTS hdc_tool_rental_return (
-	id SERIAL NOT NULL, 
-	rental_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	rental_id BIGINT NOT NULL, 
 	return_date DATE, 
 	return_type VARCHAR(20), 
 	payment_type VARCHAR(20), 
@@ -1457,10 +1457,10 @@ CREATE TABLE IF NOT EXISTS hdc_tool_rental_return (
 
 -- hdc_tool_rental_return_item
 CREATE TABLE IF NOT EXISTS hdc_tool_rental_return_item (
-	id SERIAL NOT NULL, 
-	return_id INTEGER NOT NULL, 
-	rental_item_id INTEGER NOT NULL, 
-	tool_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	return_id BIGINT NOT NULL, 
+	rental_item_id BIGINT NOT NULL, 
+	tool_id BIGINT NOT NULL, 
 	qty_returned FLOAT, 
 	condition_notes VARCHAR(300), 
 	from_location_key VARCHAR(120), 
@@ -1469,19 +1469,19 @@ CREATE TABLE IF NOT EXISTS hdc_tool_rental_return_item (
 
 -- hdc_tool_rental_transfer
 CREATE TABLE IF NOT EXISTS hdc_tool_rental_transfer (
-	id SERIAL NOT NULL, 
-	rental_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	rental_id BIGINT NOT NULL, 
 	from_type VARCHAR(20), 
-	from_project_id INTEGER, 
-	from_stage_id INTEGER, 
+	from_project_id BIGINT, 
+	from_stage_id BIGINT, 
 	from_customer_name VARCHAR(150), 
 	from_location_label VARCHAR(300), 
 	to_type VARCHAR(20), 
-	to_project_id INTEGER, 
-	to_stage_id INTEGER, 
+	to_project_id BIGINT, 
+	to_stage_id BIGINT, 
 	to_customer_name VARCHAR(150), 
 	to_location_label VARCHAR(300), 
-	to_rental_id INTEGER, 
+	to_rental_id BIGINT, 
 	closes_rental BOOLEAN, 
 	qty_transferred FLOAT, 
 	transfer_date DATE, 
@@ -1493,10 +1493,10 @@ CREATE TABLE IF NOT EXISTS hdc_tool_rental_transfer (
 
 -- hdc_tool_rental_transfer_item
 CREATE TABLE IF NOT EXISTS hdc_tool_rental_transfer_item (
-	id SERIAL NOT NULL, 
-	transfer_id INTEGER NOT NULL, 
-	rental_item_id INTEGER NOT NULL, 
-	tool_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	transfer_id BIGINT NOT NULL, 
+	rental_item_id BIGINT NOT NULL, 
+	tool_id BIGINT NOT NULL, 
 	qty_transferred FLOAT, 
 	created_at TIMESTAMP WITHOUT TIME ZONE, 
 	PRIMARY KEY (id)
@@ -1504,9 +1504,9 @@ CREATE TABLE IF NOT EXISTS hdc_tool_rental_transfer_item (
 
 -- hdc_tool_scrap
 CREATE TABLE IF NOT EXISTS hdc_tool_scrap (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	scrap_code VARCHAR(30) NOT NULL, 
-	tool_id INTEGER NOT NULL, 
+	tool_id BIGINT NOT NULL, 
 	scrap_date DATE, 
 	qty FLOAT, 
 	reason VARCHAR(30), 
@@ -1522,14 +1522,14 @@ CREATE TABLE IF NOT EXISTS hdc_tool_scrap (
 
 -- hdc_tool_serial
 CREATE TABLE IF NOT EXISTS hdc_tool_serial (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	serial_number VARCHAR(80) NOT NULL, 
-	tool_id INTEGER NOT NULL, 
+	tool_id BIGINT NOT NULL, 
 	image_path VARCHAR(255), 
 	is_in_store BOOLEAN, 
 	is_scrapped BOOLEAN, 
-	current_rental_id INTEGER, 
-	current_rental_item_id INTEGER, 
+	current_rental_id BIGINT, 
+	current_rental_item_id BIGINT, 
 	current_location_label VARCHAR(300), 
 	status VARCHAR(30), 
 	condition VARCHAR(30), 
@@ -1544,11 +1544,11 @@ CREATE TABLE IF NOT EXISTS hdc_tool_serial (
 
 -- hdc_tool_serial_movement
 CREATE TABLE IF NOT EXISTS hdc_tool_serial_movement (
-	id SERIAL NOT NULL, 
-	serial_id INTEGER NOT NULL, 
-	rental_id INTEGER, 
-	transfer_id INTEGER, 
-	return_id INTEGER, 
+	id BIGSERIAL NOT NULL, 
+	serial_id BIGINT NOT NULL, 
+	rental_id BIGINT, 
+	transfer_id BIGINT, 
+	return_id BIGINT, 
 	movement_type VARCHAR(30), 
 	from_location_label VARCHAR(300), 
 	to_location_label VARCHAR(300), 
@@ -1560,11 +1560,11 @@ CREATE TABLE IF NOT EXISTS hdc_tool_serial_movement (
 
 -- hdc_usage_log_v2
 CREATE TABLE IF NOT EXISTS hdc_usage_log_v2 (
-	id SERIAL NOT NULL, 
-	purchase_id INTEGER, 
-	material_id INTEGER NOT NULL, 
-	project_id INTEGER NOT NULL, 
-	stage_id INTEGER, 
+	id BIGSERIAL NOT NULL, 
+	purchase_id BIGINT, 
+	material_id BIGINT NOT NULL, 
+	project_id BIGINT NOT NULL, 
+	stage_id BIGINT, 
 	quantity FLOAT, 
 	cost FLOAT, 
 	date DATE, 
@@ -1578,12 +1578,10 @@ CREATE TABLE IF NOT EXISTS hdc_usage_log_v2 (
 
 -- hdc_user
 CREATE TABLE IF NOT EXISTS hdc_user (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	username VARCHAR(80) NOT NULL, 
-	password_hash VARCHAR(200), 
 	supabase_id VARCHAR(36), 
 	auth_email VARCHAR(255), 
-	password_vault TEXT, 
 	role VARCHAR(20), 
 	is_active BOOLEAN NOT NULL, 
 	auth_version INTEGER NOT NULL, 
@@ -1602,8 +1600,8 @@ CREATE TABLE IF NOT EXISTS hdc_user (
 
 -- hdc_user_activity
 CREATE TABLE IF NOT EXISTS hdc_user_activity (
-	id SERIAL NOT NULL, 
-	user_id INTEGER, 
+	id BIGSERIAL NOT NULL, 
+	user_id BIGINT, 
 	username VARCHAR(80), 
 	event_type VARCHAR(20) NOT NULL, 
 	entity_type VARCHAR(80) NOT NULL, 
@@ -1617,7 +1615,7 @@ CREATE TABLE IF NOT EXISTS hdc_user_activity (
 
 -- hdc_worker
 CREATE TABLE IF NOT EXISTS hdc_worker (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	worker_code VARCHAR(20) NOT NULL, 
 	name VARCHAR(100) NOT NULL, 
 	role_type VARCHAR(50), 
@@ -1633,8 +1631,8 @@ CREATE TABLE IF NOT EXISTS hdc_worker (
 
 -- hdc_worker_rate
 CREATE TABLE IF NOT EXISTS hdc_worker_rate (
-	id SERIAL NOT NULL, 
-	worker_id INTEGER NOT NULL, 
+	id BIGSERIAL NOT NULL, 
+	worker_id BIGINT NOT NULL, 
 	wage_type VARCHAR(20), 
 	rate FLOAT, 
 	effective_from DATE, 
@@ -1645,7 +1643,7 @@ CREATE TABLE IF NOT EXISTS hdc_worker_rate (
 
 -- hdc_worker_trade
 CREATE TABLE IF NOT EXISTS hdc_worker_trade (
-	id SERIAL NOT NULL, 
+	id BIGSERIAL NOT NULL, 
 	name VARCHAR(80) NOT NULL, 
 	active_status BOOLEAN, 
 	created_at TIMESTAMP WITHOUT TIME ZONE, 
@@ -4110,7 +4108,7 @@ END;
 $hdc$;
 
 
--- Additional indexes from the legacy SQLite migration (Postgres syntax).
+-- Additional PostgreSQL indexes for upgraded HDC databases.
 CREATE UNIQUE INDEX IF NOT EXISTS uq_hdc_account_name_active_ci ON hdc_account(lower(trim(name))) WHERE is_void = FALSE;
 
 CREATE INDEX IF NOT EXISTS idx_hdc_accrec_account_date ON hdc_account_reconciliation(account_id, reconciliation_date);

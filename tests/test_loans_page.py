@@ -34,7 +34,7 @@ os.environ.setdefault('HDC_ENV', 'test')
 os.environ.setdefault('HDC_SECRET_KEY', 'loans-page-test')
 os.environ.setdefault('HDC_BOOTSTRAP_ADMIN_PASSWORD', 'Admin@1234')
 
-from hdc.app import create_app  # noqa: E402
+from qa_support import create_test_app, establish_test_session  # noqa: E402
 from hdc.extensions import db  # noqa: E402
 from hdc.models.accounts import Account  # noqa: E402
 from hdc.models.auth import HDCUser  # noqa: E402
@@ -44,15 +44,12 @@ from hdc.services.cashflow_register import save_manual_cash_flow_entry  # noqa: 
 
 class LoansPageTest(unittest.TestCase):
     def setUp(self):
-        self.app = create_app({'TESTING': True})
+        self.app = create_test_app({'TESTING': True})
         self.ctx = self.app.app_context()
         self.ctx.push()
         self.client = self.app.test_client()
         admin = HDCUser.query.filter_by(username='admin').one()
-        with self.client.session_transaction() as session:
-            session['_user_id'] = str(admin.id)
-            session['_fresh'] = True
-            session['_csrf_token'] = 'loans-csrf'
+        establish_test_session(self.client, admin.id, csrf_token='loans-csrf')
         self.csrf = 'loans-csrf'
         self.account = Account.query.first()
         if self.account is None:

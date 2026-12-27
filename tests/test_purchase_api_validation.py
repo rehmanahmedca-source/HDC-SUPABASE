@@ -1,11 +1,11 @@
 """Purchase API boundary regressions; only disposable databases are used."""
 import os
-import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
+from sqlalchemy import text
 
-from hdc.app import create_app
+from qa_support import create_test_app, establish_test_session
 from hdc.extensions import db
 from hdc.models.auth import HDCUser
 from hdc.models.materials import MaterialV2, Supplier, PurchaseV2, SupplierLedger
@@ -15,10 +15,9 @@ class PurchaseValidationTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='hdc-purchase-validation-')
         self.addCleanup(self.tmp.cleanup)
-        self.path = os.path.join(self.tmp.name, 'qa.db')
         with patch.dict(os.environ, {'HDC_ENV': 'test', 'HDC_SECRET_KEY': 'qa-only',
                                     'HDC_BOOTSTRAP_ADMIN_PASSWORD': 'QA-only-1234!'}):
-            self.app = create_app({'TESTING': True, 'HDC_DB_PATH': self.path,
+            self.app = create_test_app({'TESTING': True, 
                                    'HDC_INSTANCE_DIR': self.tmp.name})
         self.addCleanup(self.dispose)
         self.client = self.app.test_client()
@@ -29,10 +28,7 @@ class PurchaseValidationTest(unittest.TestCase):
             self.payload = dict(supplier_id=supplier.id, material_id=material.id,
                                 unit_price=125.5, quantity=4)
             uid = HDCUser.query.filter_by(username='admin').one().id
-        with self.client.session_transaction() as session:
-            session['_user_id'] = str(uid)
-            session['_fresh'] = True
-            session['_csrf_token'] = 'qa-csrf'
+        establish_test_session(self.client, uid, csrf_token='qa-csrf')
 
     def dispose(self):
         with self.app.app_context():
@@ -41,10 +37,14 @@ class PurchaseValidationTest(unittest.TestCase):
 
     def snapshot(self):
         # Exclude activity telemetry; assert all business rows are unchanged.
-        with sqlite3.connect(self.path) as con:
-            return {table: con.execute('SELECT * FROM ' + table).fetchall()
-                    for table in ('hdc_supplier', 'hdc_material_v2', 'hdc_purchase_v2',
-                                  'hdc_supplier_ledger', 'hdc_account_txn')}
+        tables = ('hdc_supplier', 'hdc_material_v2', 'hdc_purchase_v2',
+                  'hdc_supplier_ledger', 'hdc_account_txn')
+        with self.app.app_context():
+            return {
+                table: [tuple(row) for row in db.session.execute(
+                    text(f'SELECT * FROM "{table}" ORDER BY id')).all()]
+                for table in tables
+            }
 
     def post(self, payload, path='/api/v2/purchase/purchases'):
         return self.client.post(path, json=payload, headers={'X-CSRFToken': 'qa-csrf'})

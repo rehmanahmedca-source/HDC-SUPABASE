@@ -28,7 +28,7 @@ os.environ.setdefault('HDC_BOOTSTRAP_ADMIN_PASSWORD', 'Admin@1234')
 
 from sqlalchemy import func                                      # noqa: E402
 
-from hdc.app import create_app                                   # noqa: E402
+from qa_support import create_test_app                                   # noqa: E402
 from hdc.extensions import db                                    # noqa: E402
 from hdc.models.accounts import AccountTransaction, Expense      # noqa: E402
 from hdc.models.projects import Project, Stage                   # noqa: E402
@@ -53,8 +53,7 @@ class LabourTestCase(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='hdc-labour-test-')
-        self.db_path = os.path.join(self.tmp, 'test.db')
-        self.app = create_app({'HDC_DB_PATH': self.db_path,
+        self.app = create_test_app({
                                'HDC_INSTANCE_DIR': self.tmp})
         self.ctx = self.app.app_context()
         self.ctx.push()
@@ -70,7 +69,7 @@ class LabourTestCase(unittest.TestCase):
         script = os.path.abspath(os.path.join(os.path.dirname(__file__), '..',
                                               'scripts', 'labour_audit.py'))
         return subprocess.run(
-            [sys.executable, script, '--db', self.db_path, *extra_args],
+            [sys.executable, script, '--database-url', self.app.config['SQLALCHEMY_DATABASE_URI'], *extra_args],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False
         ).stdout.decode('utf-8', 'replace')
 
@@ -725,7 +724,7 @@ class TestAuditScript(LabourTestCase):
         script = os.path.abspath(os.path.join(os.path.dirname(__file__), '..',
                                               'scripts', 'labour_audit.py'))
         return subprocess.run(
-            [sys.executable, script, '--db', self.db_path, *extra_args],
+            [sys.executable, script, '--database-url', self.app.config['SQLALCHEMY_DATABASE_URI'], *extra_args],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False
         ).stdout.decode('utf-8', 'replace')
 

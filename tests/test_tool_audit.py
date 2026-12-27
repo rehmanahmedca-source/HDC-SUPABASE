@@ -37,7 +37,7 @@ os.environ.setdefault('HDC_ENV', 'test')
 os.environ.setdefault('HDC_SECRET_KEY', 'unit-test-secret')
 os.environ.setdefault('HDC_BOOTSTRAP_ADMIN_PASSWORD', 'Admin@1234')
 
-from hdc.app import create_app                                          # noqa: E402
+from qa_support import create_test_app                                          # noqa: E402
 from hdc.extensions import db                                           # noqa: E402
 from hdc.models.projects import Project                                 # noqa: E402
 from hdc.models.tool_rental import (                                    # noqa: E402
@@ -56,7 +56,7 @@ class ToolAuditTestCase(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='hdc-tool-audit-test-')
-        self.app = create_app({'HDC_DB_PATH': os.path.join(self.tmp, 'test.db'),
+        self.app = create_test_app({
                                'HDC_INSTANCE_DIR': self.tmp})
         self.ctx = self.app.app_context()
         self.ctx.push()
@@ -505,13 +505,14 @@ class ToolAuditRoutesTestCase(ToolAuditTestCase):
         self.assertEqual(store['expected_qty'], 8.0)
 
     def test_read_only_user_cannot_post_an_adjustment(self):
-        from werkzeug.security import generate_password_hash
 
         from hdc.models.auth import HDCUser
-        user = HDCUser(username='viewer', role='staff',
-                      password_hash=generate_password_hash('Viewer@1234'))
+        from hdc.services import supabase_auth
+        user = HDCUser(username='viewer', role='staff')
         user.permissions_json = '{"tool_audit": {"read": true, "write": false}}'
         db.session.add(user)
+        db.session.flush()
+        supabase_auth.provision_user(user, 'Viewer@1234')
         db.session.commit()
 
         record, _ = self._start(self.site_a)
@@ -560,6 +561,10 @@ class ToolAuditRoutesTestCase(ToolAuditTestCase):
         self.assertEqual(ToolAuditLine.query.count(), 0)
 
         # boot must heal an old database: the DDL lives in _ensure_tool_rental_schema
+        # Release the scoped session's connection first: it holds an open
+        # transaction (AccessShareLock) that would deadlock this DROP TABLE
+        # (AccessExclusiveLock) on a second connection from the same thread.
+        db.session.remove()
         from sqlalchemy import inspect as sa_inspect, text
         with db.engine.connect() as conn:
             conn.execute(text('DROP TABLE IF EXISTS hdc_tool_audit_line'))

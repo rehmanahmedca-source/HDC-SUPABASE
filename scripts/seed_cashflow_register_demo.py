@@ -3,24 +3,24 @@
 
 Exists so the register, the day-close page and the immutability rules can be
 looked at on real-looking data without touching production.  Mirrors
-``scripts/make_labour_audit_fixture.py`` in spirit: it writes to the database
-named on the command line (or ``HDC_DB_PATH``), never to the default one
-unless you say so explicitly.
+``scripts/make_labour_audit_fixture.py`` in spirit: it writes only to an
+explicitly supplied disposable PostgreSQL database.
 
 Usage::
 
-    HDC_DB_PATH=/tmp/cf_demo.db HDC_INSTANCE_DIR=/tmp/cf_demo_inst \\
+    HDC_TEST_DATABASE_URL=postgresql://... HDC_INSTANCE_DIR=/tmp/cf_demo_inst \\
         .venv/bin/python scripts/seed_cashflow_register_demo.py
 
-    # then
-    HDC_DB_PATH=/tmp/cf_demo.db HDC_INSTANCE_DIR=/tmp/cf_demo_inst \\
-        .venv/bin/python hdc_erp.py
+The public schema is reset before seeding.  Use the same URL when launching the
+app against this disposable database.
 """
 
 from __future__ import annotations
 
+import argparse
 import os
 import sys
+import tempfile
 from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
@@ -28,21 +28,29 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 os.environ.setdefault('HDC_BOOTSTRAP_ADMIN_PASSWORD', 'Admin@1234')
 os.environ.setdefault('HDC_SECRET_KEY', 'demo-only-secret')
 
-from hdc.app import create_app                                    # noqa: E402
+from tests.qa_support import create_test_app                      # noqa: E402
 from hdc.extensions import db                                     # noqa: E402
 from hdc.utils.dates import _pkt_today                            # noqa: E402
-
-DB_PATH = os.environ.get('HDC_DB_PATH') or '/tmp/cf_demo.db'
-INSTANCE = os.environ.get('HDC_INSTANCE_DIR') or '/tmp/cf_demo_inst'
-
-if not os.environ.get('HDC_DB_PATH'):
-    print(f'[seed] HDC_DB_PATH not set — using {DB_PATH}')
 
 ACTOR = 'admin'
 
 
 def main() -> int:
-    app = create_app({'HDC_DB_PATH': DB_PATH, 'HDC_INSTANCE_DIR': INSTANCE})
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--database-url', default=os.environ.get('HDC_TEST_DATABASE_URL'),
+                        help='dedicated disposable PostgreSQL URL; its public schema is reset')
+    parser.add_argument('--instance', default=os.environ.get('HDC_INSTANCE_DIR'),
+                        help='scratch directory for temporary processing')
+    args = parser.parse_args()
+    if not args.database_url:
+        parser.error('--database-url or HDC_TEST_DATABASE_URL is required')
+    database_url = args.database_url
+    instance = args.instance or tempfile.mkdtemp(prefix='hdc-cf-demo-')
+    os.environ['HDC_TEST_DATABASE_URL'] = database_url
+    app = create_test_app({
+        'SQLALCHEMY_DATABASE_URI': database_url,
+        'HDC_INSTANCE_DIR': instance,
+    })
     with app.app_context():
         from hdc.models.accounts import Account
         from hdc.services.accounts import _create_account
@@ -152,7 +160,7 @@ def main() -> int:
         lock_cash_day(yesterday, actor=ACTOR, note='Day closed — site cash counted short by 500')
         db.session.commit()
 
-        print(f'[seed] database: {DB_PATH}')
+        print('[seed] database: dedicated disposable Supabase Postgres')
         print('[seed] accounts:  Site Cash, Meezan Bank — Site A/c')
         print(f'[seed] entries:   {posted} recorded (1 amended, 1 voided)')
         print(f'[seed] day close: {yesterday.isoformat()} locked with a -500.00 difference')

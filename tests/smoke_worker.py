@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""Boot one app copy (baseline or refactored), exercise it, dump JSON results.
+"""Boot the Supabase-only app on disposable PostgreSQL, exercise it, dump JSON.
 
-Usage: smoke_worker.py <app_dir> <db_path> <instance_dir> <out_json>
+Usage: smoke_worker.py <app_dir> <instance_dir> <out_json>
+
+The database is the qa_support disposable PostgreSQL fixture (or
+HDC_TEST_DATABASE_URL); no local database file is created.
 """
 import json
 import os
@@ -9,15 +12,45 @@ import re
 import sys
 import traceback
 
-app_dir, db_path, inst_dir, out_path = sys.argv[1:5]
+app_dir, inst_dir, out_path = sys.argv[1:4]
 sys.path.insert(0, app_dir)
-os.environ["HDC_DB_PATH"] = db_path
-os.environ["HDC_INSTANCE_DIR"] = inst_dir
+sys.path.insert(0, os.path.join(app_dir, 'tests'))
+os.environ.setdefault('HDC_BOOTSTRAP_ADMIN_PASSWORD', 'Admin@1234')
 os.chdir(app_dir)
 
-import hdc_erp  # noqa: E402
+from qa_support import create_test_app  # noqa: E402
 
-app = hdc_erp.app
+app = create_test_app({'TESTING': True, 'HDC_INSTANCE_DIR': inst_dir})
+
+from hdc.models.accounts import (  # noqa: E402
+    Account, AccountTransaction, Expense, ExpenseCategory, OwnerPayment,
+)
+from hdc.models.auth import ActivityLog, UserActivity  # noqa: E402
+from hdc.models.materials import (  # noqa: E402
+    Delivery, MaterialV2, PurchaseV2, Supplier, UsageLogV2,
+)
+from hdc.models.projects import Project, Stage  # noqa: E402
+from hdc.models.subcontract import Subcontractor  # noqa: E402
+from hdc.models.workforce import LabourLedger, TimeEntry, Worker  # noqa: E402
+
+
+class _HdcErpShim:
+    pass
+
+
+hdc_erp = _HdcErpShim()
+for _name, _model in {
+    'Account': Account, 'AccountTransaction': AccountTransaction,
+    'ActivityLog': ActivityLog, 'Delivery': Delivery, 'Expense': Expense,
+    'ExpenseCategory': ExpenseCategory, 'LabourLedger': LabourLedger,
+    'MaterialV2': MaterialV2, 'OwnerPayment': OwnerPayment,
+    'Project': Project, 'PurchaseV2': PurchaseV2, 'Stage': Stage,
+    'Subcontractor': Subcontractor, 'Supplier': Supplier,
+    'TimeEntry': TimeEntry, 'UsageLogV2': UsageLogV2,
+    'UserActivity': UserActivity, 'Worker': Worker,
+}.items():
+    setattr(hdc_erp, _name, _model)
+del _name, _model
 client = app.test_client()
 res = {"reads": {}, "writes": {}, "counts": {}, "errors": []}
 

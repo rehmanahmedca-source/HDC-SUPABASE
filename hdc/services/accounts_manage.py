@@ -57,7 +57,7 @@ from hdc.services.accounts import (
 )
 from hdc.utils.format import _flt
 from hdc.utils.money import sync_money_fields
-from hdc.utils.sqlite import begin_sqlite_write, incoming_foreign_key_reference
+from hdc.utils.database import begin_write, incoming_foreign_key_reference
 from hdc.utils.normalize import _normalize_account_mode, _normalize_name_ci
 
 __all__ = [
@@ -657,7 +657,7 @@ def delete_account(account_id):
     posted transactions is never removed, because that would orphan ledger rows
     and break every report that reads them.  Returns ``(row, message, archived)``.
     """
-    begin_sqlite_write(db.session.connection())
+    begin_write(db.session.connection())
     row = db.session.get(Account, int(account_id)) if account_id else None
     if not row:
         return None, 'Account not found.', False

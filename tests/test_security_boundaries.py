@@ -4,7 +4,6 @@ from qa_support import IsolatedAppTest
 from hdc.extensions import db
 from hdc.models.auth import HDCUser
 from hdc.models.projects import Project, Stage, StageDrawing
-from werkzeug.security import check_password_hash
 
 
 class SecurityBoundaryTest(IsolatedAppTest):
@@ -42,15 +41,20 @@ class SecurityBoundaryTest(IsolatedAppTest):
             row=StageDrawing.query.one();did=row.id
             self.assertNotIn('/',row.original_name);self.assertNotIn('..',row.stored_name)
         response=self.client.get(f'/hdc/stage/drawing/{did}/view')
-        self.assertEqual(response.status_code,200);self.assertEqual(response.mimetype,'application/pdf')
+        # Drawings live in private Storage: the app route redirects to a
+        # short-lived signed URL instead of streaming a local file.
+        self.assertEqual(response.status_code,302)
+        self.assertIn('/storage/v1/object/sign/',response.location);self.assertIn('.pdf',response.location)
         self.assertEqual(response.headers['X-Content-Type-Options'],'nosniff')
         response.close()
 
     def test_login_password_logout_and_open_redirect(self):
         with self.app.app_context():
             user=HDCUser.query.filter_by(username='admin').one()
-            self.assertNotEqual(user.password_hash,'Release-Test-Only-123')
-            self.assertTrue(check_password_hash(user.password_hash,'Release-Test-Only-123'))
+            self.assertFalse(hasattr(user,'password_hash'))
+            self.assertFalse(hasattr(user,'password_vault'))
+            self.assertTrue(user.supabase_id)
+            self.assertNotEqual(user.auth_email,'Release-Test-Only-123')
         self.form('/hdc/logout')
         self.assertEqual(self.client.get('/hdc/accounts').status_code,302)
         for username,password in (('',''),('admin','wrong'),("' OR 1=1 --",'anything')):

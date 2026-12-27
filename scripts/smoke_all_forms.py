@@ -17,7 +17,7 @@ os.environ['HDC_SECRET_KEY'] = 'unit-test-secret'
 os.environ['HDC_BOOTSTRAP_ADMIN_PASSWORD'] = 'Admin@1234'
 
 sys.path.insert(0, '.')
-from hdc.app import create_app
+from scripts._qa_postgres import create_app
 from hdc.extensions import db
 from hdc.services.cashflow_register import category_options, save_cf_party
 
@@ -26,7 +26,7 @@ REPO = os.path.dirname(os.path.abspath(__file__))
 def run_smoke():
     tmp = tempfile.mkdtemp(prefix='hdc-smoke-')
     app = create_app({
-        'HDC_DB_PATH': os.path.join(tmp, 'smoke.db'),
+        
         'HDC_INSTANCE_DIR': tmp,
         'TESTING': True,
     })

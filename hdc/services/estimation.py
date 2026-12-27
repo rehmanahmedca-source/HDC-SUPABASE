@@ -3,42 +3,11 @@
 See MODULARIZATION_PLAN.md for the module map.
 """
 
-import json
-import os
-
-from flask import current_app
-
-from hdc.config import get_runtime_settings
 from hdc.extensions import db
 from hdc.models.projects import Project, Stage
 from hdc.services.lookups import _next_project_code
 from hdc.utils.dates import _pkt_now_naive, _pkt_today
 from hdc.utils.format import _flt
-
-def _load_estimations():
-    estimation_store = get_runtime_settings().estimation_store
-    if not os.path.exists(estimation_store):
-        return []
-    try:
-        with open(estimation_store, 'r', encoding='utf-8') as f:
-            data = json.load(f)
-        if isinstance(data, list):
-            return data
-    except Exception as ex:
-        current_app.logger.warning('Failed to load project estimations JSON: %s', ex)
-    return []
-
-
-def _save_estimations(items):
-    estimation_store = get_runtime_settings().estimation_store
-    try:
-        with open(estimation_store, 'w', encoding='utf-8') as f:
-            json.dump(items, f, indent=2)
-        return True
-    except Exception as ex:
-        current_app.logger.warning('Failed to save project estimations JSON: %s', ex)
-        return False
-
 
 def _normalize_estimation_rows(rows):
     normalized = []

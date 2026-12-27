@@ -9,7 +9,10 @@ import re
 from flask import Flask, render_template, request, session, url_for
 from werkzeug.routing import BuildError
 
-from hdc.config import BASE_DIR, ensure_dirs, get_flask_config, settings_for_app
+from hdc.config import (
+    BASE_DIR, ensure_dirs, get_flask_config, settings_for_app,
+    validate_supabase_configuration,
+)
 from hdc.extensions import (db, login_manager, _csrf_protect,
                             _ensure_db_runtime_ready, _inject_alert_count,
                             _nav_sections, load_user)
@@ -148,18 +151,13 @@ def create_app(config_overrides=None):
     app.config.update(get_flask_config(settings))
     if config_overrides:
         app.config.update(config_overrides)
-        # A test/development factory may explicitly select SQLite even when a
-        # deployment environment contains Supabase variables.  Keep the feature
-        # flags aligned with the actual engine selected by that override.
-        selected_uri = str(app.config.get('SQLALCHEMY_DATABASE_URI') or '')
-        if selected_uri.startswith('sqlite:'):
-            app.config['HDC_SUPABASE_MODE'] = False
-            if 'HDC_SUPABASE_AUTH_ENABLED' not in config_overrides:
-                app.config['HDC_SUPABASE_AUTH_ENABLED'] = False
-            if 'HDC_SUPABASE_STORAGE_ENABLED' not in config_overrides:
-                app.config['HDC_SUPABASE_STORAGE_ENABLED'] = False
-    # Path-bearing services read this per-app value instead of global module
-    # constants.  This is what makes two scratch apps safe in one process.
+    # Keep the normalized engine URL authoritative even when a test fixture
+    # supplies a postgres:// URL.  No override can select another backend.
+    app.config['SQLALCHEMY_DATABASE_URI'] = settings.database_uri
+    validate_supabase_configuration(app.config)
+    app.config['HDC_SUPABASE_MODE'] = True
+    app.config['HDC_SUPABASE_AUTH_ENABLED'] = True
+    app.config['HDC_SUPABASE_STORAGE_ENABLED'] = True
     app.extensions['hdc_settings'] = settings
 
     db.init_app(app)

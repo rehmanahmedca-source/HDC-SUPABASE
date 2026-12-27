@@ -46,7 +46,9 @@ class CrossModuleDeletionSafetyTest(IsolatedAppTest):
             self.assertIsNotNone(db.session.get(Stage, self.sid))
             self.assertEqual(db.session.get(Expense, eid).stage_id, self.sid)
             self.assertEqual(db.session.get(AccountTransaction, tid).stage_id, self.sid)
-            self.assertEqual(db.session.execute(text('PRAGMA foreign_key_check')).all(), [])
+            self.assertEqual(db.session.execute(text(
+                "SELECT COUNT(*) FROM pg_constraint WHERE contype = 'f' AND NOT convalidated"
+            )).scalar(), 0)
 
     def test_empty_stage_can_still_be_deleted(self):
         self.form(f'/hdc/stage/{self.sid}/delete')
@@ -60,7 +62,9 @@ class CrossModuleDeletionSafetyTest(IsolatedAppTest):
             self.assertIsNotNone(db.session.get(Project, self.pid))
             self.assertEqual(db.session.get(Expense, eid).project_id, self.pid)
             self.assertEqual(db.session.get(AccountTransaction, tid).stage_id, self.sid)
-            self.assertEqual(db.session.execute(text('PRAGMA foreign_key_check')).all(), [])
+            self.assertEqual(db.session.execute(text(
+                "SELECT COUNT(*) FROM pg_constraint WHERE contype = 'f' AND NOT convalidated"
+            )).scalar(), 0)
 
     def test_expense_wipe_with_account_history_is_refused_atomically(self):
         eid, tid = self._expense()
@@ -80,7 +84,9 @@ class CrossModuleDeletionSafetyTest(IsolatedAppTest):
         self.assertIn(b'Wipe completed', response.data)
         with self.app.app_context():
             self.assertIsNone(db.session.get(Project, self.pid))
-            self.assertEqual(db.session.execute(text('PRAGMA foreign_key_check')).all(), [])
+            self.assertEqual(db.session.execute(text(
+                "SELECT COUNT(*) FROM pg_constraint WHERE contype = 'f' AND NOT convalidated"
+            )).scalar(), 0)
 
     def test_rental_restores_when_original_stock_is_available(self):
         with self.app.app_context():

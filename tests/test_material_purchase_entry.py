@@ -275,7 +275,9 @@ class MaterialPurchaseEntryTest(IsolatedAppTest):
         self.assertIsNone(legacy.items[0].unit_price_minor)
         self.assertEqual(register_row_dicts([legacy])[0]['material_items'][0]['quantity'], '')
         self.assertIn('Quantity / price not recorded.', self.client.get(SURFACES[2]).get_data(as_text=True))
-        self.assertEqual(db.session.execute(text('PRAGMA foreign_key_check')).all(), [])
+        self.assertEqual(db.session.execute(text(
+            "SELECT COUNT(*) FROM pg_constraint WHERE contype = 'f' AND NOT convalidated"
+        )).scalar(), 0)
         corrected, original = amend_manual_cash_flow_entry(legacy, reference='HIST-123', reason='Reference typo')
         self.assertTrue(original.is_void)
         self.assertEqual(corrected.amount_minor, 12300)

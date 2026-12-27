@@ -36,7 +36,7 @@ os.environ.setdefault('HDC_ENV', 'test')
 os.environ.setdefault('HDC_SECRET_KEY', 'unit-test-secret')
 os.environ.setdefault('HDC_BOOTSTRAP_ADMIN_PASSWORD', 'Admin@1234')
 
-from hdc.app import create_app                                      # noqa: E402
+from qa_support import create_test_app                                      # noqa: E402
 from hdc.extensions import db                                       # noqa: E402
 from hdc.models.accounts import Account, AccountTransaction         # noqa: E402
 from hdc.models.auth import HDCUser                                 # noqa: E402
@@ -46,7 +46,6 @@ from hdc.services.accounts_manage import (                          # noqa: E402
     restore_account, set_account_status, update_account,
 )
 from hdc.utils.dates import _pkt_now_naive, _pkt_today               # noqa: E402
-from werkzeug.security import generate_password_hash                # noqa: E402
 
 ADMIN_PASSWORD = os.environ['HDC_BOOTSTRAP_ADMIN_PASSWORD']
 
@@ -62,7 +61,7 @@ class AccountsManageTestCase(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='hdc-accmanage-test-')
-        self.app = create_app({'HDC_DB_PATH': os.path.join(self.tmp, 'test.db'),
+        self.app = create_test_app({
                                'HDC_INSTANCE_DIR': self.tmp})
         self.ctx = self.app.app_context()
         self.ctx.push()
@@ -454,7 +453,7 @@ class AccountsManageRouteTestCase(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='hdc-accroute-test-')
-        self.app = create_app({'HDC_DB_PATH': os.path.join(self.tmp, 'test.db'),
+        self.app = create_test_app({
                                'HDC_INSTANCE_DIR': self.tmp})
         self.ctx = self.app.app_context()
         self.ctx.push()
@@ -535,8 +534,11 @@ class AccountsManageRouteTestCase(unittest.TestCase):
         self.assertEqual(Account.query.get(self.cash.id).status, 'inactive')
 
     def test_pages_are_admin_only(self):
-        db.session.add(HDCUser(username='staff', role='accountant',
-                               password_hash=generate_password_hash(ADMIN_PASSWORD)))
+        staff = HDCUser(username='staff', role='accountant', auth_email='staff@hdc.test')
+        db.session.add(staff)
+        db.session.flush()
+        from hdc.services import supabase_auth
+        supabase_auth.provision_user(staff, ADMIN_PASSWORD)
         db.session.commit()
 
         # Flask's test clients share one cookie jar per app, so the admin

@@ -59,8 +59,9 @@ os.environ.setdefault('HDC_BOOTSTRAP_ADMIN_PASSWORD', 'Admin@1234')
 
 from sqlalchemy import func                                        # noqa: E402
 
-from hdc.app import create_app                                     # noqa: E402
-from hdc.extensions import db                                      # noqa: E402
+from qa_support import create_test_app, establish_test_session                                     # noqa: E402
+from hdc.extensions import db
+from hdc.services import supabase_auth                                      # noqa: E402
 from hdc.models.accounts import Account, AccountTransaction        # noqa: E402
 from hdc.models.auth import HDCUser                                # noqa: E402
 from hdc.models.cashflow import CashFlowParty                      # noqa: E402
@@ -91,7 +92,7 @@ LOAN_CATEGORIES = {
 class PartiesModuleTestCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='hdc-parties-')
-        self.app = create_app({'HDC_DB_PATH': os.path.join(self.tmp, 'test.db'),
+        self.app = create_test_app({
                                'HDC_INSTANCE_DIR': self.tmp,
                                'TESTING': True})
         self.client = self.app.test_client()
@@ -114,10 +115,10 @@ class PartiesModuleTestCase(unittest.TestCase):
             admin = HDCUser.query.filter_by(username='admin').one()
             self.users['admin'] = admin.id
             for role in ('accountant', 'staff', 'manager'):
-                user = HDCUser(username='parties-' + role, password_hash='unused',
-                               role=role)
+                user = HDCUser(username='parties-' + role, role=role)
                 db.session.add(user)
                 db.session.flush()
+                supabase_auth.provision_user(user, 'Party#Password2026')
                 self.users[role] = user.id
             db.session.commit()
 
@@ -145,9 +146,7 @@ class PartiesModuleTestCase(unittest.TestCase):
         token = self._token()
         with self.client.session_transaction() as session:
             session.clear()
-            session['_csrf_token'] = token
-            session['_user_id'] = str(self.users[role])
-            session['_fresh'] = True
+        establish_test_session(self.client, self.users[role], csrf_token=token)
 
     def _filter(self, **params):
         qs = '&'.join('%s=%s' % item for item in params.items() if item[1] not in (None, ''))

@@ -76,8 +76,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix='hdc-browser-owned-') as tmp:
         os.environ.update(HDC_ENV='test',HDC_SECRET_KEY='browser-test-only',
                           HDC_BOOTSTRAP_ADMIN_PASSWORD='Browser-Test-Only-123',
-                          HDC_INSTANCE_DIR=tmp,HDC_DB_PATH=tmp+'/qa.db')
-        from hdc.app import create_app
+                          HDC_INSTANCE_DIR=tmp)
+        from scripts._qa_postgres import create_app
         from hdc.extensions import db
         from hdc.models.projects import Project, Stage
         from hdc.models.materials import Supplier

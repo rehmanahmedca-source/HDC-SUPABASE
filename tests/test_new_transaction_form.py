@@ -32,7 +32,7 @@ os.environ.setdefault('HDC_BOOTSTRAP_ADMIN_PASSWORD', 'Admin@1234')
 
 from flask import g
 
-from hdc.app import create_app
+from qa_support import create_test_app
 from hdc.extensions import db
 from hdc.models.accounts import Account, AccountTransaction
 from hdc.models.cashflow import CashFlowEntry, CashFlowEntryItem, CashFlowParty, CashFlowSubcategory
@@ -62,8 +62,8 @@ class NewTransactionTestCase(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='hdc-new-txn-')
-        self.app = create_app({
-            'HDC_DB_PATH': os.path.join(self.tmp.name, 'test.db'),
+        self.app = create_test_app({
+            
             'HDC_INSTANCE_DIR': self.tmp.name,
             'TESTING': True,
         })
@@ -675,13 +675,13 @@ class NewTransactionTestCase(unittest.TestCase):
 
     def test_non_admin_cannot_reach_the_entry_surface(self):
         """The create endpoints are money writes, not a way round the register."""
-        from werkzeug.security import generate_password_hash
         from hdc.models.auth import HDCUser
+        from hdc.services import supabase_auth
 
-        staff = HDCUser(username='staff-txn',
-                        password_hash=generate_password_hash('Staff@1234'),
-                        role='staff')
+        staff = HDCUser(username='staff-txn', role='staff')
         db.session.add(staff)
+        db.session.flush()
+        supabase_auth.provision_user(staff, 'Staff@1234')
         db.session.commit()
 
         # Log out for real.  ``flask_login`` caches the resolved user on ``g``,

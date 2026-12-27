@@ -54,8 +54,7 @@ def _boot_app():
     import tempfile
     tmp = tempfile.mkdtemp(prefix='hdc-inventory-')
     os.environ['HDC_INSTANCE_DIR'] = tmp
-    os.environ['HDC_DB_PATH'] = os.path.join(tmp, 'inventory.db')
-    from hdc.app import create_app
+    from scripts._qa_postgres import create_app
     return create_app({'TESTING': True})
 
 

@@ -70,8 +70,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix='hdc-route-access-') as tmp:
         os.environ.update(HDC_ENV='test', HDC_SECRET_KEY='route-access-only',
                           HDC_BOOTSTRAP_ADMIN_PASSWORD='Route-only-123!',
-                          HDC_INSTANCE_DIR=tmp, HDC_DB_PATH=tmp + '/routes.db')
-        from hdc.app import create_app
+                          HDC_INSTANCE_DIR=tmp)
+        from scripts._qa_postgres import create_app
         app = create_app({'TESTING': True})
 
     public, admin, write = classify(app)

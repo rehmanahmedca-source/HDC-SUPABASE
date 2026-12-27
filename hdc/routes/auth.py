@@ -1,8 +1,7 @@
-"""HDC routes: Supabase/local login, logout and the root redirect.
+"""HDC routes: Supabase Auth login, logout, and the root redirect.
 
-The URL and endpoint names are unchanged.  Supabase Auth owns identity and
-credentials when configured; the existing hdc_user row remains the source of
-HDC roles and fine-grained permissions.
+The existing hdc_user row remains the source of HDC roles and fine-grained
+permissions; Supabase Auth exclusively owns credentials and provider sessions.
 """
 
 import os
@@ -11,7 +10,6 @@ import time
 
 from flask import current_app, flash, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required, login_user, logout_user
-from werkzeug.security import check_password_hash
 
 from hdc.models.auth import HDCUser
 from hdc.services import supabase_auth
@@ -64,11 +62,12 @@ def register(app):
             login_state['attempts'].pop(key, None)
 
     def _find_user(username):
-        user = HDCUser.query.filter_by(username=username).first()
+        normalized = username.strip().lower()
+        user = HDCUser.query.filter_by(username=normalized).first()
         if user is not None:
             return user
-        if supabase_auth.auth_enabled() and '@' in username:
-            return HDCUser.query.filter_by(auth_email=username.lower()).first()
+        if '@' in normalized:
+            return HDCUser.query.filter_by(auth_email=normalized).first()
         return None
 
     def _complete_login(user, access_token=None, refresh_token=None, supabase_id=None):
@@ -103,41 +102,29 @@ def register(app):
             username = request.form.get('username', '').strip()
             password = request.form.get('password', '')
             user = _find_user(username)
-
-            if supabase_auth.auth_enabled():
-                if not user or not bool(getattr(user, 'is_active', True)):
-                    _failed_login(login_key)
-                    return render_template('auth/login.html')
-                if not getattr(user, 'supabase_id', None):
-                    _failed_login(
-                        login_key,
-                        'This account is not linked to Supabase Auth. Ask an administrator to complete the account migration.',
-                    )
-                    return render_template('auth/login.html')
-                try:
-                    email = supabase_auth.auth_email_for(user.username, user=user)
-                    payload = supabase_auth.sign_in(email, password)
-                    access_token, refresh_token, supabase_id = supabase_auth.session_tokens(payload)
-                    if not access_token or not supabase_id:
-                        raise supabase_auth.SupabaseAuthError('Supabase returned an incomplete session.')
-                    if str(supabase_id) != str(user.supabase_id):
-                        raise supabase_auth.SupabaseAuthError('Supabase identity mismatch.')
-                    # Validate the access token with GoTrue as well as checking
-                    # the password-grant response; this prevents accepting a
-                    # malformed or already-revoked token.
-                    supabase_auth.validate_identity(access_token, user.supabase_id)
-                except (SupabaseAPIError, supabase_auth.SupabaseAuthError) as exc:
-                    current_app.logger.info('Supabase login failed for %s: %s', username, exc)
-                    _failed_login(login_key)
-                    return render_template('auth/login.html')
-                return _complete_login(user, access_token, refresh_token, supabase_id)
-
-            # Legacy local mode: retained for SQLite development and tests.
-            if (user and bool(getattr(user, 'is_active', True)) and
-                    getattr(user, 'password_hash', None) and
-                    check_password_hash(user.password_hash, password)):
-                return _complete_login(user)
-            _failed_login(login_key)
+            if not user or not bool(getattr(user, 'is_active', True)):
+                _failed_login(login_key)
+                return render_template('auth/login.html')
+            if not getattr(user, 'supabase_id', None):
+                _failed_login(
+                    login_key,
+                    'This account is not linked to Supabase Auth. Ask an administrator to complete the account migration.',
+                )
+                return render_template('auth/login.html')
+            try:
+                email = supabase_auth.auth_email_for(user.username, user=user)
+                payload = supabase_auth.sign_in(email, password)
+                access_token, refresh_token, supabase_id = supabase_auth.session_tokens(payload)
+                if not access_token or not supabase_id:
+                    raise supabase_auth.SupabaseAuthError('Supabase returned an incomplete session.')
+                if str(supabase_id) != str(user.supabase_id):
+                    raise supabase_auth.SupabaseAuthError('Supabase identity mismatch.')
+                supabase_auth.validate_identity(access_token, user.supabase_id)
+            except (SupabaseAPIError, supabase_auth.SupabaseAuthError) as exc:
+                current_app.logger.info('Supabase login failed for %s: %s', username, exc)
+                _failed_login(login_key)
+                return render_template('auth/login.html')
+            return _complete_login(user, access_token, refresh_token, supabase_id)
         return render_template('auth/login.html')
 
     @app.route('/hdc/logout', methods=['POST'])
@@ -149,11 +136,10 @@ def register(app):
             summary=f'User logout: {getattr(current_user, "username", "unknown")}',
             changed={}, force_commit=True,
         )
-        if supabase_auth.auth_enabled():
-            try:
-                supabase_auth.sign_out(session.get('_supabase_access_token'))
-            except (SupabaseAPIError, supabase_auth.SupabaseAuthError) as exc:
-                current_app.logger.warning('Supabase logout failed: %s', exc)
+        try:
+            supabase_auth.sign_out(session.get('_supabase_access_token'))
+        except (SupabaseAPIError, supabase_auth.SupabaseAuthError) as exc:
+            current_app.logger.warning('Supabase logout failed: %s', exc)
         logout_user()
         for key in ('_hdc_auth_version', '_supabase_access_token',
                     '_supabase_refresh_token', '_supabase_user_id'):

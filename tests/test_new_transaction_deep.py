@@ -17,7 +17,7 @@ os.environ.setdefault('HDC_BOOTSTRAP_ADMIN_PASSWORD', 'Admin@1234')
 
 from flask import g
 
-from hdc.app import create_app
+from qa_support import create_test_app
 from hdc.extensions import db
 from hdc.models.accounts import Account, AccountTransaction, OwnerPayment
 from hdc.models.cashflow import (
@@ -40,8 +40,8 @@ class DeepCategoryRulesTestCase(unittest.TestCase):
 
     def setUp(self):
         self.tmp = __import__('tempfile').TemporaryDirectory(prefix='hdc-deep-')
-        self.app = create_app({
-            'HDC_DB_PATH': os.path.join(self.tmp.name, 'test.db'),
+        self.app = create_test_app({
+            
             'HDC_INSTANCE_DIR': self.tmp.name,
             'TESTING': True,
         })

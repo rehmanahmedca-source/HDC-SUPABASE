@@ -16,7 +16,7 @@ from hdc.models.tool_rental import (
 from hdc.services.record_permissions import integrity_message, integrity_query, record_code_query
 from hdc.utils.dates import _pkt_now_naive, _pkt_today
 from hdc.utils.normalize import _normalize_name_ci
-from hdc.utils.sqlite import begin_sqlite_write
+from hdc.utils.database import begin_write
 
 _ACCOUNT_COMPANY_TYPES = ('company', 'cash', 'bank')
 EPS = 0.001
@@ -1155,7 +1155,7 @@ def known_tool_customers(limit=MAX_COMBO_OPTIONS):
     """
     from hdc.models.cashflow import CashFlowParty
 
-    rows = (db.session.query(ToolRental.customer_name, func.count(ToolRental.id))
+    rows = (db.session.query(func.min(ToolRental.customer_name), func.count(ToolRental.id))
             .filter(ToolRental.is_void == False,
                     ToolRental.customer_name.isnot(None),
                     func.trim(func.coalesce(ToolRental.customer_name, '')) != '')
@@ -2934,14 +2934,14 @@ def void_tool_rental(rental_id, reason='', actor_id=None, commit=True):
 
 def restore_tool_rental(rental_id, actor_id=None, commit=True):
     """Undo a cancellation: the rental comes back and its pieces go out again."""
-    begin_sqlite_write(db.session.connection())
+    begin_write(db.session.connection())
     rental = db.session.get(ToolRental, int(rental_id or 0), populate_existing=True)
     if not rental:
         return False, 'Rental not found.', None
     if not rental.is_void:
         return False, f'{rental.rental_code} is not cancelled.', None
 
-    # Reserve the SQLite writer before checking stock. Aggregate duplicate
+    # Reserve the PostgreSQL writer before checking stock. Aggregate duplicate
     # lines first, and use unscoped SQL so hidden rentals also consume stock.
     needed = {}
     for item in rental.items:

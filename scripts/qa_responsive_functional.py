@@ -68,13 +68,13 @@ def main():
         parser.error('unknown viewport(s): %s' % ', '.join(unknown))
 
     from werkzeug.serving import make_server
-    from hdc.app import create_app
+    from scripts._qa_postgres import create_app
     from hdc.extensions import db
 
     tmp = tempfile.mkdtemp(prefix='hdc-responsive-functional-')
     os.environ.update(HDC_ENV='test', HDC_SECRET_KEY='responsive-audit-only',
                       HDC_BOOTSTRAP_ADMIN_PASSWORD=ADMIN_PASSWORD,
-                      HDC_INSTANCE_DIR=tmp, HDC_DB_PATH=os.path.join(tmp, 'audit.db'))
+                      HDC_INSTANCE_DIR=tmp)
     app = create_app({'TESTING': True})
 
     # Reuse the page audit's fixture seeder (same module that owns the probe).

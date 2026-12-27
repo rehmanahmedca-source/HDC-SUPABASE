@@ -13,7 +13,7 @@ class Subcontractor(db.Model):
     project_id          = db.Column(db.Integer, db.ForeignKey('hdc_project.id'), nullable=True)
     stage_id            = db.Column(db.Integer, db.ForeignKey('hdc_stage.id'), nullable=True)
     stage_rel           = db.relationship('Stage', foreign_keys=[stage_id], backref='subcontractor_records')
-    name                = db.Column(db.String(100), nullable=False)
+    name                = db.Column(db.String(255), nullable=False)
     phone               = db.Column(db.String(30))
     work_type           = db.Column(db.String(100))
     contract_type       = db.Column(db.String(20), default='lump_sum')

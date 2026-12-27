@@ -1,6 +1,7 @@
 """CRUD field preservation, immutable stock units and read-only audit coverage."""
-import sqlite3
 import unittest
+
+from sqlalchemy import create_engine, text
 
 from qa_support import IsolatedAppTest
 from hdc.extensions import db
@@ -71,41 +72,68 @@ class CrudDataIntegrityTests(IsolatedAppTest):
             self.assertEqual(db.session.get(Worker, wid).base_daily_wage, 850.75)
 
     def test_fresh_database_integrity_audit_is_clean(self):
-        with sqlite3.connect(self.path) as connection:
-            self.assertTrue(audit(connection)['clean'])
+        with self.app.app_context():
+            report = audit(db.session.connection())
+            db.session.rollback()
+        self.assertTrue(report['clean'], report['findings'])
 
 
 class ReadOnlyIntegrityAuditTests(unittest.TestCase):
+    """Audit fixtures in disposable PostgreSQL (never a local database file)."""
+
+    def _engine(self):
+        from qa_support import prepare_test_environment, reset_test_database
+        reset_test_database()
+        engine = create_engine(prepare_test_environment())
+        self.addCleanup(engine.dispose)
+
+        def _drop_fixture_tables():
+            with engine.begin() as connection:
+                connection.execute(text(
+                    'DROP TABLE IF EXISTS hdc_account_txn, hdc_expense, '
+                    'hdc_stage, hdc_project CASCADE'))
+        self.addCleanup(_drop_fixture_tables)
+        return engine
+
     def test_detects_active_posting_from_void_source(self):
-        with sqlite3.connect(':memory:') as connection:
-            connection.executescript('''
-                CREATE TABLE hdc_expense(id INTEGER PRIMARY KEY, is_void INTEGER);
-                CREATE TABLE hdc_account_txn(id INTEGER PRIMARY KEY, source_type TEXT,
-                    source_id INTEGER, is_void INTEGER);
-                INSERT INTO hdc_expense VALUES(1, 1);
-                INSERT INTO hdc_account_txn VALUES(1, 'expense', 1, 0), (2, 'expense', 1, 1);
+        engine = self._engine()
+        with engine.begin() as connection:
+            connection.exec_driver_sql('''
+                CREATE TABLE hdc_expense(id BIGINT PRIMARY KEY, is_void BOOLEAN);
+                CREATE TABLE hdc_account_txn(id BIGINT PRIMARY KEY, source_type TEXT,
+                    source_id BIGINT, is_void BOOLEAN);
+                INSERT INTO hdc_expense VALUES(1, TRUE);
+                INSERT INTO hdc_account_txn VALUES(1, 'expense', 1, FALSE), (2, 'expense', 1, TRUE);
             ''')
+        with engine.connect() as connection:
             report = audit(connection)
-            finding = report['findings'][0]
-            self.assertEqual(finding['check'], 'active_transaction_void_source')
-            self.assertEqual(finding['sample_ids'], [1])
+        finding = report['findings'][0]
+        self.assertEqual(finding['check'], 'active_transaction_void_source')
+        self.assertEqual(finding['sample_ids'], [1])
 
     def test_detects_orphans_and_scope_mismatches_without_repairing(self):
-        with sqlite3.connect(':memory:') as connection:
-            connection.executescript('''
-                CREATE TABLE hdc_project(id INTEGER PRIMARY KEY);
-                CREATE TABLE hdc_stage(id INTEGER PRIMARY KEY, project_id INTEGER REFERENCES hdc_project(id));
-                CREATE TABLE hdc_expense(id INTEGER PRIMARY KEY, project_id INTEGER REFERENCES hdc_project(id),
-                    stage_id INTEGER REFERENCES hdc_stage(id));
-                CREATE TABLE hdc_account_txn(id INTEGER PRIMARY KEY, source_type TEXT, source_id INTEGER);
+        engine = self._engine()
+        with engine.begin() as connection:
+            connection.execute(text("SET LOCAL session_replication_role = 'replica'"))
+            connection.exec_driver_sql('''
+                CREATE TABLE hdc_project(id BIGINT PRIMARY KEY);
+                CREATE TABLE hdc_stage(id BIGINT PRIMARY KEY,
+                    project_id BIGINT REFERENCES hdc_project(id));
+                CREATE TABLE hdc_expense(id BIGINT PRIMARY KEY,
+                    project_id BIGINT REFERENCES hdc_project(id),
+                    stage_id BIGINT REFERENCES hdc_stage(id));
+                CREATE TABLE hdc_account_txn(id BIGINT PRIMARY KEY, source_type TEXT,
+                    source_id BIGINT);
                 INSERT INTO hdc_project VALUES(1), (2);
                 INSERT INTO hdc_stage VALUES(1, 1);
                 INSERT INTO hdc_expense VALUES(1, 2, 1), (2, 999, 1);
                 INSERT INTO hdc_account_txn VALUES(1, 'expense', 999);
             ''')
-            connection.execute('PRAGMA query_only=ON')
-            report = audit(connection)
-            kinds = {f['check'] for f in report['findings']}
-            self.assertFalse(report['clean'])
-            self.assertEqual(kinds, {'foreign_key_orphan', 'stage_project_mismatch', 'missing_transaction_source'})
-            self.assertEqual(connection.execute('SELECT COUNT(*) FROM hdc_expense').fetchone()[0], 2)
+        with engine.connect() as connection:
+            readonly = connection.execution_options(postgresql_readonly=True)
+            report = audit(readonly)
+            count = readonly.execute(text('SELECT COUNT(*) FROM hdc_expense')).scalar()
+        kinds = {f['check'] for f in report['findings']}
+        self.assertFalse(report['clean'])
+        self.assertEqual(kinds, {'foreign_key_orphan', 'stage_project_mismatch', 'missing_transaction_source'})
+        self.assertEqual(count, 2)

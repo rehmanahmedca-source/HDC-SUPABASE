@@ -64,17 +64,18 @@ def register(app):
             db.session.commit()
             return jsonify(ok=True, id=row.id, name=row.name)
         rows = Supplier.query.filter_by(is_void=False).order_by(Supplier.name.asc()).all()
+        credit_kind = func.lower(func.coalesce(SupplierLedger.reference_type, 'payment'))
         credit_rows = (db.session.query(
                 SupplierLedger.supplier_id,
-                func.lower(func.coalesce(SupplierLedger.reference_type, 'payment')),
+                credit_kind,
                 func.coalesce(func.sum(SupplierLedger.amount), 0.0)
             )
             .filter(
                 SupplierLedger.is_void == False,
                 SupplierLedger.entry_type == 'credit',
-                func.lower(func.coalesce(SupplierLedger.reference_type, 'payment')).in_(['payment', 'tip', 'settlement'])
+                credit_kind.in_(['payment', 'tip', 'settlement'])
             )
-            .group_by(SupplierLedger.supplier_id, func.lower(func.coalesce(SupplierLedger.reference_type, 'payment')))
+            .group_by(SupplierLedger.supplier_id, credit_kind)
             .all())
         credit_map = {}
         for sid, rtype, amount in credit_rows:

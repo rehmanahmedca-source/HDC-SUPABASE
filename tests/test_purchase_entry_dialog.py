@@ -46,7 +46,7 @@ os.environ.setdefault('HDC_ENV', 'test')
 os.environ.setdefault('HDC_SECRET_KEY', 'unit-test-secret')
 os.environ.setdefault('HDC_BOOTSTRAP_ADMIN_PASSWORD', 'Dialog-Test-1234')
 
-from hdc.app import create_app
+from qa_support import create_test_app
 from hdc.extensions import db
 from hdc.models.materials import MaterialV2, PurchaseV2, Supplier
 from hdc.models.projects import Project, Stage
@@ -88,13 +88,12 @@ class PurchaseEntryDialogFixture(unittest.TestCase):
     def setUp(self):
         self.tmp = __import__('tempfile').TemporaryDirectory(prefix='hdc-entry-dialog-')
         self.addCleanup(self.tmp.cleanup)
-        self.path = os.path.join(self.tmp.name, 'dialog.db')
         env = patch.dict(os.environ, {'HDC_ENV': 'test', 'HDC_SECRET_KEY': 'qa-only',
                                       'HDC_BOOTSTRAP_ADMIN_PASSWORD': 'Dialog-Test-1234',
-                                      'HDC_DB_PATH': self.path, 'HDC_INSTANCE_DIR': self.tmp.name})
+                                       'HDC_INSTANCE_DIR': self.tmp.name})
         env.start()
         self.addCleanup(env.stop)
-        self.app = create_app({'TESTING': True, 'HDC_DB_PATH': self.path,
+        self.app = create_test_app({'TESTING': True, 
                                'HDC_INSTANCE_DIR': self.tmp.name})
         self.addCleanup(self.dispose)
         self.client = self.app.test_client()

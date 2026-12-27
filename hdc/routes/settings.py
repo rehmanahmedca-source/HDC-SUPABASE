@@ -170,15 +170,15 @@ def register(app):
                 if action == 'restore_upload':
                     up = request.files.get('backup_file')
                     if not up or not up.filename:
-                        flash('Please choose a backup file (.zip or .db).', 'warning')
+                        flash('Please choose a backup file (.zip or .dump).', 'warning')
                         return redirect(url_for('hdc_settings'))
                     ext = os.path.splitext(up.filename)[1].lower()
-                    allowed_extensions = ('.zip', '.db', '.dump') if db.engine.dialect.name == 'postgresql' else ('.zip', '.db')
+                    allowed_extensions = ('.zip', '.dump')
                     if ext not in allowed_extensions:
-                        flash('Unsupported file type. Use .zip, .db' + (' or .dump' if db.engine.dialect.name == 'postgresql' else ''), 'danger')
+                        flash('Unsupported file type. Use .zip or .dump.', 'danger')
                         return redirect(url_for('hdc_settings'))
                     _safety_snapshot('restore')
-                    with tempfile.TemporaryDirectory(dir=get_runtime_settings().backup_dir) as tmpdir:
+                    with tempfile.TemporaryDirectory(dir=get_runtime_settings().instance_dir) as tmpdir:
                         upload_path = os.path.join(tmpdir, 'uploaded' + ext)
                         up.save(upload_path)
                         if ext == '.zip':
@@ -232,11 +232,9 @@ def register(app):
         p = backup_location(safe_name)
         if not backup_exists(p):
             abort(404)
-        if supabase_storage.is_remote_uri(p):
-            data = supabase_storage.download_remote_uri(p)
-            return send_file(io.BytesIO(data), as_attachment=True, download_name=safe_name,
-                             mimetype='application/zip')
-        return send_file(p, as_attachment=True, download_name=safe_name)
+        data = supabase_storage.download_remote_uri(p)
+        return send_file(io.BytesIO(data), as_attachment=True, download_name=safe_name,
+                         mimetype='application/zip')
 
 
     @app.route('/hdc/admin/maintenance/run', methods=['POST'])

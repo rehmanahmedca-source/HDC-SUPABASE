@@ -51,12 +51,16 @@ FILES_TO_COPY = (
 FAKE_APP = '''"""Stand-in for the real Flask app factory."""
 
 
-def create_app():
+def create_app(config_overrides=None):
     def application(environ, start_response):
         start_response("200 OK", [("Content-Type", "text/plain")])
         return [b"real hdc app v1: " + environ.get("PATH_INFO", "/").encode()]
 
     return application
+
+
+# Historical name kept for any older generated WSGI files.
+create_test_app = create_app
 '''
 
 FAKE_APP_V2 = FAKE_APP.replace('v1', 'v2')
@@ -343,7 +347,7 @@ class GeneratedWsgiTestCase(TempCaseMixin, unittest.TestCase):
 
     def test_deploy_still_answers_when_the_app_itself_is_broken(self):
         self.install()
-        write(os.path.join(self.repo, 'hdc', 'app.py'), 'def create_app(:\n')  # syntax error
+        write(os.path.join(self.repo, 'hdc', 'app.py'), 'def create_test_app(:\n')  # syntax error
         app = load_wsgi(self.wsgi).application
 
         status, body = call_app(app, '/deploy')

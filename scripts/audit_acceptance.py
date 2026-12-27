@@ -19,8 +19,8 @@ What it checks (the audit's Step 11 list):
 
 Usage::
 
-    python scripts/audit_acceptance.py            # fresh temp database
-    python scripts/audit_acceptance.py --db /tmp/x.db --json /tmp/out.json
+    python scripts/audit_acceptance.py            # disposable PostgreSQL
+    python scripts/audit_acceptance.py --database-url "$HDC_TEST_DATABASE_URL" --json /tmp/out.json
 """
 import argparse
 import json
@@ -59,30 +59,25 @@ ALLOWED_4XX = ('/api/v2/purchase/material-available',
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--db', help='database file to use (default: a temp file)')
+    ap.add_argument('--database-url', help='dedicated disposable PostgreSQL URL')
     ap.add_argument('--json', help='write the full result JSON here')
     args = ap.parse_args()
 
-    tmp = None
-    if args.db:
-        db_path = args.db
-        inst = os.path.join(os.path.dirname(db_path) or '.', 'inst')
-    else:
-        tmp = tempfile.TemporaryDirectory(prefix='hdc-acceptance-')
-        db_path = os.path.join(tmp.name, 'acceptance.db')
-        inst = tmp.name
-
-    os.environ.update(HDC_DB_PATH=db_path, HDC_INSTANCE_DIR=inst,
+    tmp = tempfile.TemporaryDirectory(prefix='hdc-acceptance-')
+    inst = tmp.name
+    os.environ.update(HDC_INSTANCE_DIR=inst,
                       HDC_ENV='test', HDC_SECRET_KEY='acceptance-secret',
                       HDC_BOOTSTRAP_ADMIN_PASSWORD='Admin@1234')
 
-    from hdc.app import create_app
+    from scripts._qa_postgres import create_app
     from hdc.extensions import db
     from hdc.models.accounts import Account, AccountTransaction
     from hdc.models.cashflow import CashFlowEntry
 
-    app = create_app({'HDC_DB_PATH': db_path, 'HDC_INSTANCE_DIR': inst,
-                      'TESTING': True})
+    overrides = {'HDC_INSTANCE_DIR': inst, 'TESTING': True}
+    if args.database_url:
+        overrides['SQLALCHEMY_DATABASE_URI'] = args.database_url
+    app = create_app(overrides)
     result = {'crawl': {}, 'pages': {}, 'apis': {}, 'invariants': {},
               'void_sync': {}, 'reconciliation': {}, 'errors': []}
 

@@ -8,146 +8,61 @@ import threading
 from contextlib import contextmanager
 
 from flask import current_app
-from sqlalchemy import func, inspect as sa_inspect
+from sqlalchemy import func, inspect as sa_inspect, text
 
-from hdc.config import get_runtime_settings
 from hdc.core.flags import _runtime_flag_get, _runtime_flag_set
-from hdc.core.schema import _ensure_account_intent_schema, _ensure_accounts_schema, _ensure_cashflow_schema, _ensure_loan_schema, _ensure_material_category_schema, _ensure_owner_payment_void_schema, _ensure_party_category_schema, _ensure_project_party_schema, _ensure_purchase_v2_schema, _ensure_runtime_flags_table, _ensure_shared_expense_schema, _ensure_timeentry_attendance_day_schema, _ensure_timeentry_unique_indexes, _ensure_tool_rental_schema, _run_migrations
+from hdc.core.schema import _ensure_timeentry_unique_indexes, _run_migrations
 from hdc.extensions import db
 from hdc.models.accounts import ExpenseCategory
 from hdc.models.auth import HDCUser
-from hdc.models.core import RuntimeFlag
 from hdc.models.workforce import WorkerTrade
 from hdc.services.account_classification import backfill_account_classification
 from hdc.services.accounts import _backfill_accounts_scope_from_references, _backfill_owner_payment_receiving_accounts, _bootstrap_accounts_backfill_once, _mark_auto_generated_person_accounts
 from hdc.services.cashflow_register import _ensure_cashflow_seed_data
 from hdc.services.material_categories import _ensure_material_category_seed
 from hdc.services import supabase_auth
-from hdc.services.password_vault import assign_password
-from hdc.services.subcontract import _ensure_subcontract_labour_attendance_schema, _ensure_subcontract_payment_void_schema
 from hdc.services.timekeeping import _migrate_attendance_to_time_entries, _reconcile_all_time_entries_once
 from hdc.utils.format import _is_strong_password
 
-def _migrate_legacy_done_markers_to_db():
-    instance_dir = get_runtime_settings().instance_dir
-    marker_to_flag = {
-        'time_entry_migration.done': 'time_entry_migration_done',
-        'time_entry_dedupe.done': 'time_entry_dedupe_done',
-    }
-    for fname, fkey in marker_to_flag.items():
-        marker = os.path.join(instance_dir, fname)
-        if os.path.exists(marker):
-            if _runtime_flag_get(fkey) != '1':
-                _runtime_flag_set(fkey, '1')
-            try:
-                os.remove(marker)
-            except OSError:
-                pass
-
-
 def _bootstrap_hdc():
-    if db.engine.dialect.name == 'sqlite':
-        db.create_all()
-        _run_migrations()
-        from hdc.core.schema import _ensure_table_columns_sqlite
-        _ensure_table_columns_sqlite('hdc_user', {
-            'password_vault': 'password_vault TEXT',
-            'supabase_id': 'supabase_id VARCHAR(36)',
-            'auth_email': 'auth_email VARCHAR(255)',
-            'is_active': 'is_active BOOLEAN NOT NULL DEFAULT 1',
-            'auth_version': 'auth_version INTEGER NOT NULL DEFAULT 0',
-            'permissions_json': 'permissions_json TEXT',
-            'stage_scope_enabled': 'stage_scope_enabled BOOLEAN NOT NULL DEFAULT 0',
-            'allowed_stage_ids_json': 'allowed_stage_ids_json TEXT',
-            'write_stage_ids_json': 'write_stage_ids_json TEXT',
-            'record_scope_enabled': 'record_scope_enabled BOOLEAN NOT NULL DEFAULT 0',
-            'record_permissions_json': 'record_permissions_json TEXT',
-        })
-        _ensure_timeentry_attendance_day_schema()
-        _ensure_subcontract_labour_attendance_schema()
-        _ensure_purchase_v2_schema()
-        # Item-type categories (Cement / Steel / Electric Materials / …) and the
-        # supplier ⇄ category / supplier ⇄ site links the field asked for.
-        _ensure_material_category_schema()
-        _ensure_owner_payment_void_schema()
-        _ensure_subcontract_payment_void_schema()
-        _ensure_accounts_schema()
-        # User-defined Parties categories: the table itself, the ``category_id``
-        # column on the party table, then the one-time seed of the six shipped
-        # buckets (further down, once the runtime flags table exists).
-        _ensure_party_category_schema()
-        # Project ⇄ Party direct link (party-first project creation).
-        _ensure_project_party_schema()
-        _ensure_cashflow_schema()
-        _ensure_loan_schema()
-        _ensure_account_intent_schema()
-        _ensure_tool_rental_schema()
-        _ensure_shared_expense_schema()
-        _ensure_runtime_flags_table()
-    else:
-        from hdc.core.postgres import ensure_postgres_schema
-        ensure_postgres_schema()
-    _migrate_legacy_done_markers_to_db()
+    _run_migrations()
     _migrate_attendance_to_time_entries()
     _reconcile_all_time_entries_once()
     _ensure_timeentry_unique_indexes()
     admin_username = (os.environ.get('HDC_BOOTSTRAP_ADMIN_USERNAME') or 'admin').strip() or 'admin'
     bootstrap_admin = HDCUser.query.filter_by(username=admin_username).first()
-    if bootstrap_admin is not None and supabase_auth.auth_enabled() and not bootstrap_admin.supabase_id:
-        # A deliberate migration path for an existing local administrator.  Do
-        # not use the development default password here: an explicit bootstrap
-        # password is required to create/link the provider identity.
+    if bootstrap_admin is not None and not bootstrap_admin.supabase_id:
+        # Existing authorization rows must be linked to a provider identity;
+        # local password authentication is not a fallback.
         migration_pwd = os.environ.get('HDC_BOOTSTRAP_ADMIN_PASSWORD', '').strip()
-        if migration_pwd:
-            try:
-                supabase_auth.provision_user(bootstrap_admin, migration_pwd)
-                bootstrap_admin.auth_version = int(bootstrap_admin.auth_version or 0) + 1
-                db.session.commit()
-                print(f'[HDC ERP] Linked bootstrap admin to Supabase Auth: {admin_username}')
-            except Exception as exc:
-                db.session.rollback()
-                raise RuntimeError(f'Could not link bootstrap admin to Supabase Auth: {exc}') from exc
-        else:
-            linked_admin_exists = HDCUser.query.filter(
-                HDCUser.role == 'admin', HDCUser.supabase_id.isnot(None)
-            ).first()
-            if not linked_admin_exists:
-                raise RuntimeError(
-                    f'Bootstrap admin {admin_username} has no Supabase identity. '
-                    'Set HDC_BOOTSTRAP_ADMIN_PASSWORD once to link it, or link '
-                    'an existing administrator before starting the app.'
-                )
-            current_app.logger.warning(
-                'Bootstrap admin %s has no Supabase identity. Set '
-                'HDC_BOOTSTRAP_ADMIN_PASSWORD once to link it, or link the '
-                'account from the Supabase dashboard.', admin_username)
+        if not migration_pwd:
+            raise RuntimeError(
+                f'Bootstrap admin {admin_username} has no Supabase identity. '
+                'Set HDC_BOOTSTRAP_ADMIN_PASSWORD once to link it, or link '
+                'an existing administrator before starting the app.')
+        try:
+            supabase_auth.provision_user(bootstrap_admin, migration_pwd)
+            bootstrap_admin.auth_version = int(bootstrap_admin.auth_version or 0) + 1
+            db.session.commit()
+            print(f'[HDC ERP] Linked bootstrap admin to Supabase Auth: {admin_username}')
+        except Exception as exc:
+            db.session.rollback()
+            raise RuntimeError(f'Could not link bootstrap admin to Supabase Auth: {exc}') from exc
     if bootstrap_admin is None:
-        environment = (os.environ.get('HDC_ENV') or 'dev').strip().lower()
         admin_pwd = os.environ.get('HDC_BOOTSTRAP_ADMIN_PASSWORD', '').strip()
-        if supabase_auth.auth_enabled() and not admin_pwd:
+        if not admin_pwd:
             raise RuntimeError(
                 'HDC_BOOTSTRAP_ADMIN_PASSWORD must be set explicitly before '
-                'creating the first Supabase Auth administrator.'
-            )
-        if not admin_pwd and environment in ('prod', 'production'):
-            raise RuntimeError(
-                'HDC_BOOTSTRAP_ADMIN_PASSWORD must be set before '
-                'creating the first production admin.'
-            )
-        if not admin_pwd:
-            admin_pwd = (os.environ.get('HDC_DEFAULT_ADMIN_PASSWORD') or 'Admin@1234').strip()
+                'creating the first Supabase Auth administrator.')
         ok_pwd, pwd_msg = _is_strong_password(admin_pwd)
         if not ok_pwd:
             raise RuntimeError(f'Invalid bootstrap admin password: {pwd_msg}')
         first_admin = HDCUser(username=admin_username, role='admin')
-        if supabase_auth.auth_enabled():
-            try:
-                supabase_auth.provision_user(first_admin, admin_pwd)
-            except Exception as exc:
-                db.session.rollback()
-                raise RuntimeError(f'Could not create Supabase bootstrap admin: {exc}') from exc
-        else:
-            assign_password(first_admin, admin_pwd)
+        try:
+            supabase_auth.provision_user(first_admin, admin_pwd)
+        except Exception as exc:
+            db.session.rollback()
+            raise RuntimeError(f'Could not create Supabase bootstrap admin: {exc}') from exc
         db.session.add(first_admin)
         db.session.commit()
         print(f"[HDC ERP] Initial admin created: {admin_username}")
@@ -235,29 +150,18 @@ def _bootstrap_state(app_obj):
 
 @contextmanager
 def _bootstrap_process_lock():
-    """Serialize schema healing/seeds across POSIX Gunicorn/PA workers.
-
-    The thread lock below cannot coordinate independent worker processes.
-    Keep the advisory-lock inode (never unlink it after release); all workers
-    opening the same database must lock that same file. OS releases on crash.
-    """
-    path = db.engine.url.database
-    if db.engine.dialect.name != 'sqlite' or not path or path == ':memory:':
-        yield
-        return
-    # Gunicorn and PythonAnywhere deployment targets are POSIX. Development
-    # platforms without flock retain the existing single-process behavior.
-    if os.name != 'posix':
-        yield
-        return
-    import fcntl
-    lock_path = os.path.realpath(path) + '.bootstrap.lock'
-    with open(lock_path, 'a') as handle:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+    """Serialize schema healing and seeds across all application workers."""
+    if db.engine.dialect.name != 'postgresql':
+        raise RuntimeError('Bootstrap requires Supabase Postgres.')
+    with db.engine.connect() as connection:
+        connection.execute(text('SELECT pg_advisory_lock(:lock_key)'),
+                           {'lock_key': 0x4844435f424f4f54})
         try:
             yield
         finally:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            connection.execute(text('SELECT pg_advisory_unlock(:lock_key)'),
+                               {'lock_key': 0x4844435f424f4f54})
+            connection.commit()
 
 
 def _ensure_bootstrap_once(app=None, force=False):

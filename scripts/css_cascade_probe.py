@@ -12,8 +12,8 @@ declaration in a specific file.  This script answers it without a browser:
     tmp = tempfile.mkdtemp()
     os.environ.update(HDC_ENV='test', HDC_SECRET_KEY='probe-only',
                       HDC_BOOTSTRAP_ADMIN_PASSWORD='Probe-Test-Only-123',
-                      HDC_DB_PATH=tmp + '/p.db', HDC_INSTANCE_DIR=tmp)
-    from hdc.app import create_app
+                      HDC_INSTANCE_DIR=tmp)
+    from scripts._qa_postgres import create_app
     c = create_app({'TESTING': True}).test_client()
     c.get('/hdc/login')
     with c.session_transaction() as s: tok = s['_csrf_token']

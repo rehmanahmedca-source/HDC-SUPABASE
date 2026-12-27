@@ -43,17 +43,16 @@ os.environ.setdefault('HDC_SECRET_KEY', 'unit-test-secret')
 os.environ.setdefault('HDC_BOOTSTRAP_ADMIN_PASSWORD', 'Admin@1234')
 
 from PIL import Image                                       # noqa: E402
-from werkzeug.security import generate_password_hash        # noqa: E402
 
-from hdc.app import create_app                              # noqa: E402
+from qa_support import create_test_app                              # noqa: E402
 from hdc.extensions import db                               # noqa: E402
 from hdc.models.auth import HDCUser                         # noqa: E402
 from hdc.models.tool_rental import Tool, ToolCategory, ToolSerial   # noqa: E402
-from hdc.services import tool_photos                        # noqa: E402
+from hdc.services import supabase_auth, supabase_storage, tool_photos  # noqa: E402
 
 ADMIN_PASSWORD = os.environ['HDC_BOOTSTRAP_ADMIN_PASSWORD']
 
-_SERIAL_PHOTO_URL = re.compile(r'(/hdc_static/tool-images/serial-\d+\.webp)\?v=\d+')
+_SERIAL_PHOTO_URL = re.compile(r'/storage/v1/object/sign/[^/\s"\']+/tool-images/serial-(\d+)\.webp\?token=[^"\s&]+(?:&amp;|&)v=\d+')
 
 
 def _jpeg(width=1200, height=900, colour=(198, 40, 40)):
@@ -65,18 +64,13 @@ def _jpeg(width=1200, height=900, colour=(198, 40, 40)):
 
 
 class SerialPhotoTestCase(unittest.TestCase):
-    """One isolated app, database and static folder per test."""
+    """One isolated app, database and Storage bucket per test."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='hdc-serial-photo-test-')
-        self.db_path = os.path.join(self.tmp, 'test.db')
-        self.app = create_app({'HDC_DB_PATH': self.db_path,
+        self.app = create_test_app({
                                'HDC_INSTANCE_DIR': self.tmp})
-        # Uploaded photos must never land in the repository checkout.
-        self.static_dir = os.path.join(self.tmp, 'static')
-        os.makedirs(self.static_dir, exist_ok=True)
-        self.app.static_folder = self.static_dir
-        self.photo_dir = os.path.join(self.static_dir, 'tool-images')
+        # Uploaded photos live in the fake private Storage bucket, never on disk.
 
         self.ctx = self.app.app_context()
         self.ctx.push()
@@ -141,8 +135,20 @@ class SerialPhotoTestCase(unittest.TestCase):
         db.session.expire_all()
         return db.session.get(ToolSerial, int(serial_id))
 
-    def _photo_file(self, serial_id):
-        return os.path.join(self.photo_dir, f'serial-{int(serial_id)}.webp')
+    def _photo_bytes(self, serial_id):
+        return self._photo_bytes_by_name(f'serial-{int(serial_id)}.webp')
+
+    def _photo_bytes_by_name(self, name):
+        bucket = supabase_storage.bucket('tool_photos')
+        object_name = f'tool-images/{name}'
+        if not supabase_storage.object_exists(bucket, object_name):
+            return None
+        return supabase_storage.download(bucket, object_name)
+
+    def _stored_photo_names(self):
+        bucket = supabase_storage.bucket('tool_photos')
+        return sorted(item['path'] for item in
+                      supabase_storage.list_objects(bucket, 'tool-images'))
 
     def _post_photo(self, serial, payload=None, image=None, filename='photo.jpg'):
         data = {'_csrf_token': self._token(), 'action': 'upload'}
@@ -156,9 +162,8 @@ class SerialPhotoTestCase(unittest.TestCase):
         return _SERIAL_PHOTO_URL.findall(html or '')
 
     def _serial_ids_in_urls(self, html):
-        """The serial ids whose picture a page points at."""
-        return [int(re.search(r'serial-(\d+)\.webp', path).group(1))
-                for path in self._serial_photo_urls(html)]
+        """The serial ids whose signed picture URL a page renders."""
+        return [int(serial_id) for serial_id in self._serial_photo_urls(html)]
 
     # ==================================================================
     # S-01 — the picture belongs to the piece
@@ -172,14 +177,14 @@ class SerialPhotoTestCase(unittest.TestCase):
 
         saved = self._serial(first.id)
         self.assertEqual(saved.image_path, f'tool-images/serial-{first.id}.webp')
-        self.assertTrue(os.path.isfile(self._photo_file(first.id)))
+        self.assertIsNotNone(self._photo_bytes(first.id))
 
         # The tool type keeps its own (empty) picture, and the other piece of
         # the same type is untouched.
         db.session.expire_all()
         self.assertIsNone(db.session.get(Tool, tool.id).image_path)
         self.assertIsNone(self._serial(second.id).image_path)
-        self.assertFalse(os.path.exists(self._photo_file(second.id)))
+        self.assertIsNone(self._photo_bytes(second.id))
 
     # ==================================================================
     # S-02 — five shovels, five pictures
@@ -197,9 +202,9 @@ class SerialPhotoTestCase(unittest.TestCase):
             saved = self._serial(serial.id)
             self.assertEqual(saved.image_path,
                              f'tool-images/serial-{serial.id}.webp')
-            self.assertTrue(os.path.isfile(self._photo_file(serial.id)))
+            self.assertIsNotNone(self._photo_bytes(serial.id))
 
-        self.assertEqual(len(os.listdir(self.photo_dir)), 5,
+        self.assertEqual(len(self._stored_photo_names()), 5,
                          'the five pieces did not get five separate pictures')
 
         # The inventory row says how many of the pieces are photographed.
@@ -234,9 +239,9 @@ class SerialPhotoTestCase(unittest.TestCase):
                          'the piece picture overwrote the type picture')
         self.assertEqual(self._serial(serials[0].id).image_path,
                          f'tool-images/serial-{serials[0].id}.webp')
-        # Both files are on disk, side by side.
-        self.assertTrue(os.path.isfile(os.path.join(self.static_dir, type_photo)))
-        self.assertTrue(os.path.isfile(self._photo_file(serials[0].id)))
+        # Both objects are in Storage, side by side.
+        self.assertIsNotNone(self._photo_bytes_by_name(os.path.basename(type_photo)))
+        self.assertIsNotNone(self._photo_bytes(serials[0].id))
 
     # ==================================================================
     # S-03 / S-04 / S-05 — the screens that name a piece
@@ -251,7 +256,7 @@ class SerialPhotoTestCase(unittest.TestCase):
                           f'no picture control for {serial.serial_number}')
         self.assertIn('1 of 5 pieces photographed', page)
         # The saved picture is shown, the others still offer to be added.
-        self.assertIn(f'/hdc_static/tool-images/serial-{serials[0].id}.webp', page)
+        self.assertIn(f'tool-images/serial-{serials[0].id}.webp', page)
         self.assertIn('data-tool-photo="edit"', page)
 
     def test_track_by_serial_page_offers_the_pieces_own_picture(self):
@@ -262,7 +267,7 @@ class SerialPhotoTestCase(unittest.TestCase):
         for serial in serials:
             self.assertIn(f'data-photo-target-id="{serial.id}"', page,
                           f'no picture control for {serial.serial_number}')
-        self.assertIn(f'/hdc_static/tool-images/serial-{serials[1].id}.webp', page)
+        self.assertIn(f'tool-images/serial-{serials[1].id}.webp', page)
         self.assertIn('toolPhotoViewerModal', page)
         self.assertIn('tool_photos.js', page)
 
@@ -282,12 +287,14 @@ class SerialPhotoTestCase(unittest.TestCase):
         self._post_photo(serials[0], image=_jpeg())
 
         page = self.client.get('/hdc/tool-rental/serials').get_data(as_text=True)
-        path = next(p for p in self._serial_photo_urls(page)
-                    if f'serial-{serials[0].id}.webp' in p)
-        response = self.client.get(path)
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.mimetype, 'image/webp')
-        self.assertGreater(len(response.get_data()), 100)
+        self.assertIn(int(serials[0].id), self._serial_ids_in_urls(page),
+                      'the serials page does not render this piece\'s signed URL')
+        self.assertIn('/storage/v1/object/sign/', page)
+        data = self._photo_bytes(serials[0].id)
+        self.assertIsNotNone(data)
+        with Image.open(io.BytesIO(data)) as stored:
+            self.assertEqual(stored.format, 'WEBP')
+        self.assertGreater(len(data), 100)
 
     # ==================================================================
     # S-06 — removing one picture touches only that piece
@@ -304,10 +311,10 @@ class SerialPhotoTestCase(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
 
         self.assertIsNone(self._serial(serials[0].id).image_path)
-        self.assertFalse(os.path.exists(self._photo_file(serials[0].id)))
+        self.assertIsNone(self._photo_bytes(serials[0].id))
         self.assertEqual(self._serial(serials[1].id).image_path,
                          f'tool-images/serial-{serials[1].id}.webp')
-        self.assertTrue(os.path.isfile(self._photo_file(serials[1].id)))
+        self.assertIsNotNone(self._photo_bytes(serials[1].id))
 
     def test_removing_a_picture_that_was_never_there_says_so(self):
         tool, serials = self._make_shovel()
@@ -325,14 +332,14 @@ class SerialPhotoTestCase(unittest.TestCase):
         self._post_photo(serials[0], image=_jpeg())
         serial_id = int(serials[0].id)
 
-        reader = HDCUser(username='storekeeper', role='staff',
-                         password_hash=generate_password_hash('Store@1234'))
+        reader = HDCUser(username='storekeeper', role='staff')
+        supabase_auth.provision_user(reader, 'Store@1234')
         db.session.add(reader)
         db.session.commit()
 
         self._switch_user('storekeeper', 'Store@1234')
         listing = self.client.get('/hdc/tool-rental/serials').get_data(as_text=True)
-        self.assertIn(f'/hdc_static/tool-images/serial-{serial_id}.webp', listing,
+        self.assertIn(f'tool-images/serial-{serial_id}.webp', listing,
                       'a reader cannot see the saved piece picture')
         self.assertNotIn('data-tool-photo="edit"', listing,
                          'a reader is offered the piece photo uploader')
@@ -344,7 +351,7 @@ class SerialPhotoTestCase(unittest.TestCase):
         self.assertEqual(refused.status_code, 302)
         self.assertIsNotNone(self._serial(serial_id).image_path,
                              'a reader removed the piece picture')
-        self.assertTrue(os.path.isfile(self._photo_file(serial_id)))
+        self.assertIsNotNone(self._photo_bytes(serial_id))
 
     # ==================================================================
     # S-08 — the row tells the operator what is still missing
@@ -392,7 +399,7 @@ class SerialPhotoTestCase(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(self._serial(serials[0].id).image_path, before,
                          'a refused upload changed the stored picture')
-        self.assertTrue(os.path.isfile(self._photo_file(serials[0].id)))
+        self.assertIsNotNone(self._photo_bytes(serials[0].id))
 
     def test_oversize_upload_is_refused(self):
         tool, serials = self._make_shovel()
@@ -401,9 +408,9 @@ class SerialPhotoTestCase(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
 
         body = self.client.get('/hdc/tool-rental/serials').get_data(as_text=True)
-        self.assertIn('the limit is 12 MB', body)
+        self.assertIn('exceeds the 12 MB limit', body)
         self.assertIsNone(self._serial(serials[0].id).image_path)
-        self.assertFalse(os.path.exists(self._photo_file(serials[0].id)))
+        self.assertIsNone(self._photo_bytes(serials[0].id))
 
     def test_upload_without_a_file_is_refused(self):
         tool, serials = self._make_shovel()

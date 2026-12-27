@@ -1,9 +1,7 @@
-"""PostgreSQL/Supabase schema healing and portable legacy backfills.
+"""Supabase PostgreSQL schema healing and additive backfills.
 
-SQLite's migration module predates the modular app and contains table rebuilds
-and PRAGMA statements.  Those statements must never be sent to Supabase.  On a
-Postgres engine we instead use SQLAlchemy's PostgreSQL DDL compiler for model
-tables/columns/indexes and a small set of explicitly portable backfills.
+SQLAlchemy's PostgreSQL DDL compiler is used for model tables, columns, and
+indexes.  No other database backend is accepted by this module.
 """
 
 from __future__ import annotations
@@ -17,6 +15,54 @@ from sqlalchemy.schema import CreateColumn, CreateIndex
 from hdc.extensions import db
 
 log = logging.getLogger(__name__)
+
+
+# Widen legacy 32-bit record identifiers without leaving foreign keys behind.
+# The guard makes this safe to run on every startup and on a fresh BIGINT schema.
+POSTGRES_BIGINT_ID_MIGRATION = r"""
+DO $hdc$
+DECLARE
+    constraint_row record;
+    column_row record;
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND data_type = 'integer'
+          AND (column_name = 'id' OR right(column_name, 3) = '_id')
+    ) THEN
+        RETURN;
+    END IF;
+
+    CREATE TEMP TABLE hdc_fk_backup ON COMMIT DROP AS
+    SELECT con.conrelid AS table_oid, con.conname AS constraint_name,
+           pg_get_constraintdef(con.oid) AS definition
+    FROM pg_constraint AS con
+    JOIN pg_namespace AS namespace ON namespace.oid = con.connamespace
+    WHERE con.contype = 'f' AND namespace.nspname = 'public';
+
+    FOR constraint_row IN SELECT * FROM hdc_fk_backup LOOP
+        EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I',
+                       constraint_row.table_oid::regclass,
+                       constraint_row.constraint_name);
+    END LOOP;
+
+    FOR column_row IN
+        SELECT table_name, column_name FROM information_schema.columns
+        WHERE table_schema = 'public' AND data_type = 'integer'
+          AND (column_name = 'id' OR right(column_name, 3) = '_id')
+    LOOP
+        EXECUTE format('ALTER TABLE public.%I ALTER COLUMN %I TYPE BIGINT',
+                       column_row.table_name, column_row.column_name);
+    END LOOP;
+
+    FOR constraint_row IN SELECT * FROM hdc_fk_backup LOOP
+        EXECUTE format('ALTER TABLE %s ADD CONSTRAINT %I %s',
+                       constraint_row.table_oid::regclass,
+                       constraint_row.constraint_name, constraint_row.definition);
+    END LOOP;
+END
+$hdc$;
+"""
 
 
 def is_postgres():
@@ -130,17 +176,14 @@ def _ensure_model_indexes(connection):
                 log.debug('Index %s was not created: %s', index.name, exc)
 
 
-# These indexes existed only in the old raw SQLite migration.  The catalog is
-# generated from the legacy SQLite schema and translated to Postgres syntax;
-# keep it in sync when a legacy migration adds another index.
-from hdc.core.legacy_indexes import LEGACY_POSTGRES_INDEX_STATEMENTS
-
-POSTGRES_INDEX_STATEMENTS = LEGACY_POSTGRES_INDEX_STATEMENTS
+# Additional PostgreSQL indexes needed by upgraded HDC databases.  Keep this
+# catalog in sync with the ORM indexes when the schema changes.
+from hdc.core.postgres_indexes import POSTGRES_INDEX_STATEMENTS
 
 
-# Portable equivalents of the old SQLite datetime()/printf() backfills.  They
-# are intentionally best-effort: a legacy database may not have every optional
-# column, and the ORM's current schema remains the source of truth.
+# Additive backfills for upgraded databases.  They are intentionally
+# best-effort because an older database may not have every optional column;
+# the ORM's current schema remains the source of truth.
 POSTGRES_BACKFILL_STATEMENTS = (
     "UPDATE hdc_owner_payment SET activity_at = COALESCE(activity_at, created_at, CAST(date AS timestamp) + INTERVAL '12 hours')",
     "UPDATE hdc_subcontract_payment SET activity_at = COALESCE(activity_at, created_at, CAST(date AS timestamp) + INTERVAL '12 hours')",
@@ -186,13 +229,12 @@ def _run_best_effort(connection, statements, label):
 def ensure_postgres_schema():
     """Create/heal the complete ORM schema on a PostgreSQL engine."""
     if not is_postgres():
-        return
+        raise RuntimeError('Schema healing requires Supabase Postgres.')
     # Importing hdc.models ensures every domain table is in metadata, including
     # tables that are only used by a route and not by bootstrap directly.
     import hdc.models  # noqa: F401
     # SQLAlchemy's use_alter emits FK constraints after all tables exist.  This
-    # is essential for the intentional project/stage/subcontractor cycles.  Restore
-    # the flags afterwards so a second SQLite app in the same process is unaffected.
+    # is essential for intentional project/stage/subcontractor cycles.
     foreign_keys = [fk for table in db.metadata.tables.values() for fk in table.foreign_keys]
     constraints = [constraint for table in db.metadata.tables.values()
                    for constraint in table.constraints
@@ -209,6 +251,10 @@ def ensure_postgres_schema():
         for item, value in previous:
             item.use_alter = value
     with db.engine.connect() as connection:
+        # psycopg treats percent signs as placeholder markers even inside a
+        # PL/pgSQL string; double them only for the driver, not in the .sql file.
+        connection.exec_driver_sql(POSTGRES_BIGINT_ID_MIGRATION.replace('%', '%%'))
+        connection.commit()
         _ensure_model_columns(connection, sa_inspect(connection))
         _ensure_model_indexes(connection)
         _run_best_effort(connection, POSTGRES_INDEX_STATEMENTS, 'Postgres index')
@@ -222,7 +268,7 @@ def ensure_postgres_schema():
 def ensure_additive_column(table_name, column_name):
     """Postgres counterpart used by legacy service-level schema hooks."""
     if not is_postgres():
-        return False
+        raise RuntimeError('Schema healing requires Supabase Postgres.')
     table = db.metadata.tables.get(table_name)
     if table is None or column_name not in table.c:
         return False

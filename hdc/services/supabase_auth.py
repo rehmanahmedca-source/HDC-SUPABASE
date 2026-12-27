@@ -6,9 +6,7 @@ record: its role, page grants, stage scope and record scope are intentionally
 not Supabase features and therefore stay in Postgres.  The two records are
 linked by ``HDCUser.supabase_id``.
 
-No local password hash is consulted when Supabase Auth is enabled.  The old
-password columns remain only for SQLite/local mode and for auditing migrated
-rows; they are cleared when an account is provisioned through Supabase.
+No local password hash or reversible password copy is stored in Postgres.
 """
 
 from __future__ import annotations
@@ -18,19 +16,11 @@ import re
 
 from flask import current_app, has_app_context
 
-from hdc.config import supabase_auth_enabled
 from hdc.services.supabase_client import SupabaseAPIError, client
 
 
 class SupabaseAuthError(RuntimeError):
     """Safe, user-facing authentication configuration/provider error."""
-
-
-def auth_enabled():
-    if has_app_context():
-        return bool(current_app.config.get(
-            'HDC_SUPABASE_AUTH_ENABLED', supabase_auth_enabled()))
-    return bool(supabase_auth_enabled())
 
 
 def _api():
@@ -50,9 +40,12 @@ def auth_email_for(username, user=None):
     username = (username or '').strip()
     if '@' in username:
         return username.lower()
-    domain = (current_app.config.get('SUPABASE_AUTH_EMAIL_DOMAIN')
-              if has_app_context() else None) or os.environ.get(
-                  'SUPABASE_AUTH_EMAIL_DOMAIN', 'hdc.local')
+    # Environment wins over the app config snapshot: the config is itself
+    # built from the environment at startup, and honouring a later env
+    # change keeps tests/operators from being pinned to a stale context.
+    domain = os.environ.get('SUPABASE_AUTH_EMAIL_DOMAIN') or (
+        current_app.config.get('SUPABASE_AUTH_EMAIL_DOMAIN')
+        if has_app_context() else None) or 'hdc.local'
     domain = str(domain or 'hdc.local').strip().lower().lstrip('@')
     # GoTrue expects a valid email local part.  Keep normal HDC usernames
     # unchanged and replace only characters that are not valid there.
@@ -129,10 +122,6 @@ def provision_user(user, raw_password):
     The caller remains responsible for committing the local row.  No password
     hash or reversible password copy is written to ``hdc_user`` in this mode.
     """
-    if not auth_enabled():
-        from hdc.services.password_vault import assign_password
-        assign_password(user, raw_password)
-        return None
     email = auth_email_for(getattr(user, 'username', ''), user=user)
     try:
         payload = admin_create_user(email, raw_password, getattr(user, 'username', ''))
@@ -143,17 +132,11 @@ def provision_user(user, raw_password):
         raise SupabaseAuthError('Supabase returned no user id for the new account.')
     user.supabase_id = str(supabase_id)
     user.auth_email = email
-    user.password_hash = None
-    user.password_vault = None
     return str(supabase_id)
 
 
 def reset_user_password(user, raw_password):
-    """Reset the Auth identity and clear legacy local password material."""
-    if not auth_enabled():
-        from hdc.services.password_vault import assign_password
-        assign_password(user, raw_password)
-        return
+    """Reset the Supabase Auth identity for an HDC user."""
     if not getattr(user, 'supabase_id', None):
         provision_user(user, raw_password)
         return
@@ -161,8 +144,6 @@ def reset_user_password(user, raw_password):
         admin_update_user(user.supabase_id, password=raw_password)
     except SupabaseAPIError as exc:
         raise SupabaseAuthError(f'Supabase could not reset the password: {exc}') from exc
-    user.password_hash = None
-    user.password_vault = None
 
 
 def set_identity_active(user, active):
@@ -173,8 +154,8 @@ def set_identity_active(user, active):
     Supabase identity exists; a provider error is surfaced to the administrator
     instead of silently claiming that the identity was suspended.
     """
-    if not auth_enabled() or not getattr(user, 'supabase_id', None):
-        return
+    if not getattr(user, 'supabase_id', None):
+        raise SupabaseAuthError('This HDC user is not linked to a Supabase identity.')
     try:
         admin_update_user(user.supabase_id, ban_duration='876000h' if not active else '0s')
     except SupabaseAPIError as exc:
@@ -182,7 +163,7 @@ def set_identity_active(user, active):
 
 
 def delete_identity(user):
-    if auth_enabled() and getattr(user, 'supabase_id', None):
+    if getattr(user, 'supabase_id', None):
         try:
             admin_delete_user(user.supabase_id)
         except SupabaseAPIError as exc:

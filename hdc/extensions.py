@@ -3,15 +3,12 @@
 See MODULARIZATION_PLAN.md for the module map.
 """
 
-import os
 import secrets
-import sqlite3
 from functools import wraps
 
 from flask import abort, current_app, flash, jsonify, redirect, request, session, url_for
 from flask_login import current_user
-from sqlalchemy import event, inspect as sa_inspect
-from sqlalchemy.engine import Engine
+from sqlalchemy import inspect as sa_inspect
 
 from hdc.utils.dates import _fmt_pkt
 from flask_login import LoginManager
@@ -21,23 +18,6 @@ db = SQLAlchemy()
 login_manager = LoginManager()
 login_manager.login_view = "hdc_login"
 login_manager.login_message_category = "warning"
-
-@event.listens_for(Engine, "connect")
-def _sqlite_fast_pragmas(dbapi_connection, connection_record):
-    try:
-        if not isinstance(dbapi_connection, sqlite3.Connection):
-            return
-        cur = dbapi_connection.cursor()
-        cur.execute("PRAGMA foreign_keys=ON")
-        cur.execute("PRAGMA journal_mode=WAL")
-        cur.execute("PRAGMA synchronous=NORMAL")
-        cur.execute("PRAGMA temp_store=MEMORY")
-        cur.execute("PRAGMA cache_size=-20000")
-        cur.close()
-    except Exception:
-        # Keep startup resilient even if pragma tuning fails.
-        pass
-
 
 def _csrf_token():
     tok = session.get('_csrf_token')
@@ -167,8 +147,8 @@ def _money_write_required(*, api=False):
                     return jsonify(ok=False, message=_MONEY_ACCESS_MESSAGE), 403
                 return redirect(url_for('hdc_dashboard'))
             if request.method not in ('GET', 'HEAD', 'OPTIONS'):
-                from hdc.utils.sqlite import begin_sqlite_write
-                begin_sqlite_write(db.session.connection())
+                from hdc.utils.database import begin_write
+                begin_write(db.session.connection())
             return view(*args, **kwargs)
         return guarded
     return decorate
@@ -285,32 +265,30 @@ def load_user(uid):
     if presented_version != current_version:
         return None
 
-    if supabase_auth.auth_enabled():
-        # A Flask session alone is not proof of Supabase identity.  Validate
-        # the access token with GoTrue on restoration and refresh it once when
-        # possible.  Failure is fail-closed; local permissions are never used
-        # to bypass an invalid provider session.
-        if not getattr(user, 'supabase_id', None):
-            return None
-        access_token = session.get('_supabase_access_token')
-        if not access_token:
+    # A Flask session alone is not proof of Supabase identity.  Validate the
+    # access token with GoTrue on restoration and refresh it once when possible.
+    # Failure is fail-closed; local credentials are never a fallback.
+    if not getattr(user, 'supabase_id', None):
+        return None
+    access_token = session.get('_supabase_access_token')
+    if not access_token:
+        return None
+    try:
+        supabase_auth.validate_identity(access_token, user.supabase_id)
+    except Exception:
+        refresh_token = session.get('_supabase_refresh_token')
+        if not refresh_token:
             return None
         try:
-            supabase_auth.validate_identity(access_token, user.supabase_id)
+            payload = supabase_auth.refresh_session(refresh_token)
+            new_access, new_refresh, supabase_id = supabase_auth.session_tokens(payload)
+            if not new_access or str(supabase_id) != str(user.supabase_id):
+                return None
+            supabase_auth.validate_identity(new_access, user.supabase_id)
         except Exception:
-            refresh_token = session.get('_supabase_refresh_token')
-            if not refresh_token:
-                return None
-            try:
-                payload = supabase_auth.refresh_session(refresh_token)
-                new_access, new_refresh, supabase_id = supabase_auth.session_tokens(payload)
-                if not new_access or str(supabase_id) != str(user.supabase_id):
-                    return None
-                supabase_auth.validate_identity(new_access, user.supabase_id)
-            except Exception:
-                return None
-            session['_supabase_access_token'] = new_access
-            session['_supabase_refresh_token'] = new_refresh
-            session['_supabase_user_id'] = str(supabase_id)
-            session.modified = True
+            return None
+        session['_supabase_access_token'] = new_access
+        session['_supabase_refresh_token'] = new_refresh
+        session['_supabase_user_id'] = str(supabase_id)
+        session.modified = True
     return user

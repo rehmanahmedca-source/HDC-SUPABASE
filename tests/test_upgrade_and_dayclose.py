@@ -1,11 +1,11 @@
-"""Repeatable schema, legacy migration, production and day-close boundaries."""
+"""Repeatable PostgreSQL schema healing, legacy migration, production and day-close boundaries."""
 import os
-import sqlite3
 from pathlib import Path
 from datetime import timedelta
 from unittest.mock import patch
 from qa_support import IsolatedAppTest
-from hdc.app import create_app
+from qa_support import create_test_app
+from sqlalchemy import text
 from hdc.extensions import db
 from hdc.core.bootstrap import _ensure_bootstrap_once
 from hdc.models.projects import Project
@@ -19,31 +19,39 @@ class UpgradeAndDayCloseTest(IsolatedAppTest):
     def test_missing_historical_columns_heal_without_changing_rows_or_indexes(self):
         with self.app.app_context():
             db.session.add(Project(project_code='HISTORY',name='Historic site',client='Owner'))
+            db.session.commit()
+            # Simulate an older PostgreSQL schema. CASCADE removes only the
+            # dependent FK/index objects for these fixture columns; bootstrap
+            # healing re-adds the columns through the ORM schema path.
+            db.session.execute(text('ALTER TABLE hdc_time_entry DROP COLUMN attendance_day_id CASCADE'))
+            db.session.execute(text('ALTER TABLE hdc_purchase_v2 DROP COLUMN notes CASCADE'))
+            db.session.execute(text('ALTER TABLE hdc_purchase_v2 DROP COLUMN challan_no CASCADE'))
+            db.session.execute(text('ALTER TABLE hdc_delivery DROP COLUMN date CASCADE'))
             db.session.commit();db.session.remove();db.engine.dispose()
-        backup=Path(self.tmp.name)/'before-migration.db'
-        with sqlite3.connect(self.path) as con:
-            with sqlite3.connect(backup) as dst:con.backup(dst)
-            # SQLite cannot DROP a column named by a table-level FK; rebuild
-            # this empty fixture using its original DDL minus that later field.
-            import re
-            ddl=con.execute("SELECT sql FROM sqlite_master WHERE name='hdc_time_entry'").fetchone()[0]
-            ddl='\n'.join(line for line in ddl.splitlines() if 'attendance_day_id' not in line)
-            ddl=re.sub(r',\s*\)', '\n)', ddl)
-            con.execute('DROP TABLE hdc_time_entry');con.execute(ddl)
-            for table,column in (('hdc_purchase_v2','notes'),
-                                 ('hdc_purchase_v2','challan_no'),('hdc_delivery','date')):
-                con.execute(f'ALTER TABLE {table} DROP COLUMN {column}')
         for _ in range(3):
             with self.app.app_context():
                 _ensure_bootstrap_once(force=True)
                 self.assertEqual(Project.query.filter_by(project_code='HISTORY').one().name,'Historic site')
                 self.assertEqual(HDCUser.query.filter_by(username='admin').count(),1)
-        with sqlite3.connect(self.path) as con:
-            self.assertIn('attendance_day_id',[r[1] for r in con.execute('PRAGMA table_info(hdc_time_entry)')])
-            names=[r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='index'")]
-            self.assertEqual(len(names),len(set(names)))
-            self.assertEqual(con.execute('PRAGMA foreign_key_check').fetchall(),[])
-            self.assertEqual(con.execute('PRAGMA integrity_check').fetchone()[0],'ok')
+        with self.app.app_context():
+            columns={r[0] for r in db.session.execute(text("""
+                SELECT column_name FROM information_schema.columns
+                WHERE table_schema = 'public' AND (
+                    (table_name = 'hdc_time_entry' AND column_name = 'attendance_day_id')
+                    OR (table_name = 'hdc_purchase_v2' AND column_name IN ('notes', 'challan_no'))
+                    OR (table_name = 'hdc_delivery' AND column_name = 'date'))
+            """))}
+            self.assertEqual(columns, {'attendance_day_id', 'notes', 'challan_no', 'date'})
+            duplicate_indexes=db.session.execute(text("""
+                SELECT COUNT(*) FROM (
+                    SELECT indexname FROM pg_indexes WHERE schemaname = 'public'
+                    GROUP BY indexname HAVING COUNT(*) > 1
+                ) AS duplicates
+            """)).scalar()
+            self.assertEqual(duplicate_indexes,0)
+            self.assertEqual(db.session.execute(text(
+                "SELECT COUNT(*) FROM pg_constraint WHERE contype = 'f' AND NOT convalidated"
+            )).scalar(),0)
 
     def test_legacy_attendance_migration_and_void_survive_repeat_boot(self):
         with self.app.app_context():
@@ -61,14 +69,16 @@ class UpgradeAndDayCloseTest(IsolatedAppTest):
             self.assertTrue(TimeEntry.query.filter_by(attendance_id=aid).one().is_void)
 
     def test_partial_initialization_empty_noncore_tables_is_idempotent(self):
-        with self.app.app_context():db.session.remove();db.engine.dispose()
-        with sqlite3.connect(self.path) as con:
+        with self.app.app_context():
             # A previously interrupted additive feature initialization.
-            con.execute('DROP TABLE hdc_user_activity')
+            db.session.execute(text('DROP TABLE hdc_user_activity'))
+            db.session.commit();db.session.remove();db.engine.dispose()
         with self.app.app_context():
             for _ in range(2):_ensure_bootstrap_once(force=True)
-        with sqlite3.connect(self.path) as con:
-            self.assertTrue(con.execute("SELECT name FROM sqlite_master WHERE name='hdc_user_activity'").fetchone())
+        with self.app.app_context():
+            self.assertTrue(db.session.execute(text(
+                "SELECT to_regclass('public.hdc_user_activity') IS NOT NULL"
+            )).scalar())
 
     def test_day_close_threshold_below_equal_above_and_disabled(self):
         with self.app.app_context():
@@ -91,11 +101,17 @@ class UpgradeAndDayCloseTest(IsolatedAppTest):
                         self.assertFalse(is_day_locked(day));db.session.rollback()
 
     def test_production_refuses_missing_secret_or_initial_admin_password(self):
+        # Exercise the real factory: create_test_app would re-prepare the
+        # environment and overwrite the deliberately missing secret.
+        from qa_support import prepare_test_environment, reset_test_database
+        from hdc.app import create_app as create_prod_app
         for missing in ('HDC_SECRET_KEY','HDC_BOOTSTRAP_ADMIN_PASSWORD'):
             with self.subTest(missing=missing):
                 folder=Path(self.tmp.name)/missing;folder.mkdir()
+                prepare_test_environment()
+                reset_test_database()
                 config={'HDC_ENV':'prod','HDC_SECRET_KEY':'temporary-qa-secret',
                         'HDC_BOOTSTRAP_ADMIN_PASSWORD':'Production-QA-Only-123',missing:''}
                 with patch.dict(os.environ,config):
                     with self.assertRaisesRegex(RuntimeError,missing):
-                        create_app({'HDC_INSTANCE_DIR':str(folder),'HDC_DB_PATH':str(folder/'qa.db')})
+                        create_prod_app({'HDC_INSTANCE_DIR':str(folder)})

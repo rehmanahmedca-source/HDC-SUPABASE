@@ -11,7 +11,7 @@ os.environ.setdefault('HDC_ENV', 'test')
 os.environ.setdefault('HDC_SECRET_KEY', 'unit-test-secret')
 os.environ.setdefault('HDC_BOOTSTRAP_ADMIN_PASSWORD', 'Admin@1234')
 
-from hdc.app import create_app
+from qa_support import create_test_app, establish_test_session
 from hdc.extensions import db
 from hdc.models.auth import HDCUser
 from hdc.models.projects import Project
@@ -24,8 +24,8 @@ from hdc.services.tool_rental import STORE_LABEL, tool_glance_rows
 class ToolGlanceTestCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='hdc-tool-glance-')
-        self.app = create_app({
-            'HDC_DB_PATH': os.path.join(self.tmp.name, 'test.db'),
+        self.app = create_test_app({
+            
             'HDC_INSTANCE_DIR': self.tmp.name,
             'TESTING': True,
         })
@@ -76,9 +76,7 @@ class ToolGlanceTestCase(unittest.TestCase):
     def _login(self):
         with self.client.session_transaction() as session:
             session.clear()
-            session['_csrf_token'] = self.token
-            session['_user_id'] = str(self.admin_id)
-            session['_fresh'] = True
+        establish_test_session(self.client, self.admin_id, csrf_token=self.token)
 
     def test_service_rows_and_destinations(self):
         with self.app.app_context():

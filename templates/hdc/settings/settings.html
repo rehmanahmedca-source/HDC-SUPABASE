@@ -16,7 +16,7 @@
                     </span>
                     {% if backup_health.newest %}
                     <span class="small">
-                        Newest: <strong>{{ backup_health.newest.strftime('%Y-%m-%d %H:%M') }} PKT</strong>
+                        Newest: <strong>{{ backup_health.newest_at.strftime('%Y-%m-%d %H:%M') }} PKT</strong>
                         &middot; {{ backup_health.age_hours }} h ago
                     </span>
                     {% endif %}
@@ -25,10 +25,7 @@
                     </span>
                 </div>
                 <div class="small text-muted mt-1">
-                    Backups folder: <code>{{ backup_health.backup_dir }}</code>
-                    {% if backup_health.disk_free_bytes %}
-                    &middot; free space {{ "{:,.0f}".format(backup_health.disk_free_bytes / 1048576.0) }} MB
-                    {% endif %}
+                    Backup storage: private Supabase Storage bucket <code>{{ backup_health.location }}</code>
                 </div>
                 {% for warning in backup_health.warnings %}
                 <div class="alert alert-warning py-1 px-2 mt-2 mb-0 small">
@@ -36,10 +33,9 @@
                 </div>
                 {% endfor %}
                 <div class="small text-muted mt-2 mb-0">
-                    Backups live on this server. Keep at least one copy somewhere else &mdash;
-                    download one regularly, or run
-                    <code>python3 scripts/hdc_backup.py create</code> from a scheduled task and
-                    push the folder off-site.
+                    Backups are stored in private Supabase Storage. Download one regularly
+                    for an off-site copy, or run
+                    <code>python3 scripts/hdc_backup.py create</code> from a scheduled task.
                 </div>
             </div>
         </div>
@@ -51,7 +47,7 @@
         <div class="card hdc-card">
             <div class="card-header hdc-card-header"><i class="fas fa-database me-2"></i>Backup</div>
             <div class="card-body">
-                <p class="text-muted small mb-3">Create a full backup ZIP of current system data (includes <strong>hdc_erp.db</strong>, <strong>hdc_data_export.xlsx</strong>, tool photos and stage drawings).</p>
+                <p class="text-muted small mb-3">Create a full backup ZIP of current Supabase data (includes a PostgreSQL dump, <strong>hdc_data_export.xlsx</strong> when available, tool photos and stage drawings).</p>
                 <form method="POST" data-hdc-dialog>
                     <input type="hidden" name="action" value="create_backup">
                     <button type="submit" class="btn btn-mint w-100">
@@ -80,10 +76,10 @@
         <div class="card hdc-card mt-3">
             <div class="card-header hdc-card-header"><i class="fas fa-upload me-2"></i>Restore From Upload</div>
             <div class="card-body">
-                <p class="text-muted small mb-3">Supported files: <strong>.zip</strong> or <strong>.db</strong>.</p>
+                <p class="text-muted small mb-3">Supported files: <strong>.zip</strong> backup archives or PostgreSQL <strong>.dump</strong> files.</p>
                 <form method="POST" enctype="multipart/form-data" data-hdc-confirm="Restore will replace current data. Continue?">
                     <input type="hidden" name="action" value="restore_upload">
-                    <input type="file" name="backup_file" class="form-control mb-3" accept=".zip,.db" required>
+                    <input type="file" name="backup_file" class="form-control mb-3" accept=".zip,.dump" required>
                     <button type="submit" class="btn btn-outline-danger w-100">
                         <i class="fas fa-rotate-left me-1"></i>Restore Uploaded Backup
                     </button>

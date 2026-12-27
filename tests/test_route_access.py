@@ -4,7 +4,7 @@
 The problem this guards: at the baseline the money-write guard appeared in only
 13 of 29 route modules, so a new money route could ship with no access decision
 and nothing noticed.  ``hdc/core/route_access.py`` declares every mutating
-endpoint and ``create_app()`` refuses to boot if a declared write route has no
+endpoint and ``create_test_app()`` refuses to boot if a declared write route has no
 guard in its view.
 
 These tests keep that promise honest:
@@ -28,7 +28,7 @@ os.environ.setdefault('HDC_ENV', 'test')
 os.environ.setdefault('HDC_SECRET_KEY', 'route-access-test')
 os.environ.setdefault('HDC_BOOTSTRAP_ADMIN_PASSWORD', 'Admin@1234')
 
-from hdc.app import create_app  # noqa: E402
+from qa_support import create_test_app  # noqa: E402
 from hdc.core import route_access as ra  # noqa: E402
 
 GUARD_TOKENS = (
@@ -40,7 +40,7 @@ GUARD_TOKENS = (
 class RouteAccessTableTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.app = create_app({'TESTING': True})
+        cls.app = create_test_app({'TESTING': True})
 
     def test_table_names_only_real_endpoints(self):
         """No invented names: every declared endpoint must exist."""
@@ -109,7 +109,7 @@ class RouteAccessGateTest(unittest.TestCase):
         guarded module is the honest simulation of a developer adding a money
         route and forgetting the decorator.
         """
-        app = create_app({'TESTING': True})
+        app = create_test_app({'TESTING': True})
 
         def unguarded_view():
             """Pretend to mutate data without checking write access."""
@@ -123,7 +123,7 @@ class RouteAccessGateTest(unittest.TestCase):
 
     def test_boot_assertion_rejects_a_dead_table_entry(self):
         """A table entry for a removed route must also fail the boot."""
-        app = create_app({'TESTING': True})
+        app = create_test_app({'TESTING': True})
         ra.ROUTE_ACCESS['hdc_endpoint_that_never_existed'] = 'write'
         try:
             with self.assertRaises(RuntimeError) as ctx:
@@ -134,7 +134,7 @@ class RouteAccessGateTest(unittest.TestCase):
 
     def test_boot_assertion_passes_on_the_real_app(self):
         """The shipped app must satisfy its own table."""
-        app = create_app({'TESTING': True})
+        app = create_test_app({'TESTING': True})
         self.assertTrue(ra.assert_every_route_declared(app))
 
 

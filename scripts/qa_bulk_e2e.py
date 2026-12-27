@@ -37,7 +37,7 @@ from datetime import timedelta
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 sys.path.insert(0, ROOT)
 
-from hdc.app import create_app  # noqa: E402
+from scripts._qa_postgres import create_app  # noqa: E402
 from hdc.extensions import db  # noqa: E402
 from hdc.models import *  # noqa: E402,F401,F403
 from hdc.models import (Account, CashFlowEntry, CashFlowParty, Expense,  # noqa: E402
@@ -986,7 +986,7 @@ def write_markdown(path, phase, sections, meta):
     lines = [f'# Bulk E2E — {phase} phase', '',
              f'- Run at: {meta["started"]}',
              f'- Records requested per section: {meta["count"]}',
-             f'- Database: `{meta["db_path"]}` (disposable)',
+             '- Database: disposable Supabase Postgres',
              f'- Python {meta["python"]}', '',
              '| Section | Rows | HTTP ok | DB verify | Report reads | Failures | Time |',
              '|---|---|---|---|---|---|---|']
@@ -1017,24 +1017,15 @@ def main():
     ap.add_argument('--count', type=int, default=100)
     ap.add_argument('--sections', default='all')
     ap.add_argument('--out', default=os.path.join(ROOT, 'qa', 'bulk-e2e'))
-    ap.add_argument('--keep-db', action='store_true')
     args = ap.parse_args()
 
     outdir = os.path.abspath(args.out)
     os.makedirs(outdir, exist_ok=True)
     run_dir = os.path.join('/tmp', 'hdc-bulk-e2e')
     os.makedirs(run_dir, exist_ok=True)
-    db_path = os.path.join(run_dir, 'bulk.db')
-    if not args.keep_db and os.path.exists(db_path):
-        os.remove(db_path)
-    for suffix in ('-wal', '-shm'):
-        p = db_path + suffix
-        if os.path.exists(p):
-            os.remove(p)
-
     os.environ.update({'HDC_ENV': 'test', 'HDC_SECRET_KEY': 'bulk-e2e-only',
                        'HDC_BOOTSTRAP_ADMIN_PASSWORD': 'Bulk-Test-Only-123',
-                       'HDC_DB_PATH': db_path, 'HDC_INSTANCE_DIR': run_dir,
+                        'HDC_INSTANCE_DIR': run_dir,
                        'HDC_DEV_MODE': '0'})
     APP = create_app({'TESTING': True})
     client = APP.test_client()
@@ -1061,7 +1052,7 @@ def main():
     baseline = ledger_snapshot()
 
     meta = {'started': time.strftime('%Y-%m-%d %H:%M:%S'),
-            'count': args.count, 'db_path': db_path,
+            'count': args.count, 'database': 'Supabase Postgres',
             'python': sys.version.split()[0],
             'sections': [c.key for c in wanted],
             'baseline': baseline}

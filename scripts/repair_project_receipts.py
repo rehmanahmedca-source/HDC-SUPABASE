@@ -36,15 +36,8 @@ Then apply::
 
     python3 scripts/repair_project_receipts.py --apply
 
-Target a specific database explicitly (recommended on PythonAnywhere, where the
-web app reads HDC_DB_PATH from the .env file in the checkout)::
-
-    HDC_DB_PATH=/home/yourname/HDC-MAIN/hdc_instance/hdc_erp.db \
-      python3 scripts/repair_project_receipts.py --apply
-
-Run this with the same environment as the web app, otherwise you will edit a
-different SQLite file than the one the site reads.  Take a copy of the database
-file before ``--apply`` if you want a guaranteed way back.
+Run with the same Supabase Postgres environment as the web app.  Take a
+PostgreSQL backup before ``--apply`` if you want a guaranteed way back.
 """
 
 import argparse
@@ -55,7 +48,6 @@ import sys
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from hdc.app import create_app                                     # noqa: E402
-from hdc.config import get_runtime_settings                        # noqa: E402
 from hdc.extensions import db                                      # noqa: E402
 from hdc.models.accounts import OwnerPayment                       # noqa: E402
 from hdc.models.cashflow import CashFlowCategory, CashFlowEntry     # noqa: E402
@@ -93,9 +85,8 @@ def main():
     args = parser.parse_args()
 
     app = create_app()
-    settings = get_runtime_settings()
     with app.app_context():
-        print(f"db_path      : {settings.db_path}")
+        print('database     : Supabase Postgres')
         pending = _preview()
         if not pending:
             print('pending      : none — every project receipt is already attached')

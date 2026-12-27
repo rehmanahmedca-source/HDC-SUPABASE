@@ -17,8 +17,9 @@ os.environ.setdefault('HDC_ENV', 'test')
 os.environ.setdefault('HDC_SECRET_KEY', 'unit-test-secret')
 os.environ.setdefault('HDC_BOOTSTRAP_ADMIN_PASSWORD', 'Admin@1234')
 
-from hdc.app import create_app
+from qa_support import create_test_app, establish_test_session
 from hdc.extensions import db
+from hdc.services import supabase_auth
 from hdc.models.accounts import Account, AccountTransaction
 from hdc.models.cashflow import CashFlowCategory, CashFlowEntry, CashFlowParty
 from hdc.models.materials import Supplier, SupplierLedger
@@ -31,8 +32,8 @@ from hdc.models.workforce import Worker
 class MoneyCenterOptionsTestCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='hdc-money-center-test-')
-        self.app = create_app({
-            'HDC_DB_PATH': os.path.join(self.tmp.name, 'test.db'),
+        self.app = create_test_app({
+            
             'HDC_INSTANCE_DIR': self.tmp.name,
             'TESTING': True,
         })
@@ -242,8 +243,8 @@ class MoneyCenterRegressionTestCase(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='hdc-money-regress-')
-        self.app = create_app({
-            'HDC_DB_PATH': os.path.join(self.tmp.name, 'test.db'),
+        self.app = create_test_app({
+            
             'HDC_INSTANCE_DIR': self.tmp.name,
             'TESTING': True,
         })
@@ -382,8 +383,10 @@ class MoneyCenterRegressionTestCase(unittest.TestCase):
     # ---- 10.7 -----------------------------------------------------------
     def test_staff_cannot_post_money_from_the_money_center(self):
         from hdc.models.auth import HDCUser
-        staff = HDCUser(username='regress-staff', role='staff', password_hash='x')
+        staff = HDCUser(username='regress-staff', role='staff')
         db.session.add(staff)
+        db.session.flush()
+        supabase_auth.provision_user(staff, 'Money-Staff#2026')
         db.session.commit()
 
         # A *fresh* client, and a fresh app context for the request:
@@ -397,9 +400,7 @@ class MoneyCenterRegressionTestCase(unittest.TestCase):
             staff_client = self.app.test_client()
             with staff_client.session_transaction() as session:
                 session.clear()
-                session['_csrf_token'] = token
-                session['_user_id'] = str(staff_id)
-                session['_fresh'] = True
+            establish_test_session(staff_client, staff_id, csrf_token=token)
             response = staff_client.post(
                 '/hdc/accounts/money-center/api/quick-post',
                 json={'date': '2026-02-04', 'type': 'party_payment', 'amount': 100,

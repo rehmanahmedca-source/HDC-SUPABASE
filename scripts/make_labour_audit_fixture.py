@@ -6,20 +6,25 @@ touching production data: every row written here reproduces a real failure
 mode that the audit is supposed to catch.
 
 Usage:
-    python3 scripts/make_labour_audit_fixture.py --db /tmp/hdc_fixture.db
+    python3 scripts/make_labour_audit_fixture.py --database-url "$HDC_TEST_DATABASE_URL"
+
+The URL must identify a dedicated disposable PostgreSQL database.  Its public
+schema is reset before seeding; no local database file is created.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
-import shutil
+import sys
+import tempfile
 from datetime import date, datetime, timedelta
 
-os.environ.setdefault('HDC_ENV', 'dev')
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+os.environ.setdefault('HDC_ENV', 'test')
 os.environ.setdefault('HDC_BOOTSTRAP_ADMIN_PASSWORD', 'FixturePass123!')
 
-from hdc.app import create_app                       # noqa: E402
+from tests.qa_support import create_test_app         # noqa: E402
 from hdc.extensions import db                        # noqa: E402
 from hdc.models.accounts import Account, AccountTransaction, Expense, ExpenseCategory  # noqa: E402
 from hdc.models.projects import Project, Stage       # noqa: E402
@@ -31,21 +36,23 @@ from hdc.models.workforce import (                   # noqa: E402
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--db', required=True, help='path of the fixture DB to create')
+    ap.add_argument('--database-url', required=True,
+                    help='dedicated disposable PostgreSQL URL; its public schema is reset')
+    ap.add_argument('--instance', help='scratch directory for temporary processing')
     args = ap.parse_args()
 
-    db_path = os.path.abspath(args.db)
-    os.makedirs(os.path.dirname(db_path), exist_ok=True)
-    if os.path.exists(db_path):
-        os.remove(db_path)
-
-    app = create_app({'HDC_DB_PATH': db_path,
-                      'HDC_INSTANCE_DIR': os.path.dirname(db_path)})
+    instance = args.instance or os.environ.get('HDC_INSTANCE_DIR') or tempfile.mkdtemp(
+        prefix='hdc-labour-fixture-')
+    os.environ['HDC_TEST_DATABASE_URL'] = args.database_url
+    app = create_test_app({
+        'SQLALCHEMY_DATABASE_URI': args.database_url,
+        'HDC_INSTANCE_DIR': instance,
+    })
     with app.app_context():
         db.create_all()
         _seed()
         db.session.commit()
-    print(f'fixture written to {db_path}')
+    print('fixture ready in the dedicated disposable Supabase Postgres database')
 
 
 def _seed():

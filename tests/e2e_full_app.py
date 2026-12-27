@@ -45,10 +45,10 @@ else:
     TMP = tempfile.mkdtemp(prefix='hdc-e2e-')
 os.environ.update({'HDC_ENV': 'test', 'HDC_SECRET_KEY': 'e2e-only',
                    'HDC_BOOTSTRAP_ADMIN_PASSWORD': 'E2e-Test-Only-123',
-                   'HDC_DB_PATH': os.path.join(TMP, 'e2e.db'),
+                   
                    'HDC_INSTANCE_DIR': TMP})
 
-from hdc.app import create_app  # noqa: E402
+from qa_support import create_test_app  # noqa: E402
 from hdc.extensions import db  # noqa: E402
 from hdc.models import *  # noqa: E402,F401,F403
 from hdc.models import (Account, AccountTransaction, Expense, ExpenseCategory,  # noqa: E402
@@ -65,7 +65,7 @@ from hdc.services.purchase import _supplier_balance  # noqa: E402
 from hdc.services.aggregation import _aggregate_project_costs  # noqa: E402
 from hdc.utils.dates import _pkt_today  # noqa: E402
 
-app = create_app({'TESTING': True})
+app = create_test_app({'TESTING': True})
 client = app.test_client()
 RESULTS = []          # (section, name, ok, detail)
 SECTION = ['setup']
@@ -653,16 +653,16 @@ def run():
 
     section('Database integrity')
     from scripts.audit_data_integrity import audit
-    import sqlite3
-    with sqlite3.connect('file:' + os.path.join(TMP, 'e2e.db') + '?mode=ro', uri=True) as connection:
-        integrity = audit(connection)
+    from sqlalchemy import text
+    with app.app_context():
+        integrity = audit(db.session.connection())
     with open(os.path.join(TMP, 'integrity.json'), 'w') as evidence:
         json.dump(integrity, evidence, indent=2)
     check('read-only orphan, scope and source audit clean', integrity['clean'], integrity['findings'])
-    from sqlalchemy import text
-    check('PRAGMA integrity_check ok',
-          q(lambda: db.session.execute(text('PRAGMA integrity_check')).scalar()) == 'ok')
-    check('no FK violations', q(lambda: db.session.execute(text('PRAGMA foreign_key_check')).all()) == [])
+    check('no unvalidated foreign keys',
+          q(lambda: db.session.execute(text(
+              "SELECT COUNT(*) FROM pg_constraint WHERE contype = 'f' AND NOT convalidated"
+          )).scalar()) == 0)
 
 
 if __name__ == '__main__':

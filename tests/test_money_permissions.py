@@ -7,7 +7,6 @@ method and alias in the operational finance modules, not just sampled POSTs.
 
 import os
 from datetime import datetime, timedelta
-import sqlite3
 import tempfile
 import unittest
 from urllib.parse import urlsplit
@@ -16,8 +15,10 @@ os.environ.setdefault('HDC_ENV', 'test')
 os.environ.setdefault('HDC_SECRET_KEY', 'unit-test-secret')
 os.environ.setdefault('HDC_BOOTSTRAP_ADMIN_PASSWORD', 'Admin@1234')
 
-from hdc.app import create_app
+from qa_support import create_test_app, establish_test_session
 from hdc.extensions import ACCESS_MATRIX, db
+from hdc.services import supabase_auth
+from sqlalchemy import inspect as sa_inspect, text
 from hdc.models.accounts import Account, AccountTransaction, Expense, ExpenseCategory, OwnerPayment, PersonalExpense
 from hdc.models.auth import HDCUser
 from hdc.models.materials import Supplier, SupplierLedger
@@ -46,9 +47,8 @@ DENIED_MESSAGE = 'Admin/Accountant access required.'
 class MoneyPermissionsTestCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='hdc-money-permissions-')
-        self.db_path = os.path.join(self.tmp.name, 'test.db')
-        self.app = create_app({
-            'HDC_DB_PATH': self.db_path, 'HDC_INSTANCE_DIR': self.tmp.name,
+        self.app = create_test_app({
+             'HDC_INSTANCE_DIR': self.tmp.name,
             'TESTING': True,
         })
         self.client = self.app.test_client()
@@ -60,9 +60,10 @@ class MoneyPermissionsTestCase(unittest.TestCase):
                                 ('manager', 'manager'), ('unknown', 'other'),
                                 ('blank', ''), ('missing', None),
                                 ('normalized', ' Accountant ')):
-                user = HDCUser(username='permissions-' + label, password_hash='unused', role=role)
+                user = HDCUser(username='permissions-' + label, role=role)
                 db.session.add(user)
                 db.session.flush()
+                supabase_auth.provision_user(user, 'Permission#Password2026')
                 # Explicitly exercise NULL despite the model's insert default.
                 user.role = role
                 self.users[label] = user.id
@@ -109,13 +110,24 @@ class MoneyPermissionsTestCase(unittest.TestCase):
         with self.client.session_transaction() as session:
             session.clear()
             session['_csrf_token'] = self.token
-            if role is not None:
-                session['_user_id'] = str(self.users[role])
-                session['_fresh'] = True
+        if role is not None:
+            establish_test_session(self.client, self.users[role], csrf_token=self.token)
 
     def _snapshot(self):
-        with sqlite3.connect(self.db_path) as conn:
-            return '\n'.join(conn.iterdump())
+        # Deterministic PostgreSQL equivalent of the old SQLite iterdump.
+        with self.app.app_context():
+            inspector = sa_inspect(db.engine)
+            tables = sorted(inspector.get_table_names(schema='public'))
+            snapshot = []
+            for table in tables:
+                columns = [column['name'] for column in inspector.get_columns(table, schema='public')]
+                primary = inspector.get_pk_constraint(table, schema='public').get(
+                    'constrained_columns') or columns
+                order = ', '.join('"' + column.replace('"', '""') + '"' for column in primary)
+                rows = db.session.execute(text(
+                    f'SELECT * FROM "{table}" ORDER BY {order}')).all()
+                snapshot.append((table, [tuple(row) for row in rows]))
+            return repr(snapshot)
 
     def _count(self, model):
         with self.app.app_context():

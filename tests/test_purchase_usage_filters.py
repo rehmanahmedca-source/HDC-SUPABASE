@@ -13,7 +13,7 @@ import unittest
 from datetime import timedelta
 from unittest.mock import patch
 
-from hdc.app import create_app
+from qa_support import create_test_app, establish_test_session
 from hdc.extensions import db
 from hdc.models.auth import HDCUser
 from hdc.models.materials import MaterialV2, Supplier, PurchaseV2, UsageLogV2
@@ -25,10 +25,9 @@ class PurchaseUsageFilterTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='hdc-po-filter-')
         self.addCleanup(self.tmp.cleanup)
-        self.path = os.path.join(self.tmp.name, 'qa.db')
         with patch.dict(os.environ, {'HDC_ENV': 'test', 'HDC_SECRET_KEY': 'qa-only',
                                     'HDC_BOOTSTRAP_ADMIN_PASSWORD': 'QA-only-1234!'}):
-            self.app = create_app({'TESTING': True, 'HDC_DB_PATH': self.path,
+            self.app = create_test_app({'TESTING': True, 
                                    'HDC_INSTANCE_DIR': self.tmp.name})
         self.addCleanup(self.dispose)
         self.client = self.app.test_client()
@@ -76,10 +75,7 @@ class PurchaseUsageFilterTest(unittest.TestCase):
             self.usage_old_id = usage_old.id
             self.usage_new_id = usage_new.id
             uid = HDCUser.query.filter_by(username='admin').one().id
-        with self.client.session_transaction() as session:
-            session['_user_id'] = str(uid)
-            session['_fresh'] = True
-            session['_csrf_token'] = 'qa-csrf'
+        establish_test_session(self.client, uid, csrf_token='qa-csrf')
 
     def dispose(self):
         with self.app.app_context():

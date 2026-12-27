@@ -1,19 +1,14 @@
-"""Small SQL expression helpers shared by portable application queries."""
+"""Small SQL expression helpers for the Supabase Postgres backend."""
 
-from sqlalchemy import Date, cast, func
+from sqlalchemy import Date, cast
 
 
 def sql_date(column, dialect=None):
-    """Return a calendar-date expression for SQLite and PostgreSQL.
+    """Return a PostgreSQL calendar-date expression.
 
-    PostgreSQL can cast a timestamp directly to ``DATE``. SQLite has no real
-    DATE storage type and its numeric ``CAST(... AS DATE)`` returns the year,
-    so its ``date()`` function is required to preserve the existing reports.
-    ``dialect`` is an optional explicit dialect name for isolated SQL tests.
+    PostgreSQL can cast a timestamp directly to ``DATE``.  A non-PostgreSQL
+    dialect is rejected rather than silently producing backend-specific SQL.
     """
-    from hdc.extensions import db
-
-    dialect = dialect or db.engine.dialect.name
-    if dialect == 'postgresql':
-        return cast(column, Date)
-    return func.date(column)
+    if dialect is not None and str(dialect).lower() != 'postgresql':
+        raise RuntimeError('sql_date supports Supabase Postgres only.')
+    return cast(column, Date)

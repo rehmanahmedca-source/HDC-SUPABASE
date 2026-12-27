@@ -50,7 +50,7 @@ PUBLIC_ENDPOINTS = {
 # Administration only, never delegable.
 ADMIN_ENDPOINTS = {
     'hdc_admin_maintenance_run', 'hdc_event_recorder', 'hdc_settings',
-    'hdc_settings_backup_download', 'hdc_user_password_reveal', 'hdc_users',
+    'hdc_settings_backup_download', 'hdc_users',
 }
 
 # Every endpoint that accepts a mutating HTTP method, minus the public and

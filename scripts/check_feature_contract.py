@@ -44,9 +44,9 @@ def snapshot():
             HDC_SECRET_KEY='feature-contract-only',
             HDC_BOOTSTRAP_ADMIN_PASSWORD='Contract-only-123!',
             HDC_INSTANCE_DIR=tmp,
-            HDC_DB_PATH=tmp + '/contract.db',
+            
         )
-        from hdc.app import create_app
+        from scripts._qa_postgres import create_app
         from hdc.extensions import db
 
         app = create_app({'TESTING': True})

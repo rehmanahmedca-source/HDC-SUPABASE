@@ -6,7 +6,7 @@ See MODULARIZATION_PLAN.md for the module map.
 from flask_login import current_user
 from sqlalchemy import func, text
 
-from hdc.core.schema import _ensure_table_columns_sqlite
+from hdc.core.schema import _ensure_table_columns_postgres
 from hdc.extensions import db
 from hdc.models.projects import Stage
 from hdc.models.subcontract import (
@@ -343,7 +343,7 @@ def _reconcile_subcontract_links():
 
 
 def _ensure_subcontract_labour_attendance_schema():
-    _ensure_table_columns_sqlite('hdc_subcontract_labour_attendance', {
+    _ensure_table_columns_postgres('hdc_subcontract_labour_attendance', {
         'worker_id': "worker_id INTEGER REFERENCES hdc_subcontract_labour_worker(id)",
         'attendance_status': "attendance_status VARCHAR(20) DEFAULT 'Present'",
         'working_hours': "working_hours FLOAT DEFAULT 0",
@@ -352,7 +352,7 @@ def _ensure_subcontract_labour_attendance_schema():
 
 
 def _ensure_subcontract_payment_void_schema():
-    _ensure_table_columns_sqlite('hdc_subcontract_payment', {
+    _ensure_table_columns_postgres('hdc_subcontract_payment', {
         'is_void': "is_void BOOLEAN DEFAULT 0",
         'void_reason': "void_reason VARCHAR(250)",
         'voided_at': "voided_at DATETIME",

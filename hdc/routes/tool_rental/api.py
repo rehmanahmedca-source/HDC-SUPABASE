@@ -77,7 +77,7 @@ from hdc.services.tool_tracking import (
     tool_position, tracking_location_groups, viewer_scope_limited,
 )
 from hdc.utils.dates import _pkt_now_naive, _pkt_today
-from hdc.utils.sqlite import begin_sqlite_write
+from hdc.utils.database import begin_write
 from hdc.utils.format import _flt, _amount_to_words
 from hdc.services.receipts import _receipt_company_profile
 from hdc.services.record_permissions import integrity_message

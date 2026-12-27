@@ -9,12 +9,12 @@ working unchanged.
 import os
 
 from hdc.app import create_app
-from hdc.config import BASE_DIR, DB_PATH, DEV_MODE, INSTANCE_DIR, STAGE_DRAWINGS_DIR, _BACKUP_DIR, _DB_STORE, _ESTIMATION_STORE, _load_local_env, _resolve_path
+from hdc.config import BASE_DIR
 from hdc.core.admin import _WIPE_TARGETS, _restore_from_backup_zip, _restore_from_paths, _run_admin_maintenance, _wipe_selected_targets
-from hdc.core.bootstrap import _HDC_BOOTSTRAP_DONE, _HDC_BOOTSTRAP_LOCK, _bootstrap_hdc, _ensure_bootstrap_once, _migrate_legacy_done_markers_to_db
+from hdc.core.bootstrap import _HDC_BOOTSTRAP_DONE, _HDC_BOOTSTRAP_LOCK, _bootstrap_hdc, _ensure_bootstrap_once
 from hdc.core.flags import _runtime_flag_get, _runtime_flag_set
-from hdc.core.schema import _ensure_accounts_schema, _ensure_owner_payment_void_schema, _ensure_purchase_v2_schema, _ensure_runtime_flags_table, _ensure_table_columns_sqlite, _ensure_timeentry_unique_indexes, _run_migrations
-from hdc.extensions import _admin_only, _csrf_protect, _csrf_token, _ensure_db_runtime_ready, _inject_alert_count, _sqlite_fast_pragmas, db, load_user, login_manager
+from hdc.core.schema import _ensure_accounts_schema, _ensure_owner_payment_void_schema, _ensure_purchase_v2_schema, _ensure_runtime_flags_table, _ensure_table_columns_postgres, _ensure_timeentry_unique_indexes, _run_migrations
+from hdc.extensions import _admin_only, _csrf_protect, _csrf_token, _ensure_db_runtime_ready, _inject_alert_count, db, load_user, login_manager
 from hdc.models.accounts import Account, AccountTransaction, Alert, Expense, ExpenseCategory, OwnerPayment, PersonalExpense, PersonalExpenseCategory
 from hdc.models.auth import ActivityLog, HDCUser, UserActivity
 from hdc.models.materials import Delivery, Material, MaterialUsage, MaterialV2, Purchase, PurchaseV2, Supplier, SupplierLedger, UsageLogV2
@@ -27,7 +27,7 @@ from hdc.services.accounts import _ACCOUNT_COMPANY_TYPES, _ACCOUNT_CREDIT_DEBIT_
 from hdc.services.aggregation import _aggregate_project_costs, _aggregate_stage_costs, _apply_aggregated_project_costs, _apply_aggregated_stage_costs, _running_projects_receivable_rows
 from hdc.services.audit import _AUDIT_EXCLUDE_TABLES, _AUDIT_INTERNAL_TABLES, _AUDIT_NOISY_UPDATE_FIELDS, _audit_actor_snapshot, _audit_change_map, _audit_custom_summary_payload, _audit_entity_id, _audit_entity_type, _audit_humanize_attendance_mark, _audit_humanize_timeentry, _audit_is_noise_event, _audit_name_by_id, _audit_path, _audit_paused, _audit_repr, _audit_summary, _capture_user_activity_after_flush, _record_user_activity, log_action
 from hdc.services.backups import _backup_filename, _cleanup_backup_temp_artifacts, _create_backup_xlsx, _create_backup_zip, _list_backups, _prune_saved_backups
-from hdc.services.estimation import CONCRETE_GRADES, CONCRETE_RATIOS, DEFAULT_BAG_CFT, DEFAULT_DRY_FACTOR, DEFAULT_WC_RATIO, _create_project_from_estimation, _load_estimations, _normalize_estimation_rows, _save_estimations
+from hdc.services.estimation import CONCRETE_GRADES, CONCRETE_RATIOS, DEFAULT_BAG_CFT, DEFAULT_DRY_FACTOR, DEFAULT_WC_RATIO, _create_project_from_estimation, _normalize_estimation_rows
 from hdc.services.ledger import _get_all_office_expense_categories, _get_all_office_expense_category_rows, _is_linked_office_salary_expense, _is_linked_system_expense, _office_expense_total, _office_staff_ledger_snapshot, _personal_expense_month, _personal_expense_total, _remove_office_salary_expense_for_ledger, _sync_office_staff_expense_from_ledger, _worker_payable_snapshot, _worker_tip_expenses
 from hdc.services.lookups import _category_name_from_id, _ensure_expense_category, _ensure_expense_category_by_id, _expense_category_options, _generate_project_code, _next_office_staff_code, _next_project_code, _next_worker_code, _trade_options
 from hdc.services.purchase import _MATERIAL_V2_UNITS, _delivery_scope_qty_by_purchase, _ensure_material_v2, _ensure_supplier_quick, _material_stock_for_scope, _material_stock_map, _material_v2_available, _material_v2_delivered, _material_v2_scope_stock_rows, _material_v2_used, _material_v2_weighted_cost, _purchase_v2_available_in_project_qty, _purchase_v2_available_in_scope_qty, _purchase_v2_delivered_qty, _purchase_v2_delivered_to_scope_qty, _purchase_v2_integrity_report, _purchase_v2_scope_remaining_map, _purchase_v2_used_in_scope_qty, _repair_supplier_purchase_v2_ledger, _supplier_balance, _sync_purchase_v2_ledger, _sync_supplier_po_payment_status, _transfer_v2_material_between_scopes

@@ -1,7 +1,6 @@
 """Exact access is deny-by-default, non-inheriting and enforced on the server."""
 import json
 import os
-import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timedelta
@@ -15,9 +14,8 @@ from flask_login import current_user
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import aliased, selectinload
 from werkzeug.datastructures import MultiDict
-from werkzeug.security import generate_password_hash
 
-from hdc.app import create_app
+from qa_support import create_test_app, establish_test_session
 from hdc.extensions import db
 from hdc.models.accounts import Account, AccountTransaction, Expense, OwnerPayment
 from hdc.models.auth import HDCUser
@@ -25,22 +23,22 @@ from hdc.models.materials import Delivery, MaterialV2, PurchaseV2, Supplier, Usa
 from hdc.models.projects import Project, Stage, StageDrawing
 from hdc.models.workforce import TimeEntry, Worker, WorkerRate
 from hdc.models.cashflow import CashDayAccountPosition, CashDayLock
+from hdc.services import supabase_auth
 from hdc.services.record_permissions import integrity_query, parse_record_permissions, record_allowed, record_catalog, record_models
 
 
 class ExactDataPermissionsTestCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='hdc-exact-access-')
-        self.app = create_app({
-            'HDC_DB_PATH': os.path.join(self.tmp.name, 'test.db'),
+        self.app = create_test_app({
+            
             'HDC_INSTANCE_DIR': self.tmp.name, 'TESTING': True,
         })
         self.csrf = 'exact-data-test-csrf'
         self.client = self.app.test_client()
         with self.app.app_context():
             self.admin_id = HDCUser.query.filter_by(username='admin').one().id
-            user = HDCUser(username='restricted', role='staff',
-                           password_hash=generate_password_hash('Staff@1234'), record_scope_enabled=True)
+            user = HDCUser(username='restricted', role='staff', record_scope_enabled=True)
             first = Project(name='ONLY chosen project', project_code='ACL-1', client='Chosen client',
                             owner_lump_sum=1234567, contract_type='lump_sum')
             other = Project(name='PRIVATE other project', project_code='ACL-2')
@@ -52,6 +50,7 @@ class ExactDataPermissionsTestCase(unittest.TestCase):
             account = Account(name='ONLY account', type='cash', opening_balance=10000)
             db.session.add_all([user, first, other, empty, worker, second_worker, material, other_material, account])
             db.session.flush()
+            supabase_auth.provision_user(user, 'Staff@1234')
             stage = Stage(project_id=first.id, name='PRIVATE stage one')
             another_stage = Stage(project_id=first.id, name='PRIVATE stage two')
             db.session.add_all([stage, another_stage])
@@ -205,10 +204,7 @@ class ExactDataPermissionsTestCase(unittest.TestCase):
         self.tmp.cleanup()
 
     def sign_in(self, uid):
-        with self.client.session_transaction() as session:
-            session['_user_id'] = str(uid)
-            session['_fresh'] = True
-            session['_csrf_token'] = self.csrf
+        establish_test_session(self.client, uid, csrf_token=self.csrf)
 
     def configure(self, *, pages=None, records=None, stage_scope=None):
         with self.app.app_context():
@@ -490,12 +486,21 @@ class ExactDataPermissionsTestCase(unittest.TestCase):
 
     def test_login_lands_on_the_first_granted_page_not_denied_dashboard(self):
         with self.client.session_transaction() as session:
-            session.pop('_user_id', None)
-        response = self.post('/hdc/login', {'username': 'restricted', 'password': 'Staff@1234'})
+            session.clear()
+        self.client.get('/hdc/login')
+        with self.client.session_transaction() as session:
+            token = session['_csrf_token']
+        response = self.client.post('/hdc/login', data={
+            'username': 'restricted', 'password': 'Staff@1234', '_csrf_token': token,
+        })
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response.headers['Location'], '/hdc/projects')
         self.assertEqual(self.client.get('/').headers['Location'], '/hdc/projects')
-        self.assertEqual(self.post('/hdc/logout').status_code, 302)
+        with self.client.session_transaction() as session:
+            logout_token = session['_csrf_token']
+        self.assertEqual(self.client.post('/hdc/logout', data={
+            '_csrf_token': logout_token,
+        }).status_code, 302)
 
     def test_detail_only_login_and_empty_access_have_safe_landing(self):
         self.configure(pages={'project_detail': (True, False)})
@@ -773,25 +778,27 @@ class ExactDataPermissionsTestCase(unittest.TestCase):
             self.assertEqual(db.session.get(Expense, self.expense_id).amount, 543210)
 
     def test_drawing_view_and_delete_do_not_require_or_reveal_hidden_parents(self):
-        from hdc.config import get_runtime_settings
+        from hdc.services import supabase_storage
+        bucket = supabase_storage.bucket('drawings')
+        content = b'%PDF-1.4\nONLY selected file\n'
         with self.app.app_context():
+            supabase_storage.upload(bucket, 'selected.pdf', content,
+                                    content_type='application/pdf')
             drawing = StageDrawing(stage_id=self.stage_id, original_name='selected.pdf', stored_name='selected.pdf')
             db.session.add(drawing)
             db.session.commit()
             drawing_id = drawing.id
-            path = os.path.join(get_runtime_settings().stage_drawings_dir, 'selected.pdf')
-            with open(path, 'wb') as handle:
-                handle.write(b'%PDF-1.4\nONLY selected file\n')
         self.configure(pages={'stage_drawings': (True, True)}, records={'hdc_stage_drawing': {'read': [drawing_id]}})
         response = self.client.get(f'/hdc/stage/drawing/{drawing_id}/view')
-        self.assertEqual(response.status_code, 200)
-        self.assertIn(b'ONLY selected file', response.data)
+        self.assertEqual(response.status_code, 302)
+        self.assertIn('selected.pdf', response.headers['Location'])
+        self.assertEqual(supabase_storage.download(bucket, 'selected.pdf'), content)
         self.assertEqual(self.post(f'/hdc/stage/drawing/{drawing_id}/delete').status_code, 403)
-        self.assertTrue(os.path.exists(path))
+        self.assertTrue(supabase_storage.object_exists(bucket, 'selected.pdf'))
         self.configure(records={'hdc_stage_drawing': {'delete': [drawing_id]}})
         response = self.post(f'/hdc/stage/drawing/{drawing_id}/delete')
         self.assertEqual(response.status_code, 302)
-        self.assertFalse(os.path.exists(path))
+        self.assertFalse(supabase_storage.object_exists(bucket, 'selected.pdf'))
         with self.app.app_context():
             self.assertIsNone(db.session.get(StageDrawing, drawing_id))
 
