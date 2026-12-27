@@ -8,6 +8,7 @@ database; creating the Flask application validates the complete configuration.
 
 from dataclasses import dataclass
 import os
+import secrets
 
 
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
@@ -189,18 +190,51 @@ def validate_supabase_configuration(config=None):
     return True
 
 
+def _resolve_secret_key(settings):
+    """Flask signing secret: env value, else a persisted generated one.
+
+    Operators only have to supply the four Supabase keys. When
+    ``HDC_SECRET_KEY`` is absent, a random secret is generated once and
+    stored (mode 0600) in the scratch instance directory so sessions stay
+    valid across restarts and workers on this host. Delete the file to
+    rotate it (everyone is signed out). Multi-host deployments should set
+    ``HDC_SECRET_KEY`` explicitly so all hosts share one secret.
+    """
+    env_secret = (os.environ.get('HDC_SECRET_KEY') or '').strip()
+    if env_secret:
+        return env_secret
+    path = os.path.join(settings.instance_dir, '.hdc_secret_key')
+    try:
+        with open(path, encoding='utf-8') as handle:
+            existing = handle.read().strip()
+        if len(existing) >= 32:
+            return existing
+    except OSError:
+        pass
+    generated = secrets.token_urlsafe(48)
+    try:
+        os.makedirs(settings.instance_dir, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+            handle.write(generated)
+        # Re-read so concurrent workers converge on the same stored secret.
+        with open(path, encoding='utf-8') as handle:
+            stored = handle.read().strip()
+        print('[HDC ERP] HDC_SECRET_KEY not set; generated and saved one to '
+              f'{path} (delete the file to rotate it).')
+        return stored or generated
+    except OSError:
+        print('[HDC ERP] WARNING: could not persist a generated '
+              'HDC_SECRET_KEY; sessions will reset on restart. '
+              'Set HDC_SECRET_KEY in the environment.')
+        return generated
+
+
 def get_flask_config(settings=None):
     """Return secure Flask defaults for the Supabase-only application."""
     settings = settings or get_runtime_settings()
-    secret = (os.environ.get('HDC_SECRET_KEY') or '').strip()
+    secret = _resolve_secret_key(settings)
     environment = (os.environ.get('HDC_ENV') or 'dev').strip().lower()
-    if not secret:
-        if environment in ('prod', 'production'):
-            raise RuntimeError(
-                'HDC_SECRET_KEY must be set when HDC_ENV=prod/production.')
-        secret = 'hdc_local_username_password_session_key'
-        print('[HDC ERP] WARNING: HDC_SECRET_KEY is not set; using the '
-              'built-in dev key. Set HDC_SECRET_KEY in production.')
     if not _is_postgres_uri(settings.database_uri):
         raise RuntimeError('The active database URI must be Supabase Postgres.')
     secure_cookie = environment in ('prod', 'production')

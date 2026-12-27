@@ -96,8 +96,8 @@ logs, or a public environment variable.
 | `SUPABASE_URL` | Yes | Supabase project URL for Auth and Storage HTTPS APIs |
 | `SUPABASE_ANON_KEY` | Yes | Publishable anon key used for password/token API calls |
 | `SUPABASE_SERVICE_ROLE_KEY` | Yes | Server-only Admin API and private Storage access |
-| `HDC_SECRET_KEY` | Yes (prod) | Flask session signing secret |
-| `HDC_BOOTSTRAP_ADMIN_PASSWORD` | First boot | Provisions the first administrator in Supabase Auth |
+| `HDC_SECRET_KEY` | No | Flask session signing secret; auto-generated and persisted under `hdc_instance/` when omitted (set explicitly for multi-host deploys) |
+| `HDC_BOOTSTRAP_ADMIN_PASSWORD` | No | First administrator password in Supabase Auth; auto-generated and printed once at first boot when omitted |
 | `SUPABASE_AUTH_EMAIL_DOMAIN` | No | Domain for username-derived Auth emails; default `hdc.local` |
 | `SUPABASE_SIGNED_URL_EXPIRES` | No | Signed read URL lifetime in seconds; default `3600` |
 | `SUPABASE_HTTP_TIMEOUT` | No | Supabase HTTP timeout; default `20` seconds |
