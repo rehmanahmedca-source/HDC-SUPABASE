@@ -325,36 +325,36 @@ against the provider on every request; there is no local-login fallback.
 Administrators manage accounts from **User Management** (`/hdc/users`): creating
 a user provisions its Auth identity, and resetting a password updates it through
 the Admin API. Nobody - including administrators - can view an existing
-password. The first administrator is provisioned at bootstrap from
-`HDC_BOOTSTRAP_ADMIN_USERNAME` / `HDC_BOOTSTRAP_ADMIN_PASSWORD`; see
-`scripts/reset_admin_password.py` to repair a lost bootstrap login.
+password. The first administrator is provisioned at bootstrap: set
+`HDC_BOOTSTRAP_ADMIN_PASSWORD` to choose it, or omit it and a strong password
+is generated and printed once at first boot (change it after first login);
+see `scripts/reset_admin_password.py` to repair a lost bootstrap login.
 
 ## Run
 
+You only need to supply the four Supabase values (in `.env` or the
+environment). Everything else is automatic: the signing secret is
+generated once and persisted under `hdc_instance/`, tables are
+created/healed at boot, bucket names and the Auth email domain have
+sane defaults, and the first admin password is generated if not set.
+
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-cp .env.example .env   # then fill in the Supabase values
+cp .env.example .env   # then fill in the four SUPABASE_* values
 
 # development (point SUPABASE_DB_URL at a disposable Supabase branch/project)
-HDC_ENV=dev \
-HDC_SECRET_KEY='<strong-random>' \
-HDC_BOOTSTRAP_ADMIN_USERNAME='admin' \
-HDC_BOOTSTRAP_ADMIN_PASSWORD='<strong-random-password>' \
-SUPABASE_DB_URL='postgresql://...' SUPABASE_URL='https://<project>.supabase.co' \
-SUPABASE_ANON_KEY='...' SUPABASE_SERVICE_ROLE_KEY='...' \
-  .venv/bin/python hdc_erp.py        # 0.0.0.0:$PORT (5000) -> /hdc/login
+.venv/bin/python hdc_erp.py        # 0.0.0.0:$PORT (5000) -> /hdc/login
 
 # production (gunicorn; terminate HTTPS at the reverse proxy;
 # pg_dump/pg_restore must be installed for backup/restore)
-HDC_ENV=prod HDC_SECRET_KEY='...' SUPABASE_DB_URL='postgresql://...' \
-SUPABASE_URL='https://<project>.supabase.co' SUPABASE_ANON_KEY='...' \
-SUPABASE_SERVICE_ROLE_KEY='...' \
+HDC_ENV=prod \
   gunicorn 'wsgi:app' --bind 0.0.0.0:5000 --workers 2
 ```
 
-Production refuses to start without `HDC_SECRET_KEY`, a Supabase Postgres URL,
-or the Auth/Storage API keys, and refuses to create its first admin without
-`HDC_BOOTSTRAP_ADMIN_PASSWORD`.
+Startup refuses to run without a Supabase Postgres URL or the Auth/Storage
+API keys — there is no local fallback. `HDC_SECRET_KEY` remains **required
+to set explicitly** for multi-host deployments (so every host shares one
+signing secret); on a single host it is auto-generated as described above.
 
 Config is environment-driven: `HDC_ENV`, `HDC_SECRET_KEY`,
 `HDC_BOOTSTRAP_ADMIN_USERNAME`, `HDC_BOOTSTRAP_ADMIN_PASSWORD`, `SUPABASE_DB_URL`

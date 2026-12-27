@@ -100,18 +100,33 @@ class UpgradeAndDayCloseTest(IsolatedAppTest):
                         with self.assertRaises(ValueError):lock_cash_day(day,actor='qa',confirm_difference=confirmation,note=reason)
                         self.assertFalse(is_day_locked(day));db.session.rollback()
 
-    def test_production_refuses_missing_secret_or_initial_admin_password(self):
-        # Exercise the real factory: create_test_app would re-prepare the
-        # environment and overwrite the deliberately missing secret.
+    def test_production_autoprovisions_secret_and_first_admin(self):
+        # Operators only supply the Supabase keys: with no HDC_SECRET_KEY
+        # and no bootstrap password, production must still boot — the
+        # secret is generated+persisted and the first admin password is
+        # generated and printed once. Exercise the real factory:
+        # create_test_app would re-prepare the environment and overwrite
+        # the deliberately missing values.
+        import io
+        from contextlib import redirect_stdout
         from qa_support import prepare_test_environment, reset_test_database
         from hdc.app import create_app as create_prod_app
-        for missing in ('HDC_SECRET_KEY','HDC_BOOTSTRAP_ADMIN_PASSWORD'):
-            with self.subTest(missing=missing):
-                folder=Path(self.tmp.name)/missing;folder.mkdir()
-                prepare_test_environment()
-                reset_test_database()
-                config={'HDC_ENV':'prod','HDC_SECRET_KEY':'temporary-qa-secret',
-                        'HDC_BOOTSTRAP_ADMIN_PASSWORD':'Production-QA-Only-123',missing:''}
-                with patch.dict(os.environ,config):
-                    with self.assertRaisesRegex(RuntimeError,missing):
-                        create_prod_app({'HDC_INSTANCE_DIR':str(folder)})
+        folder=Path(self.tmp.name)/'auto-prod';folder.mkdir()
+        prepare_test_environment()
+        reset_test_database()
+        config={'HDC_ENV':'prod','HDC_SECRET_KEY':'','HDC_BOOTSTRAP_ADMIN_PASSWORD':''}
+        out=io.StringIO()
+        with patch.dict(os.environ,config), redirect_stdout(out):
+            prod_app=create_prod_app({'HDC_INSTANCE_DIR':str(folder)})
+        self.assertIn('Generated password:',out.getvalue())
+        secret_path=folder/'.hdc_secret_key'
+        self.assertTrue(secret_path.exists())
+        self.assertGreaterEqual(len(secret_path.read_text().strip()),32)
+        with prod_app.app_context():
+            self.assertEqual(len(prod_app.config['SECRET_KEY']),len(secret_path.read_text().strip()))
+            admin=HDCUser.query.filter_by(username='admin').one()
+            self.assertTrue(admin.supabase_id)
+        # A second boot reuses the persisted secret (stable sessions).
+        with patch.dict(os.environ,config), redirect_stdout(io.StringIO()):
+            again=create_prod_app({'HDC_INSTANCE_DIR':str(folder)})
+        self.assertEqual(again.config['SECRET_KEY'],prod_app.config['SECRET_KEY'])

@@ -4,6 +4,7 @@ See MODULARIZATION_PLAN.md for the module map.
 """
 
 import os
+import secrets
 import threading
 from contextlib import contextmanager
 
@@ -24,6 +25,36 @@ from hdc.services import supabase_auth
 from hdc.services.timekeeping import _migrate_attendance_to_time_entries, _reconcile_all_time_entries_once
 from hdc.utils.format import _is_strong_password
 
+def _generated_admin_password():
+    """Strong random password used only when none is configured."""
+    while True:
+        candidate = 'Hdc1!' + secrets.token_urlsafe(18)
+        ok, _msg = _is_strong_password(candidate)
+        if ok:
+            return candidate
+
+
+def _bootstrap_admin_password(admin_username):
+    """Return (password, generated) for the initial administrator.
+
+    Operators normally only configure the Supabase keys. When
+    ``HDC_BOOTSTRAP_ADMIN_PASSWORD`` is absent, a strong password is
+    generated and printed once so the operator can sign in and change it.
+    """
+    configured = os.environ.get('HDC_BOOTSTRAP_ADMIN_PASSWORD', '').strip()
+    if configured:
+        return configured, False
+    generated = _generated_admin_password()
+    print('=' * 64)
+    print('[HDC ERP] No HDC_BOOTSTRAP_ADMIN_PASSWORD set — generated one.')
+    print(f'  First administrator username: {admin_username}')
+    print(f'  Generated password: {generated}')
+    print('  Save it now, sign in, then change it from the Users page')
+    print('  (or set HDC_BOOTSTRAP_ADMIN_PASSWORD before first boot).')
+    print('=' * 64)
+    return generated, True
+
+
 def _bootstrap_hdc():
     _run_migrations()
     _migrate_attendance_to_time_entries()
@@ -34,12 +65,7 @@ def _bootstrap_hdc():
     if bootstrap_admin is not None and not bootstrap_admin.supabase_id:
         # Existing authorization rows must be linked to a provider identity;
         # local password authentication is not a fallback.
-        migration_pwd = os.environ.get('HDC_BOOTSTRAP_ADMIN_PASSWORD', '').strip()
-        if not migration_pwd:
-            raise RuntimeError(
-                f'Bootstrap admin {admin_username} has no Supabase identity. '
-                'Set HDC_BOOTSTRAP_ADMIN_PASSWORD once to link it, or link '
-                'an existing administrator before starting the app.')
+        migration_pwd, _generated = _bootstrap_admin_password(admin_username)
         try:
             supabase_auth.provision_user(bootstrap_admin, migration_pwd)
             bootstrap_admin.auth_version = int(bootstrap_admin.auth_version or 0) + 1
@@ -49,11 +75,7 @@ def _bootstrap_hdc():
             db.session.rollback()
             raise RuntimeError(f'Could not link bootstrap admin to Supabase Auth: {exc}') from exc
     if bootstrap_admin is None:
-        admin_pwd = os.environ.get('HDC_BOOTSTRAP_ADMIN_PASSWORD', '').strip()
-        if not admin_pwd:
-            raise RuntimeError(
-                'HDC_BOOTSTRAP_ADMIN_PASSWORD must be set explicitly before '
-                'creating the first Supabase Auth administrator.')
+        admin_pwd, _generated = _bootstrap_admin_password(admin_username)
         ok_pwd, pwd_msg = _is_strong_password(admin_pwd)
         if not ok_pwd:
             raise RuntimeError(f'Invalid bootstrap admin password: {pwd_msg}')
