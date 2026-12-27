@@ -59,7 +59,7 @@ REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file_
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
-from hdc.config import load_settings                       # noqa: E402
+from hdc.config import load_settings, supabase_mode          # noqa: E402
 from hdc.services import backups                           # noqa: E402
 from hdc.services.backups import (                         # noqa: E402
     DEFAULT_KEEP_DAILY,
@@ -87,8 +87,27 @@ def human_bytes(value):
 
 
 def resolve(args):
-    """App settings for this run, honouring --instance/--db over the env."""
-    return load_settings(instance_dir=args.instance, db_path=args.db)
+    """App settings for this run, honouring --instance/--db over the env.
+
+    A minimal Flask context is enough for SQLAlchemy's Postgres engine.  It
+    deliberately does not call create_app(), so cron never runs web bootstrap,
+    seeds, templates, or route registration.
+    """
+    settings = load_settings(instance_dir=args.instance, db_path=args.db)
+    if settings.database_uri.startswith('postgresql') or supabase_mode():
+        from flask import Flask
+        from hdc.config import get_flask_config
+        from hdc.extensions import db
+        app = Flask('hdc-backup-cli')
+        app.config.update(get_flask_config(settings))
+        selected_sqlite = settings.database_uri.startswith('sqlite:')
+        app.config['HDC_SUPABASE_MODE'] = not selected_sqlite
+        app.config['HDC_SUPABASE_AUTH_ENABLED'] = False if selected_sqlite else app.config.get('HDC_SUPABASE_AUTH_ENABLED')
+        app.config['HDC_SUPABASE_STORAGE_ENABLED'] = False if selected_sqlite else app.config.get('HDC_SUPABASE_STORAGE_ENABLED')
+        app.extensions['hdc_settings'] = settings
+        db.init_app(app)
+        app.app_context().push()
+    return settings
 
 
 def emit(payload, as_json):
@@ -151,7 +170,7 @@ def cmd_create(args):
         dst = os.path.join(settings.backup_dir, name)
         started = time.time()
         try:
-            backups._create_backup_zip(
+            created = backups._create_backup_zip(
                 dst, settings=settings,
                 include_xlsx=not args.no_xlsx,
                 include_files=not args.no_files,
@@ -163,12 +182,12 @@ def cmd_create(args):
             print(f'Backup FAILED: {exc}', file=sys.stderr)
             return 1
 
-        report = backups._verify_backup_zip(dst)
+        report = backups._verify_backup_zip(created)
         payload = {
             'ok': bool(report['ok']),
             'name': name,
-            'path': dst,
-            'bytes': os.path.getsize(dst),
+            'path': created,
+            'bytes': backups.backup_size(created),
             'seconds': round(time.time() - started, 2),
             'kind': args.kind,
             'tables': report['table_count'],
@@ -236,13 +255,15 @@ def cmd_prune(args, quiet=False):
 def cmd_list(args):
     settings = resolve(args)
     rows = backups._list_backups(settings)
+    location_label = ('Supabase Storage' if backups.supabase_storage.storage_enabled()
+                      else settings.backup_dir)
     if args.json:
         emit([{k: v for k, v in row.items() if k != 'path'} for row in rows], True)
     else:
         if not rows:
-            print(f'No backups in {settings.backup_dir}')
+            print(f'No backups in {location_label}')
         else:
-            print(f'{len(rows)} backup(s) in {settings.backup_dir}\n')
+            print(f'{len(rows)} backup(s) in {location_label}\n')
             print(f"{'name':<52} {'size':>10}  {'taken (PKT)':<20} origin")
             for row in rows:
                 print(f"{row['name'][:51]:<52} {human_bytes(row['size']):>10}  "

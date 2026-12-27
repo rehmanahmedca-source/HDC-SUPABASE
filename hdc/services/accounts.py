@@ -7,7 +7,7 @@ from datetime import datetime
 from uuid import uuid4
 
 from flask import flash, url_for
-from sqlalchemy import and_, case, func, or_, text
+from sqlalchemy import String, and_, case, cast, false, func, or_, text
 
 from hdc.core.flags import _runtime_flag_get, _runtime_flag_set
 from hdc.extensions import db
@@ -118,6 +118,11 @@ def _accounts_reconciliation_findings():
             })
 
     # ---- 2. Duplicate active txns ----
+    # SQLite calls this group_concat; Postgres calls it string_agg and needs
+    # an explicit text cast for integer IDs.
+    id_list = (func.string_agg(cast(AccountTransaction.id, String), ',')
+               if db.engine.dialect.name == 'postgresql'
+               else func.group_concat(AccountTransaction.id))
     dup_q = (db.session.query(
                 AccountTransaction.date,
                 AccountTransaction.type,
@@ -129,7 +134,7 @@ def _accounts_reconciliation_findings():
                 AccountTransaction.party_name,
                 AccountTransaction.reference_id,
                 func.count(AccountTransaction.id).label('cnt'),
-                func.group_concat(AccountTransaction.id).label('ids')
+                id_list.label('ids')
              )
              .filter(AccountTransaction.is_void == False)
              .group_by(
@@ -1643,7 +1648,7 @@ def _accounts_forensic_report(limit=100):
             func.lower(func.coalesce(AccountTransaction.type, '')).in_(scope_required_types)
         )
     else:
-        outgoing_missing_scope_q = outgoing_missing_scope_q.filter(text('1=0'))
+        outgoing_missing_scope_q = outgoing_missing_scope_q.filter(false())
     outgoing_missing_scope = (outgoing_missing_scope_q
                               .order_by(AccountTransaction.id.desc())
                               .limit(limit)

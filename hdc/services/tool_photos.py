@@ -39,14 +39,17 @@ folder, so a deployment can move its checkout without breaking links.
 
 from __future__ import annotations
 
+import io
 import os
 import stat
 
-from flask import current_app, has_app_context, has_request_context, url_for
+from flask import current_app, g, has_app_context, has_request_context, url_for
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from hdc.config import BASE_DIR
 from hdc.extensions import db
+from hdc.services import supabase_storage
+from hdc.services.supabase_client import SupabaseAPIError
 from hdc.utils.dates import _pkt_now_naive
 
 # Folder inside the app's static folder (served as /hdc_static/tool-images/…).
@@ -59,6 +62,30 @@ MAX_TOOL_PHOTO_PX = 640
 MAX_TOOL_PHOTO_PIXELS = 25_000_000          # decompression-bomb guard
 TOOL_PHOTO_QUALITY = 55
 TOOL_PHOTO_STATIC_URL = '/hdc_static/' + TOOL_PHOTO_DIRNAME
+
+
+def _remote_enabled():
+    return supabase_storage.storage_enabled()
+
+
+def _remote_photo_uri(tool):
+    relative = (getattr(tool, 'image_path', None) or '').strip().replace('\\', '/')
+    if not relative:
+        return None
+    return supabase_storage.remote_uri(
+        supabase_storage.bucket('tool_photos'), relative)
+
+
+def _remote_names_from_storage():
+    objects = supabase_storage.list_objects(
+        supabase_storage.bucket('tool_photos'), TOOL_PHOTO_DIRNAME)
+    return {os.path.basename(item['path']) for item in objects}
+
+
+def _invalidate_remote_photo_cache():
+    if has_request_context():
+        g.pop('_hdc_remote_tool_photo_names', None)
+
 
 # File-name prefix for a photo that belongs to one serial piece.  A tool type
 # keeps the plain "<id>.webp" name it has always had, so pictures saved before
@@ -138,6 +165,8 @@ def tool_photo_path(tool, app=None) -> str | None:
     relative = (getattr(tool, 'image_path', None) or '').strip()
     if not relative:
         return None
+    if _remote_enabled():
+        return _remote_photo_uri(tool)
     root = os.path.abspath(_static_folder(app))
     candidate = os.path.abspath(os.path.join(root, relative.replace('\\', '/')))
     if candidate != root and not candidate.startswith(root + os.sep):
@@ -153,6 +182,8 @@ def _photo_stat(tool, app=None):
     (a checkout copied without its uploads) is reported as "no photo", so the
     page offers to add one instead of rendering a broken image.
     """
+    if _remote_enabled():
+        return None
     path = tool_photo_path(tool, app)
     if not path:
         return None
@@ -166,7 +197,12 @@ def _photo_stat(tool, app=None):
 
 
 def tool_has_photo(tool) -> bool:
-    """True when the target points at a photo file that is actually on disk."""
+    """True when the target points at a photo in the active backend."""
+    if _remote_enabled():
+        relative = (getattr(tool, 'image_path', None) or '').strip()
+        if not relative:
+            return False
+        return os.path.basename(relative.replace('\\', '/')) in stored_photo_names()
     return _photo_stat(tool) is not None
 
 
@@ -177,6 +213,12 @@ def stored_photo_names(app=None) -> set:
     ("does this piece have a picture?").  One ``listdir`` answers it for the
     whole page instead of one ``stat`` per row.
     """
+    if _remote_enabled():
+        if has_request_context():
+            if '_hdc_remote_tool_photo_names' not in g:
+                g['_hdc_remote_tool_photo_names'] = _remote_names_from_storage()
+            return set(g['_hdc_remote_tool_photo_names'])
+        return _remote_names_from_storage()
     try:
         return set(os.listdir(tool_photo_dir(app)))
     except OSError:
@@ -220,6 +262,17 @@ def tool_photo_stamp(tool, info=None) -> int:
     is precise enough that two uploads in the same second still differ; the
     row's timestamps cover a photo whose file has been copied around.
     """
+    if _remote_enabled():
+        if not tool_has_photo(tool):
+            info = None
+        else:
+            for value in (getattr(tool, 'updated_at', None), getattr(tool, 'created_at', None)):
+                try:
+                    if value:
+                        return max(1, int(value.timestamp() * 1000000))
+                except (AttributeError, ValueError, OSError, OverflowError):
+                    continue
+            return 1
     if info is None:
         info = _photo_stat(tool)
     if info is not None:
@@ -242,6 +295,17 @@ def tool_photo_url(tool) -> str | None:
     Safe to call outside a request context (receipts, scripts): it falls back
     to the literal static prefix the deployment serves.
     """
+    if _remote_enabled():
+        if not tool_has_photo(tool):
+            return None
+        relative = (tool.image_path or '').strip().replace('\\', '/')
+        try:
+            signed = supabase_storage.signed_url(
+                supabase_storage.bucket('tool_photos'), relative)
+        except SupabaseAPIError:
+            return None
+        separator = '&' if '?' in signed else '?'
+        return f'{signed}{separator}v={tool_photo_stamp(tool)}'
     info = _photo_stat(tool)
     if info is None:
         return None
@@ -294,15 +358,26 @@ def save_photo(target, upload, app=None, commit=False):
             image.thumbnail((MAX_TOOL_PHOTO_PX, MAX_TOOL_PHOTO_PX), Image.Resampling.LANCZOS)
             if image.mode not in ('RGB', 'RGBA'):        # WebP cannot store P/CMYK
                 image = image.convert('RGB')
-            photo_dir = tool_photo_dir(app)
-            os.makedirs(photo_dir, exist_ok=True)
             stored_name = photo_filename_for(target)
-            photo_target = os.path.join(photo_dir, stored_name)
-            image.save(photo_target, format='WEBP',
-                       quality=TOOL_PHOTO_QUALITY, method=6)
+            if _remote_enabled():
+                buffer = io.BytesIO()
+                image.save(buffer, format='WEBP',
+                           quality=TOOL_PHOTO_QUALITY, method=6)
+                supabase_storage.upload(
+                    supabase_storage.bucket('tool_photos'),
+                    f'{TOOL_PHOTO_DIRNAME}/{stored_name}', buffer.getvalue(),
+                    content_type='image/webp', upsert=True,
+                )
+                photo_target = _remote_photo_uri(target) if getattr(target, 'image_path', None) else stored_name
+            else:
+                photo_dir = tool_photo_dir(app)
+                os.makedirs(photo_dir, exist_ok=True)
+                photo_target = os.path.join(photo_dir, stored_name)
+                image.save(photo_target, format='WEBP',
+                           quality=TOOL_PHOTO_QUALITY, method=6)
     except UnidentifiedImageError:
         return False, 'That file is not a readable image — use a JPG or PNG photo.'
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, SupabaseAPIError) as exc:
         message = str(exc).strip()
         return False, (message or 'The photo could not be saved.')
 
@@ -313,9 +388,10 @@ def save_photo(target, upload, app=None, commit=False):
         db.session.commit()
     # Replacing a photo must not leave the previous file behind when it was
     # stored under another name (an upload from before this module existed).
-    if previous and os.path.abspath(previous) != os.path.abspath(
-            tool_photo_path(target, app) or previous):
+    new_location = tool_photo_path(target, app)
+    if previous and previous != (new_location or previous):
         discard_tool_photo(previous)
+    _invalidate_remote_photo_cache()
     return True, f'Photo saved for {photo_target_label(target)}.'
 
 
@@ -333,6 +409,7 @@ def remove_photo(target, app=None, commit=False):
     if commit:
         db.session.commit()
     discard_tool_photo(path)
+    _invalidate_remote_photo_cache()
     return True, f'Photo removed from {photo_target_label(target)}.'
 
 
@@ -358,6 +435,14 @@ def discard_tool_photo(path):
     picture that was never its own.
     """
     if not path:
+        return
+    if supabase_storage.is_remote_uri(path):
+        try:
+            supabase_storage.delete_remote_uri(path)
+        except Exception as exc:
+            if has_app_context():
+                current_app.logger.warning('Could not remove Supabase tool photo: %s', exc)
+        _invalidate_remote_photo_cache()
         return
     try:
         os.remove(path)

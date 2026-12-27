@@ -26,6 +26,8 @@ from hdc.models.materials import Material, SupplierSite
 from hdc.models.projects import Project, Stage, StageDefinition, StageDrawing, StageRateHistory
 from hdc.models.subcontract import Subcontractor
 from hdc.models.workforce import TimeEntry, Worker
+from hdc.services import supabase_storage
+from hdc.services.drawings import drawing_path, drawing_signed_url, remove_drawing, save_drawing
 from hdc.services.accounts import _ACCOUNT_COMPANY_TYPES, _accounts_post_owner_receipt, _accounts_set_void_by_source
 from .stages import drawing_return_url
 from hdc.services.aggregation import _apply_aggregated_project_costs, _apply_aggregated_stage_costs, _running_projects_receivable_rows
@@ -118,8 +120,7 @@ def register(app):
                     continue
                 original = secure_filename(f.filename or 'drawing.pdf') or 'drawing.pdf'
                 stored = f"{uuid4().hex}.pdf"
-                path = os.path.join(get_runtime_settings().stage_drawings_dir, stored)
-                f.save(path)
+                save_drawing(f, stored)
                 db.session.add(StageDrawing(
                     stage_id=s.id,
                     original_name=original,
@@ -137,7 +138,14 @@ def register(app):
         @login_required
         def hdc_stage_drawing_view(did):
             d = StageDrawing.query.get_or_404(did)
-            path = os.path.join(get_runtime_settings().stage_drawings_dir, d.stored_name or '')
+            if supabase_storage.storage_enabled():
+                try:
+                    return redirect(drawing_signed_url(d.stored_name))
+                except Exception as ex:
+                    current_app.logger.warning('Could not sign stage drawing: %s', ex)
+                    flash('Drawing file is not available in Supabase Storage.', 'danger')
+                    return redirect(drawing_return_url(d))
+            path = drawing_path(d.stored_name)
             if not os.path.exists(path):
                 flash('Drawing file not found on disk.', 'danger')
                 return redirect(drawing_return_url(d))
@@ -149,12 +157,11 @@ def register(app):
         def hdc_stage_drawing_delete(did):
             d = StageDrawing.query.get_or_404(did)
             destination = drawing_return_url(d)
-            path = os.path.join(get_runtime_settings().stage_drawings_dir, d.stored_name or '')
+            stored_name = d.stored_name
             db.session.delete(d)
             db.session.commit()
             try:
-                if os.path.exists(path):
-                    os.remove(path)
+                remove_drawing(stored_name)
             except Exception as ex:
                 current_app.logger.warning('Could not remove stage drawing file: %s', ex)
             flash('Drawing deleted.', 'success')
@@ -170,18 +177,16 @@ def register(app):
             if not _is_pdf_upload(f):
                 flash('Please upload a valid PDF file.', 'warning')
                 return redirect(destination)
-            old_path = os.path.join(get_runtime_settings().stage_drawings_dir, d.stored_name or '')
+            old_stored = d.stored_name
             new_original = secure_filename(f.filename or 'drawing.pdf') or 'drawing.pdf'
             new_stored = f"{uuid4().hex}.pdf"
-            new_path = os.path.join(get_runtime_settings().stage_drawings_dir, new_stored)
-            f.save(new_path)
+            save_drawing(f, new_stored)
             d.original_name = new_original
             d.stored_name = new_stored
             d.updated_at = _pkt_now_naive()
             db.session.commit()
             try:
-                if os.path.exists(old_path):
-                    os.remove(old_path)
+                remove_drawing(old_stored)
             except Exception as ex:
                 current_app.logger.warning('Could not remove replaced stage drawing file: %s', ex)
             flash('Drawing replaced successfully.', 'success')

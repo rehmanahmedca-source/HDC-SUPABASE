@@ -1,0 +1,241 @@
+"""PostgreSQL/Supabase schema healing and portable legacy backfills.
+
+SQLite's migration module predates the modular app and contains table rebuilds
+and PRAGMA statements.  Those statements must never be sent to Supabase.  On a
+Postgres engine we instead use SQLAlchemy's PostgreSQL DDL compiler for model
+tables/columns/indexes and a small set of explicitly portable backfills.
+"""
+
+from __future__ import annotations
+
+import logging
+
+from sqlalchemy import ForeignKeyConstraint, inspect as sa_inspect, text
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.schema import CreateColumn, CreateIndex
+
+from hdc.extensions import db
+
+log = logging.getLogger(__name__)
+
+
+def is_postgres():
+    return db.engine.dialect.name == 'postgresql'
+
+
+def quote_identifier(value):
+    return '"' + str(value).replace('"', '""') + '"'
+
+
+def drop_foreign_keys(connection, tables=None):
+    """Drop public FK constraints in the current transaction.
+
+    ``tables`` optionally limits the operation to constraints touching those
+    tables.  The returned definitions can be passed to
+    :func:`restore_foreign_keys`; PostgreSQL rolls the DDL back if the caller
+    raises before committing.
+    """
+    selected = set(tables) if tables is not None else None
+    rows = connection.execute(text("""
+        SELECT constraint_row.conname, child.relname AS table_name,
+               parent.relname AS parent_table,
+               pg_get_constraintdef(constraint_row.oid) AS definition
+        FROM pg_constraint AS constraint_row
+        JOIN pg_class AS child ON child.oid = constraint_row.conrelid
+        JOIN pg_class AS parent ON parent.oid = constraint_row.confrelid
+        JOIN pg_namespace AS namespace ON namespace.oid = child.relnamespace
+        WHERE constraint_row.contype = 'f' AND namespace.nspname = 'public'
+        ORDER BY constraint_row.oid
+    """)).fetchall()
+    dropped = []
+    for name, table_name, parent_table, definition in rows:
+        if selected is not None and table_name not in selected and parent_table not in selected:
+            continue
+        connection.execute(text(
+            f'ALTER TABLE {quote_identifier(table_name)} DROP CONSTRAINT {quote_identifier(name)}'))
+        dropped.append((name, table_name, definition))
+    return dropped
+
+
+def restore_foreign_keys(connection, dropped):
+    """Recreate constraints returned by :func:`drop_foreign_keys`."""
+    for name, table_name, definition in dropped:
+        connection.execute(text(
+            f'ALTER TABLE {quote_identifier(table_name)} '
+            f'ADD CONSTRAINT {quote_identifier(name)} {definition}'))
+
+
+def _pg_dialect():
+    return postgresql.dialect()
+
+
+def _create_column_sql(column):
+    return str(CreateColumn(column).compile(dialect=_pg_dialect())).strip()
+
+
+def _existing_columns(inspector, table_name):
+    return {column['name'] for column in inspector.get_columns(table_name)}
+
+
+def _ensure_model_columns(connection, inspector):
+    """Add columns missing from a pre-existing Postgres table.
+
+    Fresh databases are already complete through ``create_all``.  This path is
+    for databases created by an older HDC release.  New constraints are left to
+    the generated SQL migration when a table rebuild is required; additive
+    columns and their foreign-key references are handled here.
+    """
+    for table in db.metadata.tables.values():
+        if not inspector.has_table(table.name):
+            table.create(connection, checkfirst=True)
+            inspector = sa_inspect(connection)
+            continue
+        existing = _existing_columns(inspector, table.name)
+        for column in table.columns:
+            if column.name in existing:
+                continue
+            ddl = _create_column_sql(column)
+            statement = (
+                f'ALTER TABLE {quote_identifier(table.name)} '
+                f'ADD COLUMN IF NOT EXISTS {ddl}'
+            )
+            try:
+                connection.execute(text(statement))
+                connection.commit()
+                existing.add(column.name)
+            except Exception as exc:  # pragma: no cover - depends on legacy data
+                connection.rollback()
+                # A non-null column without a server default cannot be added to
+                # a populated table.  Leave it nullable and report the exact
+                # remediation instead of silently damaging existing rows.
+                log.warning('Could not add %s.%s automatically: %s',
+                            table.name, column.name, exc)
+
+
+def _ensure_model_indexes(connection):
+    """Create ORM indexes that are absent on an upgraded Postgres database."""
+    for table in db.metadata.tables.values():
+        if not sa_inspect(connection).has_table(table.name):
+            continue
+        for index in table.indexes:
+            if not index.name:
+                continue
+            try:
+                ddl = str(CreateIndex(index, if_not_exists=True).compile(
+                    dialect=_pg_dialect()))
+                connection.execute(text(ddl))
+                connection.commit()
+            except Exception as exc:  # pragma: no cover - legacy/index variants
+                connection.rollback()
+                log.debug('Index %s was not created: %s', index.name, exc)
+
+
+# These indexes existed only in the old raw SQLite migration.  The catalog is
+# generated from the legacy SQLite schema and translated to Postgres syntax;
+# keep it in sync when a legacy migration adds another index.
+from hdc.core.legacy_indexes import LEGACY_POSTGRES_INDEX_STATEMENTS
+
+POSTGRES_INDEX_STATEMENTS = LEGACY_POSTGRES_INDEX_STATEMENTS
+
+
+# Portable equivalents of the old SQLite datetime()/printf() backfills.  They
+# are intentionally best-effort: a legacy database may not have every optional
+# column, and the ORM's current schema remains the source of truth.
+POSTGRES_BACKFILL_STATEMENTS = (
+    "UPDATE hdc_owner_payment SET activity_at = COALESCE(activity_at, created_at, CAST(date AS timestamp) + INTERVAL '12 hours')",
+    "UPDATE hdc_subcontract_payment SET activity_at = COALESCE(activity_at, created_at, CAST(date AS timestamp) + INTERVAL '12 hours')",
+    "UPDATE hdc_subcontract_payment SET entry_type = COALESCE(NULLIF(entry_type, ''), 'payment')",
+    "UPDATE hdc_labour_ledger SET activity_at = COALESCE(activity_at, created_at, CAST(date AS timestamp) + INTERVAL '12 hours')",
+    "UPDATE hdc_expense SET activity_at = COALESCE(activity_at, created_at, CAST(date AS timestamp) + INTERVAL '12 hours')",
+    "UPDATE hdc_purchase SET activity_at = COALESCE(activity_at, created_at, CAST(date AS timestamp) + INTERVAL '12 hours')",
+    "UPDATE hdc_purchase SET entry_type = COALESCE(NULLIF(entry_type, ''), 'purchase')",
+    "UPDATE hdc_material_usage SET activity_at = COALESCE(activity_at, created_at, CAST(used_at AS timestamp) + INTERVAL '12 hours')",
+    "UPDATE hdc_attendance SET activity_at = COALESCE(activity_at, created_at, CAST(date AS timestamp) + INTERVAL '12 hours')",
+    "UPDATE hdc_time_entry SET activity_at = COALESCE(activity_at, check_in, created_at)",
+    "UPDATE hdc_time_entry SET is_void = COALESCE(is_void, FALSE)",
+    "UPDATE hdc_labour_ledger SET is_void = COALESCE(is_void, FALSE)",
+    "UPDATE hdc_subcontractor SET work_done_percentage = COALESCE(work_done_percentage, 0)",
+    "UPDATE hdc_subcontractor SET subcontractor_code = COALESCE(NULLIF(subcontractor_code, ''), 'SUB-' || LPAD(id::text, 4, '0'))",
+    "UPDATE hdc_stage SET execution_mode = COALESCE(NULLIF(execution_mode, ''), 'company')",
+    "UPDATE hdc_subcontract_attendance SET activity_at = COALESCE(activity_at, created_at, CAST(date AS timestamp) + INTERVAL '12 hours')",
+    "UPDATE hdc_subcontract_labour_attendance SET activity_at = COALESCE(activity_at, created_at, CAST(date AS timestamp) + INTERVAL '12 hours')",
+    "UPDATE hdc_subcontract_labour_attendance SET updated_at = COALESCE(updated_at, activity_at, created_at, CAST(date AS timestamp) + INTERVAL '12 hours')",
+    "UPDATE hdc_subcontract_labour_attendance SET total_labour_paid = COALESCE(total_labour_paid, 0)",
+    "UPDATE hdc_subcontract_labour_attendance SET wage_rate = COALESCE(wage_rate, 0)",
+    "UPDATE hdc_subcontract_labour_attendance SET labour_count = COALESCE(labour_count, 0)",
+    "UPDATE hdc_subcontract_labour_attendance SET attendance_status = COALESCE(NULLIF(attendance_status, ''), CASE WHEN COALESCE(labour_count, 0) > 0 THEN 'Present' ELSE 'Absent' END)",
+    "UPDATE hdc_subcontract_labour_attendance SET working_hours = COALESCE(working_hours, 0)",
+    "UPDATE hdc_subcontract_labour_attendance SET overtime_hours = COALESCE(overtime_hours, 0)",
+    "UPDATE hdc_subcontract_labour_payment SET activity_at = COALESCE(activity_at, created_at, CAST(date AS timestamp) + INTERVAL '12 hours')",
+    "UPDATE hdc_tool_rental_payment SET is_void = COALESCE(is_void, FALSE)",
+    "UPDATE hdc_tool_rental SET total_discount = COALESCE(total_discount, 0)",
+    "UPDATE hdc_tool_rental_payment SET discount = COALESCE(discount, 0)",
+)
+
+
+def _run_best_effort(connection, statements, label):
+    for statement in statements:
+        try:
+            connection.execute(text(statement))
+            connection.commit()
+        except Exception as exc:  # pragma: no cover - depends on legacy schema
+            connection.rollback()
+            log.debug('%s skipped (%s): %s', label, statement.split()[2] if len(statement.split()) > 2 else statement, exc)
+
+
+def ensure_postgres_schema():
+    """Create/heal the complete ORM schema on a PostgreSQL engine."""
+    if not is_postgres():
+        return
+    # Importing hdc.models ensures every domain table is in metadata, including
+    # tables that are only used by a route and not by bootstrap directly.
+    import hdc.models  # noqa: F401
+    # SQLAlchemy's use_alter emits FK constraints after all tables exist.  This
+    # is essential for the intentional project/stage/subcontractor cycles.  Restore
+    # the flags afterwards so a second SQLite app in the same process is unaffected.
+    foreign_keys = [fk for table in db.metadata.tables.values() for fk in table.foreign_keys]
+    constraints = [constraint for table in db.metadata.tables.values()
+                   for constraint in table.constraints
+                   if isinstance(constraint, ForeignKeyConstraint)]
+    previous = ([(fk, fk.use_alter) for fk in foreign_keys]
+                + [(constraint, constraint.use_alter) for constraint in constraints])
+    try:
+        for fk in foreign_keys:
+            fk.use_alter = True
+        for constraint in constraints:
+            constraint.use_alter = True
+        db.metadata.create_all(db.engine, checkfirst=True)
+    finally:
+        for item, value in previous:
+            item.use_alter = value
+    with db.engine.connect() as connection:
+        _ensure_model_columns(connection, sa_inspect(connection))
+        _ensure_model_indexes(connection)
+        _run_best_effort(connection, POSTGRES_INDEX_STATEMENTS, 'Postgres index')
+        _run_best_effort(connection, POSTGRES_BACKFILL_STATEMENTS, 'Postgres backfill')
+    # The runtime flag table is not represented by an older raw DDL script on
+    # some installations; create it explicitly as well.
+    from hdc.models.core import RuntimeFlag
+    RuntimeFlag.__table__.create(db.engine, checkfirst=True)
+
+
+def ensure_additive_column(table_name, column_name):
+    """Postgres counterpart used by legacy service-level schema hooks."""
+    if not is_postgres():
+        return False
+    table = db.metadata.tables.get(table_name)
+    if table is None or column_name not in table.c:
+        return False
+    column = table.c[column_name]
+    with db.engine.connect() as connection:
+        if column_name in _existing_columns(sa_inspect(connection), table_name):
+            return False
+        try:
+            connection.execute(text(
+                f'ALTER TABLE {quote_identifier(table_name)} '
+                f'ADD COLUMN IF NOT EXISTS {_create_column_sql(column)}'))
+            connection.commit()
+            return True
+        except Exception:
+            connection.rollback()
+            return False

@@ -46,6 +46,11 @@ class Supplier(db.Model):
     id         = db.Column(db.Integer, primary_key=True)
     name       = db.Column(db.String(120), nullable=False)
     phone      = db.Column(db.String(30))
+    # Legacy supplier registers persist these optional contact fields.  They
+    # were present in the raw additive schema but missing from the ORM, which
+    # silently discarded the address form and omitted them from migrations.
+    address    = db.Column(db.String(250), nullable=True)
+    email      = db.Column(db.String(120), nullable=True)
     status     = db.Column(db.String(20), default='active')
     is_void    = db.Column(db.Boolean, default=False)
     created_at = db.Column(db.DateTime, default=_pkt_now_naive)

@@ -2947,25 +2947,45 @@ def restore_tool_rental(rental_id, actor_id=None, commit=True):
     for item in rental.items:
         qty = _round2(max(0.0, _round2(item.qty_rented) - _round2(item.qty_returned)))
         needed[item.tool_id] = _round2(needed.get(item.tool_id, 0) + qty)
-    conn = db.session.connection()
     for tool_id, qty in needed.items():
         if qty <= EPS:
             continue
         tool = db.session.get(Tool, tool_id, populate_existing=True)
         if not tool or tool.is_void or (tool.status or '').lower() != 'active':
             return False, 'Cannot reinstate: a tool is archived or unavailable.', None
-        out = conn.exec_driver_sql(
-            'SELECT COALESCE(SUM(qty_pending), 0) FROM hdc_tool_rental_item WHERE tool_id = ?',
-            (tool_id,)).scalar() or 0
-        serials = conn.exec_driver_sql(
-            "SELECT COUNT(*), COALESCE(SUM(CASE WHEN is_in_store = 1 AND current_rental_id IS NULL "
-            "AND COALESCE(status, '') != 'maintenance' AND COALESCE(condition, '') != 'maintenance' "
-            "THEN 1 ELSE 0 END), 0), COALESCE(SUM(CASE WHEN is_in_store = 1 AND "
-            "(status = 'maintenance' OR condition = 'maintenance') THEN 1 ELSE 0 END), 0) "
-            "FROM hdc_tool_serial WHERE tool_id = ? AND COALESCE(is_scrapped, 0) = 0 "
-            "AND COALESCE(status, '') != 'scrapped'", (tool_id,)).one()
-        available = max(0.0, float(tool.total_quantity or 0) - float(out) - int(serials[2]))
-        if qty > available + EPS or (serials[0] and int(round(qty)) > serials[1]):
+        # These aggregates are integrity checks, not user-facing reads. Hidden
+        # rentals and serials must still reserve stock; a scoped ORM query would
+        # make a restricted user's restore incorrectly report available stock.
+        out = integrity_query(
+            db.session.query(func.coalesce(func.sum(ToolRentalItem.qty_pending), 0))
+            .filter(ToolRentalItem.tool_id == tool_id)
+        ).scalar() or 0
+        serial_scope = (
+            ToolSerial.tool_id == tool_id,
+            func.coalesce(ToolSerial.is_scrapped, False) == False,  # noqa: E712
+            func.coalesce(ToolSerial.status, '') != 'scrapped',
+        )
+        serial_total = integrity_query(
+            db.session.query(func.count(ToolSerial.id)).filter(*serial_scope)
+        ).scalar() or 0
+        serial_available = integrity_query(
+            db.session.query(func.count(ToolSerial.id)).filter(
+                *serial_scope,
+                ToolSerial.is_in_store == True,  # noqa: E712
+                ToolSerial.current_rental_id.is_(None),
+                func.coalesce(ToolSerial.status, '') != 'maintenance',
+                func.coalesce(ToolSerial.condition, '') != 'maintenance',
+            )
+        ).scalar() or 0
+        serial_maintenance = integrity_query(
+            db.session.query(func.count(ToolSerial.id)).filter(
+                *serial_scope,
+                ToolSerial.is_in_store == True,  # noqa: E712
+                or_(ToolSerial.status == 'maintenance', ToolSerial.condition == 'maintenance'),
+            )
+        ).scalar() or 0
+        available = max(0.0, float(tool.total_quantity or 0) - float(out) - serial_maintenance)
+        if qty > available + EPS or (serial_total and int(round(qty)) > serial_available):
             return False, f'Cannot reinstate {rental.rental_code}: insufficient available stock for {tool.name}.', None
 
     rental.is_void = False

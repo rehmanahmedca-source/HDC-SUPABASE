@@ -713,7 +713,7 @@ def _require_financial_links(user, obj, state):
             else:
                 scope = model.account_id.in_(account_ids)
             require_complete_grant(user, model, db.session.query(model.id).filter(
-                scope, func.date(getattr(model, date_column)) <= day.isoformat()))
+                scope, sql_date(getattr(model, date_column)) <= day))
     if table in ('hdc_loan', 'hdc_loan_movement'):
 
         model = models['hdc_loan_movement']

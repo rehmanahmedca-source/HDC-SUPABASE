@@ -14,7 +14,13 @@ class HDCUser(UserMixin, db.Model):
     __tablename__ = 'hdc_user'
     id            = db.Column(db.Integer, primary_key=True)
     username      = db.Column(db.String(80), unique=True, nullable=False)
-    password_hash = db.Column(db.String(200), nullable=False)
+    # Nullable because Supabase Auth owns passwords in full BaaS mode.  SQLite
+    # local mode continues to populate this one-way hash.
+    password_hash = db.Column(db.String(200), nullable=True)
+    # Supabase Auth identity (GoTrue UUID) and its login email.  These columns
+    # link the identity provider to the local authorization/permission row.
+    supabase_id = db.Column(db.String(36), unique=True, nullable=True)
+    auth_email = db.Column(db.String(255), unique=True, nullable=True)
     # Encrypted, administrator-viewable copy of the password (Fernet token; see
     # hdc.services.password_vault). Login never reads it - it authenticates
     # against password_hash only. NULL for passwords set before this column
