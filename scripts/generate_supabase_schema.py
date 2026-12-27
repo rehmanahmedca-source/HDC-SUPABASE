@@ -121,7 +121,7 @@ def main():
                 f"    WHERE conrelid = {sql_literal('public.' + table.name)}::regclass",
                 f"      AND conname = {sql_literal(constraint.name)}",
                 '  ) THEN',
-                f'    {alter}',
+                f'    {alter};',
                 '  END IF;',
                 'END;',
                 '$hdc$;',

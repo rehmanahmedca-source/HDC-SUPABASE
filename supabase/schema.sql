@@ -1798,7 +1798,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_account_reconciliation'::regclass
       AND conname = 'fk_hdc_account_reconciliation_account_id_hdc_account'
   ) THEN
-    ALTER TABLE hdc_account_reconciliation ADD CONSTRAINT fk_hdc_account_reconciliation_account_id_hdc_account FOREIGN KEY(account_id) REFERENCES hdc_account (id)
+    ALTER TABLE hdc_account_reconciliation ADD CONSTRAINT fk_hdc_account_reconciliation_account_id_hdc_account FOREIGN KEY(account_id) REFERENCES hdc_account (id);
   END IF;
 END;
 $hdc$;
@@ -1810,7 +1810,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_account_reconciliation'::regclass
       AND conname = 'fk_hdc_account_reconciliation_previous_reconciliation_i'
   ) THEN
-    ALTER TABLE hdc_account_reconciliation ADD CONSTRAINT fk_hdc_account_reconciliation_previous_reconciliation_i FOREIGN KEY(previous_reconciliation_id) REFERENCES hdc_account_reconciliation (id)
+    ALTER TABLE hdc_account_reconciliation ADD CONSTRAINT fk_hdc_account_reconciliation_previous_reconciliation_i FOREIGN KEY(previous_reconciliation_id) REFERENCES hdc_account_reconciliation (id);
   END IF;
 END;
 $hdc$;
@@ -1822,7 +1822,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_account_txn'::regclass
       AND conname = 'fk_hdc_account_txn_executed_by_account_id_hdc_account'
   ) THEN
-    ALTER TABLE hdc_account_txn ADD CONSTRAINT fk_hdc_account_txn_executed_by_account_id_hdc_account FOREIGN KEY(executed_by_account_id) REFERENCES hdc_account (id)
+    ALTER TABLE hdc_account_txn ADD CONSTRAINT fk_hdc_account_txn_executed_by_account_id_hdc_account FOREIGN KEY(executed_by_account_id) REFERENCES hdc_account (id);
   END IF;
 END;
 $hdc$;
@@ -1834,7 +1834,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_account_txn'::regclass
       AND conname = 'fk_hdc_account_txn_from_account_id_hdc_account'
   ) THEN
-    ALTER TABLE hdc_account_txn ADD CONSTRAINT fk_hdc_account_txn_from_account_id_hdc_account FOREIGN KEY(from_account_id) REFERENCES hdc_account (id)
+    ALTER TABLE hdc_account_txn ADD CONSTRAINT fk_hdc_account_txn_from_account_id_hdc_account FOREIGN KEY(from_account_id) REFERENCES hdc_account (id);
   END IF;
 END;
 $hdc$;
@@ -1846,7 +1846,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_account_txn'::regclass
       AND conname = 'fk_hdc_account_txn_project_id_hdc_project'
   ) THEN
-    ALTER TABLE hdc_account_txn ADD CONSTRAINT fk_hdc_account_txn_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id)
+    ALTER TABLE hdc_account_txn ADD CONSTRAINT fk_hdc_account_txn_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id);
   END IF;
 END;
 $hdc$;
@@ -1858,7 +1858,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_account_txn'::regclass
       AND conname = 'fk_hdc_account_txn_reconciliation_id_hdc_account_reconc'
   ) THEN
-    ALTER TABLE hdc_account_txn ADD CONSTRAINT fk_hdc_account_txn_reconciliation_id_hdc_account_reconc FOREIGN KEY(reconciliation_id) REFERENCES hdc_account_reconciliation (id)
+    ALTER TABLE hdc_account_txn ADD CONSTRAINT fk_hdc_account_txn_reconciliation_id_hdc_account_reconc FOREIGN KEY(reconciliation_id) REFERENCES hdc_account_reconciliation (id);
   END IF;
 END;
 $hdc$;
@@ -1870,7 +1870,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_account_txn'::regclass
       AND conname = 'fk_hdc_account_txn_reversal_of_txn_id_hdc_account_txn'
   ) THEN
-    ALTER TABLE hdc_account_txn ADD CONSTRAINT fk_hdc_account_txn_reversal_of_txn_id_hdc_account_txn FOREIGN KEY(reversal_of_txn_id) REFERENCES hdc_account_txn (id)
+    ALTER TABLE hdc_account_txn ADD CONSTRAINT fk_hdc_account_txn_reversal_of_txn_id_hdc_account_txn FOREIGN KEY(reversal_of_txn_id) REFERENCES hdc_account_txn (id);
   END IF;
 END;
 $hdc$;
@@ -1882,7 +1882,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_account_txn'::regclass
       AND conname = 'fk_hdc_account_txn_reversed_by_txn_id_hdc_account_txn'
   ) THEN
-    ALTER TABLE hdc_account_txn ADD CONSTRAINT fk_hdc_account_txn_reversed_by_txn_id_hdc_account_txn FOREIGN KEY(reversed_by_txn_id) REFERENCES hdc_account_txn (id)
+    ALTER TABLE hdc_account_txn ADD CONSTRAINT fk_hdc_account_txn_reversed_by_txn_id_hdc_account_txn FOREIGN KEY(reversed_by_txn_id) REFERENCES hdc_account_txn (id);
   END IF;
 END;
 $hdc$;
@@ -1894,7 +1894,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_account_txn'::regclass
       AND conname = 'fk_hdc_account_txn_stage_id_hdc_stage'
   ) THEN
-    ALTER TABLE hdc_account_txn ADD CONSTRAINT fk_hdc_account_txn_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id)
+    ALTER TABLE hdc_account_txn ADD CONSTRAINT fk_hdc_account_txn_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id);
   END IF;
 END;
 $hdc$;
@@ -1906,7 +1906,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_account_txn'::regclass
       AND conname = 'fk_hdc_account_txn_to_account_id_hdc_account'
   ) THEN
-    ALTER TABLE hdc_account_txn ADD CONSTRAINT fk_hdc_account_txn_to_account_id_hdc_account FOREIGN KEY(to_account_id) REFERENCES hdc_account (id)
+    ALTER TABLE hdc_account_txn ADD CONSTRAINT fk_hdc_account_txn_to_account_id_hdc_account FOREIGN KEY(to_account_id) REFERENCES hdc_account (id);
   END IF;
 END;
 $hdc$;
@@ -1918,7 +1918,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_activity_log'::regclass
       AND conname = 'fk_hdc_activity_log_user_id_hdc_user'
   ) THEN
-    ALTER TABLE hdc_activity_log ADD CONSTRAINT fk_hdc_activity_log_user_id_hdc_user FOREIGN KEY(user_id) REFERENCES hdc_user (id)
+    ALTER TABLE hdc_activity_log ADD CONSTRAINT fk_hdc_activity_log_user_id_hdc_user FOREIGN KEY(user_id) REFERENCES hdc_user (id);
   END IF;
 END;
 $hdc$;
@@ -1930,7 +1930,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_alert'::regclass
       AND conname = 'fk_hdc_alert_project_id_hdc_project'
   ) THEN
-    ALTER TABLE hdc_alert ADD CONSTRAINT fk_hdc_alert_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id)
+    ALTER TABLE hdc_alert ADD CONSTRAINT fk_hdc_alert_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id);
   END IF;
 END;
 $hdc$;
@@ -1942,7 +1942,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_alert'::regclass
       AND conname = 'fk_hdc_alert_stage_id_hdc_stage'
   ) THEN
-    ALTER TABLE hdc_alert ADD CONSTRAINT fk_hdc_alert_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id)
+    ALTER TABLE hdc_alert ADD CONSTRAINT fk_hdc_alert_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id);
   END IF;
 END;
 $hdc$;
@@ -1954,7 +1954,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_attendance'::regclass
       AND conname = 'fk_hdc_attendance_project_id_hdc_project'
   ) THEN
-    ALTER TABLE hdc_attendance ADD CONSTRAINT fk_hdc_attendance_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id)
+    ALTER TABLE hdc_attendance ADD CONSTRAINT fk_hdc_attendance_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id);
   END IF;
 END;
 $hdc$;
@@ -1966,7 +1966,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_attendance'::regclass
       AND conname = 'fk_hdc_attendance_stage_id_hdc_stage'
   ) THEN
-    ALTER TABLE hdc_attendance ADD CONSTRAINT fk_hdc_attendance_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id)
+    ALTER TABLE hdc_attendance ADD CONSTRAINT fk_hdc_attendance_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id);
   END IF;
 END;
 $hdc$;
@@ -1978,7 +1978,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_attendance'::regclass
       AND conname = 'fk_hdc_attendance_worker_id_hdc_worker'
   ) THEN
-    ALTER TABLE hdc_attendance ADD CONSTRAINT fk_hdc_attendance_worker_id_hdc_worker FOREIGN KEY(worker_id) REFERENCES hdc_worker (id)
+    ALTER TABLE hdc_attendance ADD CONSTRAINT fk_hdc_attendance_worker_id_hdc_worker FOREIGN KEY(worker_id) REFERENCES hdc_worker (id);
   END IF;
 END;
 $hdc$;
@@ -1990,7 +1990,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_attendance_day'::regclass
       AND conname = 'fk_hdc_attendance_day_worker_id_hdc_worker'
   ) THEN
-    ALTER TABLE hdc_attendance_day ADD CONSTRAINT fk_hdc_attendance_day_worker_id_hdc_worker FOREIGN KEY(worker_id) REFERENCES hdc_worker (id)
+    ALTER TABLE hdc_attendance_day ADD CONSTRAINT fk_hdc_attendance_day_worker_id_hdc_worker FOREIGN KEY(worker_id) REFERENCES hdc_worker (id);
   END IF;
 END;
 $hdc$;
@@ -2002,7 +2002,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_attendance_mark'::regclass
       AND conname = 'fk_hdc_attendance_mark_worker_id_hdc_worker'
   ) THEN
-    ALTER TABLE hdc_attendance_mark ADD CONSTRAINT fk_hdc_attendance_mark_worker_id_hdc_worker FOREIGN KEY(worker_id) REFERENCES hdc_worker (id)
+    ALTER TABLE hdc_attendance_mark ADD CONSTRAINT fk_hdc_attendance_mark_worker_id_hdc_worker FOREIGN KEY(worker_id) REFERENCES hdc_worker (id);
   END IF;
 END;
 $hdc$;
@@ -2014,7 +2014,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_cash_day_position'::regclass
       AND conname = 'fk_hdc_cash_day_position_account_id_hdc_account'
   ) THEN
-    ALTER TABLE hdc_cash_day_position ADD CONSTRAINT fk_hdc_cash_day_position_account_id_hdc_account FOREIGN KEY(account_id) REFERENCES hdc_account (id)
+    ALTER TABLE hdc_cash_day_position ADD CONSTRAINT fk_hdc_cash_day_position_account_id_hdc_account FOREIGN KEY(account_id) REFERENCES hdc_account (id);
   END IF;
 END;
 $hdc$;
@@ -2026,7 +2026,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_cash_flow_entry'::regclass
       AND conname = 'fk_hdc_cash_flow_entry_account_id_hdc_account'
   ) THEN
-    ALTER TABLE hdc_cash_flow_entry ADD CONSTRAINT fk_hdc_cash_flow_entry_account_id_hdc_account FOREIGN KEY(account_id) REFERENCES hdc_account (id)
+    ALTER TABLE hdc_cash_flow_entry ADD CONSTRAINT fk_hdc_cash_flow_entry_account_id_hdc_account FOREIGN KEY(account_id) REFERENCES hdc_account (id);
   END IF;
 END;
 $hdc$;
@@ -2038,7 +2038,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_cash_flow_entry'::regclass
       AND conname = 'fk_hdc_cash_flow_entry_account_tx_id_hdc_account_txn'
   ) THEN
-    ALTER TABLE hdc_cash_flow_entry ADD CONSTRAINT fk_hdc_cash_flow_entry_account_tx_id_hdc_account_txn FOREIGN KEY(account_tx_id) REFERENCES hdc_account_txn (id)
+    ALTER TABLE hdc_cash_flow_entry ADD CONSTRAINT fk_hdc_cash_flow_entry_account_tx_id_hdc_account_txn FOREIGN KEY(account_tx_id) REFERENCES hdc_account_txn (id);
   END IF;
 END;
 $hdc$;
@@ -2050,7 +2050,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_cash_flow_entry'::regclass
       AND conname = 'fk_hdc_cash_flow_entry_amends_entry_id_hdc_cash_flow_en'
   ) THEN
-    ALTER TABLE hdc_cash_flow_entry ADD CONSTRAINT fk_hdc_cash_flow_entry_amends_entry_id_hdc_cash_flow_en FOREIGN KEY(amends_entry_id) REFERENCES hdc_cash_flow_entry (id)
+    ALTER TABLE hdc_cash_flow_entry ADD CONSTRAINT fk_hdc_cash_flow_entry_amends_entry_id_hdc_cash_flow_en FOREIGN KEY(amends_entry_id) REFERENCES hdc_cash_flow_entry (id);
   END IF;
 END;
 $hdc$;
@@ -2062,7 +2062,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_cash_flow_entry'::regclass
       AND conname = 'fk_hdc_cash_flow_entry_category_id_hdc_cash_flow_catego'
   ) THEN
-    ALTER TABLE hdc_cash_flow_entry ADD CONSTRAINT fk_hdc_cash_flow_entry_category_id_hdc_cash_flow_catego FOREIGN KEY(category_id) REFERENCES hdc_cash_flow_category (id)
+    ALTER TABLE hdc_cash_flow_entry ADD CONSTRAINT fk_hdc_cash_flow_entry_category_id_hdc_cash_flow_catego FOREIGN KEY(category_id) REFERENCES hdc_cash_flow_category (id);
   END IF;
 END;
 $hdc$;
@@ -2074,7 +2074,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_cash_flow_entry'::regclass
       AND conname = 'fk_hdc_cash_flow_entry_destination_account_id_hdc_accou'
   ) THEN
-    ALTER TABLE hdc_cash_flow_entry ADD CONSTRAINT fk_hdc_cash_flow_entry_destination_account_id_hdc_accou FOREIGN KEY(destination_account_id) REFERENCES hdc_account (id)
+    ALTER TABLE hdc_cash_flow_entry ADD CONSTRAINT fk_hdc_cash_flow_entry_destination_account_id_hdc_accou FOREIGN KEY(destination_account_id) REFERENCES hdc_account (id);
   END IF;
 END;
 $hdc$;
@@ -2086,7 +2086,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_cash_flow_entry'::regclass
       AND conname = 'fk_hdc_cash_flow_entry_party_id_hdc_cash_flow_party'
   ) THEN
-    ALTER TABLE hdc_cash_flow_entry ADD CONSTRAINT fk_hdc_cash_flow_entry_party_id_hdc_cash_flow_party FOREIGN KEY(party_id) REFERENCES hdc_cash_flow_party (id)
+    ALTER TABLE hdc_cash_flow_entry ADD CONSTRAINT fk_hdc_cash_flow_entry_party_id_hdc_cash_flow_party FOREIGN KEY(party_id) REFERENCES hdc_cash_flow_party (id);
   END IF;
 END;
 $hdc$;
@@ -2098,7 +2098,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_cash_flow_entry'::regclass
       AND conname = 'fk_hdc_cash_flow_entry_project_id_hdc_project'
   ) THEN
-    ALTER TABLE hdc_cash_flow_entry ADD CONSTRAINT fk_hdc_cash_flow_entry_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id)
+    ALTER TABLE hdc_cash_flow_entry ADD CONSTRAINT fk_hdc_cash_flow_entry_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id);
   END IF;
 END;
 $hdc$;
@@ -2110,7 +2110,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_cash_flow_entry'::regclass
       AND conname = 'fk_hdc_cash_flow_entry_reconciliation_id_hdc_account_re'
   ) THEN
-    ALTER TABLE hdc_cash_flow_entry ADD CONSTRAINT fk_hdc_cash_flow_entry_reconciliation_id_hdc_account_re FOREIGN KEY(reconciliation_id) REFERENCES hdc_account_reconciliation (id)
+    ALTER TABLE hdc_cash_flow_entry ADD CONSTRAINT fk_hdc_cash_flow_entry_reconciliation_id_hdc_account_re FOREIGN KEY(reconciliation_id) REFERENCES hdc_account_reconciliation (id);
   END IF;
 END;
 $hdc$;
@@ -2122,7 +2122,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_cash_flow_entry'::regclass
       AND conname = 'fk_hdc_cash_flow_entry_stage_id_hdc_stage'
   ) THEN
-    ALTER TABLE hdc_cash_flow_entry ADD CONSTRAINT fk_hdc_cash_flow_entry_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id)
+    ALTER TABLE hdc_cash_flow_entry ADD CONSTRAINT fk_hdc_cash_flow_entry_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id);
   END IF;
 END;
 $hdc$;
@@ -2134,7 +2134,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_cash_flow_entry'::regclass
       AND conname = 'fk_hdc_cash_flow_entry_subcategory_id_hdc_cash_flow_sub'
   ) THEN
-    ALTER TABLE hdc_cash_flow_entry ADD CONSTRAINT fk_hdc_cash_flow_entry_subcategory_id_hdc_cash_flow_sub FOREIGN KEY(subcategory_id) REFERENCES hdc_cash_flow_subcategory (id)
+    ALTER TABLE hdc_cash_flow_entry ADD CONSTRAINT fk_hdc_cash_flow_entry_subcategory_id_hdc_cash_flow_sub FOREIGN KEY(subcategory_id) REFERENCES hdc_cash_flow_subcategory (id);
   END IF;
 END;
 $hdc$;
@@ -2146,7 +2146,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_cash_flow_entry'::regclass
       AND conname = 'fk_hdc_cash_flow_entry_superseded_by_entry_id_hdc_cash_'
   ) THEN
-    ALTER TABLE hdc_cash_flow_entry ADD CONSTRAINT fk_hdc_cash_flow_entry_superseded_by_entry_id_hdc_cash_ FOREIGN KEY(superseded_by_entry_id) REFERENCES hdc_cash_flow_entry (id)
+    ALTER TABLE hdc_cash_flow_entry ADD CONSTRAINT fk_hdc_cash_flow_entry_superseded_by_entry_id_hdc_cash_ FOREIGN KEY(superseded_by_entry_id) REFERENCES hdc_cash_flow_entry (id);
   END IF;
 END;
 $hdc$;
@@ -2158,7 +2158,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_cash_flow_entry_audit'::regclass
       AND conname = 'fk_hdc_cash_flow_entry_audit_entry_id_hdc_cash_flow_ent'
   ) THEN
-    ALTER TABLE hdc_cash_flow_entry_audit ADD CONSTRAINT fk_hdc_cash_flow_entry_audit_entry_id_hdc_cash_flow_ent FOREIGN KEY(entry_id) REFERENCES hdc_cash_flow_entry (id)
+    ALTER TABLE hdc_cash_flow_entry_audit ADD CONSTRAINT fk_hdc_cash_flow_entry_audit_entry_id_hdc_cash_flow_ent FOREIGN KEY(entry_id) REFERENCES hdc_cash_flow_entry (id);
   END IF;
 END;
 $hdc$;
@@ -2170,7 +2170,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_cash_flow_entry_item'::regclass
       AND conname = 'fk_hdc_cash_flow_entry_item_entry_id_hdc_cash_flow_entr'
   ) THEN
-    ALTER TABLE hdc_cash_flow_entry_item ADD CONSTRAINT fk_hdc_cash_flow_entry_item_entry_id_hdc_cash_flow_entr FOREIGN KEY(entry_id) REFERENCES hdc_cash_flow_entry (id)
+    ALTER TABLE hdc_cash_flow_entry_item ADD CONSTRAINT fk_hdc_cash_flow_entry_item_entry_id_hdc_cash_flow_entr FOREIGN KEY(entry_id) REFERENCES hdc_cash_flow_entry (id);
   END IF;
 END;
 $hdc$;
@@ -2182,7 +2182,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_cash_flow_entry_item'::regclass
       AND conname = 'fk_hdc_cash_flow_entry_item_subcategory_id_hdc_cash_flo'
   ) THEN
-    ALTER TABLE hdc_cash_flow_entry_item ADD CONSTRAINT fk_hdc_cash_flow_entry_item_subcategory_id_hdc_cash_flo FOREIGN KEY(subcategory_id) REFERENCES hdc_cash_flow_subcategory (id)
+    ALTER TABLE hdc_cash_flow_entry_item ADD CONSTRAINT fk_hdc_cash_flow_entry_item_subcategory_id_hdc_cash_flo FOREIGN KEY(subcategory_id) REFERENCES hdc_cash_flow_subcategory (id);
   END IF;
 END;
 $hdc$;
@@ -2194,7 +2194,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_cash_flow_party'::regclass
       AND conname = 'fk_hdc_cash_flow_party_category_id_hdc_party_category'
   ) THEN
-    ALTER TABLE hdc_cash_flow_party ADD CONSTRAINT fk_hdc_cash_flow_party_category_id_hdc_party_category FOREIGN KEY(category_id) REFERENCES hdc_party_category (id)
+    ALTER TABLE hdc_cash_flow_party ADD CONSTRAINT fk_hdc_cash_flow_party_category_id_hdc_party_category FOREIGN KEY(category_id) REFERENCES hdc_party_category (id);
   END IF;
 END;
 $hdc$;
@@ -2206,7 +2206,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_cash_flow_subcategory'::regclass
       AND conname = 'fk_hdc_cash_flow_subcategory_category_id_hdc_cash_flow_'
   ) THEN
-    ALTER TABLE hdc_cash_flow_subcategory ADD CONSTRAINT fk_hdc_cash_flow_subcategory_category_id_hdc_cash_flow_ FOREIGN KEY(category_id) REFERENCES hdc_cash_flow_category (id)
+    ALTER TABLE hdc_cash_flow_subcategory ADD CONSTRAINT fk_hdc_cash_flow_subcategory_category_id_hdc_cash_flow_ FOREIGN KEY(category_id) REFERENCES hdc_cash_flow_category (id);
   END IF;
 END;
 $hdc$;
@@ -2218,7 +2218,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_delivery'::regclass
       AND conname = 'fk_hdc_delivery_material_id_hdc_material_v2'
   ) THEN
-    ALTER TABLE hdc_delivery ADD CONSTRAINT fk_hdc_delivery_material_id_hdc_material_v2 FOREIGN KEY(material_id) REFERENCES hdc_material_v2 (id)
+    ALTER TABLE hdc_delivery ADD CONSTRAINT fk_hdc_delivery_material_id_hdc_material_v2 FOREIGN KEY(material_id) REFERENCES hdc_material_v2 (id);
   END IF;
 END;
 $hdc$;
@@ -2230,7 +2230,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_delivery'::regclass
       AND conname = 'fk_hdc_delivery_project_id_hdc_project'
   ) THEN
-    ALTER TABLE hdc_delivery ADD CONSTRAINT fk_hdc_delivery_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id)
+    ALTER TABLE hdc_delivery ADD CONSTRAINT fk_hdc_delivery_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id);
   END IF;
 END;
 $hdc$;
@@ -2242,7 +2242,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_delivery'::regclass
       AND conname = 'fk_hdc_delivery_purchase_id_hdc_purchase_v2'
   ) THEN
-    ALTER TABLE hdc_delivery ADD CONSTRAINT fk_hdc_delivery_purchase_id_hdc_purchase_v2 FOREIGN KEY(purchase_id) REFERENCES hdc_purchase_v2 (id)
+    ALTER TABLE hdc_delivery ADD CONSTRAINT fk_hdc_delivery_purchase_id_hdc_purchase_v2 FOREIGN KEY(purchase_id) REFERENCES hdc_purchase_v2 (id);
   END IF;
 END;
 $hdc$;
@@ -2254,7 +2254,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_delivery'::regclass
       AND conname = 'fk_hdc_delivery_stage_id_hdc_stage'
   ) THEN
-    ALTER TABLE hdc_delivery ADD CONSTRAINT fk_hdc_delivery_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id)
+    ALTER TABLE hdc_delivery ADD CONSTRAINT fk_hdc_delivery_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id);
   END IF;
 END;
 $hdc$;
@@ -2266,7 +2266,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_estimation'::regclass
       AND conname = 'fk_hdc_estimation_project_id_hdc_project'
   ) THEN
-    ALTER TABLE hdc_estimation ADD CONSTRAINT fk_hdc_estimation_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id)
+    ALTER TABLE hdc_estimation ADD CONSTRAINT fk_hdc_estimation_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id);
   END IF;
 END;
 $hdc$;
@@ -2278,7 +2278,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_estimation_stage'::regclass
       AND conname = 'fk_hdc_estimation_stage_estimation_id_hdc_estimation'
   ) THEN
-    ALTER TABLE hdc_estimation_stage ADD CONSTRAINT fk_hdc_estimation_stage_estimation_id_hdc_estimation FOREIGN KEY(estimation_id) REFERENCES hdc_estimation (id)
+    ALTER TABLE hdc_estimation_stage ADD CONSTRAINT fk_hdc_estimation_stage_estimation_id_hdc_estimation FOREIGN KEY(estimation_id) REFERENCES hdc_estimation (id);
   END IF;
 END;
 $hdc$;
@@ -2290,7 +2290,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_expense'::regclass
       AND conname = 'fk_hdc_expense_category_id_hdc_expense_category'
   ) THEN
-    ALTER TABLE hdc_expense ADD CONSTRAINT fk_hdc_expense_category_id_hdc_expense_category FOREIGN KEY(category_id) REFERENCES hdc_expense_category (id)
+    ALTER TABLE hdc_expense ADD CONSTRAINT fk_hdc_expense_category_id_hdc_expense_category FOREIGN KEY(category_id) REFERENCES hdc_expense_category (id);
   END IF;
 END;
 $hdc$;
@@ -2302,7 +2302,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_expense'::regclass
       AND conname = 'fk_hdc_expense_project_id_hdc_project'
   ) THEN
-    ALTER TABLE hdc_expense ADD CONSTRAINT fk_hdc_expense_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id)
+    ALTER TABLE hdc_expense ADD CONSTRAINT fk_hdc_expense_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id);
   END IF;
 END;
 $hdc$;
@@ -2314,7 +2314,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_expense'::regclass
       AND conname = 'fk_hdc_expense_stage_id_hdc_stage'
   ) THEN
-    ALTER TABLE hdc_expense ADD CONSTRAINT fk_hdc_expense_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id)
+    ALTER TABLE hdc_expense ADD CONSTRAINT fk_hdc_expense_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id);
   END IF;
 END;
 $hdc$;
@@ -2326,7 +2326,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_expense'::regclass
       AND conname = 'fk_hdc_expense_tip_worker_id_hdc_worker'
   ) THEN
-    ALTER TABLE hdc_expense ADD CONSTRAINT fk_hdc_expense_tip_worker_id_hdc_worker FOREIGN KEY(tip_worker_id) REFERENCES hdc_worker (id)
+    ALTER TABLE hdc_expense ADD CONSTRAINT fk_hdc_expense_tip_worker_id_hdc_worker FOREIGN KEY(tip_worker_id) REFERENCES hdc_worker (id);
   END IF;
 END;
 $hdc$;
@@ -2338,7 +2338,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_labour_ledger'::regclass
       AND conname = 'fk_hdc_labour_ledger_project_id_hdc_project'
   ) THEN
-    ALTER TABLE hdc_labour_ledger ADD CONSTRAINT fk_hdc_labour_ledger_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id)
+    ALTER TABLE hdc_labour_ledger ADD CONSTRAINT fk_hdc_labour_ledger_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id);
   END IF;
 END;
 $hdc$;
@@ -2350,7 +2350,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_labour_ledger'::regclass
       AND conname = 'fk_hdc_labour_ledger_stage_id_hdc_stage'
   ) THEN
-    ALTER TABLE hdc_labour_ledger ADD CONSTRAINT fk_hdc_labour_ledger_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id)
+    ALTER TABLE hdc_labour_ledger ADD CONSTRAINT fk_hdc_labour_ledger_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id);
   END IF;
 END;
 $hdc$;
@@ -2362,7 +2362,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_labour_ledger'::regclass
       AND conname = 'fk_hdc_labour_ledger_time_entry_id_hdc_time_entry'
   ) THEN
-    ALTER TABLE hdc_labour_ledger ADD CONSTRAINT fk_hdc_labour_ledger_time_entry_id_hdc_time_entry FOREIGN KEY(time_entry_id) REFERENCES hdc_time_entry (id)
+    ALTER TABLE hdc_labour_ledger ADD CONSTRAINT fk_hdc_labour_ledger_time_entry_id_hdc_time_entry FOREIGN KEY(time_entry_id) REFERENCES hdc_time_entry (id);
   END IF;
 END;
 $hdc$;
@@ -2374,7 +2374,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_labour_ledger'::regclass
       AND conname = 'fk_hdc_labour_ledger_worker_id_hdc_worker'
   ) THEN
-    ALTER TABLE hdc_labour_ledger ADD CONSTRAINT fk_hdc_labour_ledger_worker_id_hdc_worker FOREIGN KEY(worker_id) REFERENCES hdc_worker (id)
+    ALTER TABLE hdc_labour_ledger ADD CONSTRAINT fk_hdc_labour_ledger_worker_id_hdc_worker FOREIGN KEY(worker_id) REFERENCES hdc_worker (id);
   END IF;
 END;
 $hdc$;
@@ -2386,7 +2386,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_labour_rate_history'::regclass
       AND conname = 'fk_hdc_labour_rate_history_worker_id_hdc_worker'
   ) THEN
-    ALTER TABLE hdc_labour_rate_history ADD CONSTRAINT fk_hdc_labour_rate_history_worker_id_hdc_worker FOREIGN KEY(worker_id) REFERENCES hdc_worker (id)
+    ALTER TABLE hdc_labour_rate_history ADD CONSTRAINT fk_hdc_labour_rate_history_worker_id_hdc_worker FOREIGN KEY(worker_id) REFERENCES hdc_worker (id);
   END IF;
 END;
 $hdc$;
@@ -2398,7 +2398,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_loan'::regclass
       AND conname = 'fk_hdc_loan_account_id_hdc_account'
   ) THEN
-    ALTER TABLE hdc_loan ADD CONSTRAINT fk_hdc_loan_account_id_hdc_account FOREIGN KEY(account_id) REFERENCES hdc_account (id)
+    ALTER TABLE hdc_loan ADD CONSTRAINT fk_hdc_loan_account_id_hdc_account FOREIGN KEY(account_id) REFERENCES hdc_account (id);
   END IF;
 END;
 $hdc$;
@@ -2410,7 +2410,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_loan'::regclass
       AND conname = 'fk_hdc_loan_party_account_id_hdc_account'
   ) THEN
-    ALTER TABLE hdc_loan ADD CONSTRAINT fk_hdc_loan_party_account_id_hdc_account FOREIGN KEY(party_account_id) REFERENCES hdc_account (id)
+    ALTER TABLE hdc_loan ADD CONSTRAINT fk_hdc_loan_party_account_id_hdc_account FOREIGN KEY(party_account_id) REFERENCES hdc_account (id);
   END IF;
 END;
 $hdc$;
@@ -2422,7 +2422,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_loan'::regclass
       AND conname = 'fk_hdc_loan_party_id_hdc_cash_flow_party'
   ) THEN
-    ALTER TABLE hdc_loan ADD CONSTRAINT fk_hdc_loan_party_id_hdc_cash_flow_party FOREIGN KEY(party_id) REFERENCES hdc_cash_flow_party (id)
+    ALTER TABLE hdc_loan ADD CONSTRAINT fk_hdc_loan_party_id_hdc_cash_flow_party FOREIGN KEY(party_id) REFERENCES hdc_cash_flow_party (id);
   END IF;
 END;
 $hdc$;
@@ -2434,7 +2434,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_loan_movement'::regclass
       AND conname = 'fk_hdc_loan_movement_account_id_hdc_account'
   ) THEN
-    ALTER TABLE hdc_loan_movement ADD CONSTRAINT fk_hdc_loan_movement_account_id_hdc_account FOREIGN KEY(account_id) REFERENCES hdc_account (id)
+    ALTER TABLE hdc_loan_movement ADD CONSTRAINT fk_hdc_loan_movement_account_id_hdc_account FOREIGN KEY(account_id) REFERENCES hdc_account (id);
   END IF;
 END;
 $hdc$;
@@ -2446,7 +2446,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_loan_movement'::regclass
       AND conname = 'fk_hdc_loan_movement_account_txn_id_hdc_account_txn'
   ) THEN
-    ALTER TABLE hdc_loan_movement ADD CONSTRAINT fk_hdc_loan_movement_account_txn_id_hdc_account_txn FOREIGN KEY(account_txn_id) REFERENCES hdc_account_txn (id)
+    ALTER TABLE hdc_loan_movement ADD CONSTRAINT fk_hdc_loan_movement_account_txn_id_hdc_account_txn FOREIGN KEY(account_txn_id) REFERENCES hdc_account_txn (id);
   END IF;
 END;
 $hdc$;
@@ -2458,7 +2458,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_loan_movement'::regclass
       AND conname = 'fk_hdc_loan_movement_cash_flow_entry_id_hdc_cash_flow_e'
   ) THEN
-    ALTER TABLE hdc_loan_movement ADD CONSTRAINT fk_hdc_loan_movement_cash_flow_entry_id_hdc_cash_flow_e FOREIGN KEY(cash_flow_entry_id) REFERENCES hdc_cash_flow_entry (id)
+    ALTER TABLE hdc_loan_movement ADD CONSTRAINT fk_hdc_loan_movement_cash_flow_entry_id_hdc_cash_flow_e FOREIGN KEY(cash_flow_entry_id) REFERENCES hdc_cash_flow_entry (id);
   END IF;
 END;
 $hdc$;
@@ -2470,7 +2470,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_loan_movement'::regclass
       AND conname = 'fk_hdc_loan_movement_loan_id_hdc_loan'
   ) THEN
-    ALTER TABLE hdc_loan_movement ADD CONSTRAINT fk_hdc_loan_movement_loan_id_hdc_loan FOREIGN KEY(loan_id) REFERENCES hdc_loan (id)
+    ALTER TABLE hdc_loan_movement ADD CONSTRAINT fk_hdc_loan_movement_loan_id_hdc_loan FOREIGN KEY(loan_id) REFERENCES hdc_loan (id);
   END IF;
 END;
 $hdc$;
@@ -2482,7 +2482,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_material_classification'::regclass
       AND conname = 'fk_hdc_material_classification_category_id_hdc_material'
   ) THEN
-    ALTER TABLE hdc_material_classification ADD CONSTRAINT fk_hdc_material_classification_category_id_hdc_material FOREIGN KEY(category_id) REFERENCES hdc_material_category (id)
+    ALTER TABLE hdc_material_classification ADD CONSTRAINT fk_hdc_material_classification_category_id_hdc_material FOREIGN KEY(category_id) REFERENCES hdc_material_category (id);
   END IF;
 END;
 $hdc$;
@@ -2494,7 +2494,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_material_classification'::regclass
       AND conname = 'fk_hdc_material_classification_subcategory_id_hdc_mater'
   ) THEN
-    ALTER TABLE hdc_material_classification ADD CONSTRAINT fk_hdc_material_classification_subcategory_id_hdc_mater FOREIGN KEY(subcategory_id) REFERENCES hdc_material_subcategory (id)
+    ALTER TABLE hdc_material_classification ADD CONSTRAINT fk_hdc_material_classification_subcategory_id_hdc_mater FOREIGN KEY(subcategory_id) REFERENCES hdc_material_subcategory (id);
   END IF;
 END;
 $hdc$;
@@ -2506,7 +2506,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_material_subcategory'::regclass
       AND conname = 'fk_hdc_material_subcategory_category_id_hdc_material_ca'
   ) THEN
-    ALTER TABLE hdc_material_subcategory ADD CONSTRAINT fk_hdc_material_subcategory_category_id_hdc_material_ca FOREIGN KEY(category_id) REFERENCES hdc_material_category (id)
+    ALTER TABLE hdc_material_subcategory ADD CONSTRAINT fk_hdc_material_subcategory_category_id_hdc_material_ca FOREIGN KEY(category_id) REFERENCES hdc_material_category (id);
   END IF;
 END;
 $hdc$;
@@ -2518,7 +2518,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_material_usage'::regclass
       AND conname = 'fk_hdc_material_usage_material_id_hdc_material'
   ) THEN
-    ALTER TABLE hdc_material_usage ADD CONSTRAINT fk_hdc_material_usage_material_id_hdc_material FOREIGN KEY(material_id) REFERENCES hdc_material (id)
+    ALTER TABLE hdc_material_usage ADD CONSTRAINT fk_hdc_material_usage_material_id_hdc_material FOREIGN KEY(material_id) REFERENCES hdc_material (id);
   END IF;
 END;
 $hdc$;
@@ -2530,7 +2530,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_material_usage'::regclass
       AND conname = 'fk_hdc_material_usage_project_id_hdc_project'
   ) THEN
-    ALTER TABLE hdc_material_usage ADD CONSTRAINT fk_hdc_material_usage_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id)
+    ALTER TABLE hdc_material_usage ADD CONSTRAINT fk_hdc_material_usage_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id);
   END IF;
 END;
 $hdc$;
@@ -2542,7 +2542,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_material_usage'::regclass
       AND conname = 'fk_hdc_material_usage_stage_id_hdc_stage'
   ) THEN
-    ALTER TABLE hdc_material_usage ADD CONSTRAINT fk_hdc_material_usage_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id)
+    ALTER TABLE hdc_material_usage ADD CONSTRAINT fk_hdc_material_usage_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id);
   END IF;
 END;
 $hdc$;
@@ -2554,7 +2554,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_material_v2'::regclass
       AND conname = 'fk_hdc_material_v2_category_id_hdc_material_category'
   ) THEN
-    ALTER TABLE hdc_material_v2 ADD CONSTRAINT fk_hdc_material_v2_category_id_hdc_material_category FOREIGN KEY(category_id) REFERENCES hdc_material_category (id)
+    ALTER TABLE hdc_material_v2 ADD CONSTRAINT fk_hdc_material_v2_category_id_hdc_material_category FOREIGN KEY(category_id) REFERENCES hdc_material_category (id);
   END IF;
 END;
 $hdc$;
@@ -2566,7 +2566,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_office_expense'::regclass
       AND conname = 'fk_hdc_office_expense_office_staff_id_hdc_office_staff'
   ) THEN
-    ALTER TABLE hdc_office_expense ADD CONSTRAINT fk_hdc_office_expense_office_staff_id_hdc_office_staff FOREIGN KEY(office_staff_id) REFERENCES hdc_office_staff (id)
+    ALTER TABLE hdc_office_expense ADD CONSTRAINT fk_hdc_office_expense_office_staff_id_hdc_office_staff FOREIGN KEY(office_staff_id) REFERENCES hdc_office_staff (id);
   END IF;
 END;
 $hdc$;
@@ -2578,7 +2578,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_office_expense'::regclass
       AND conname = 'fk_hdc_office_expense_office_staff_ledger_id_hdc_office'
   ) THEN
-    ALTER TABLE hdc_office_expense ADD CONSTRAINT fk_hdc_office_expense_office_staff_ledger_id_hdc_office FOREIGN KEY(office_staff_ledger_id) REFERENCES hdc_office_staff_ledger (id)
+    ALTER TABLE hdc_office_expense ADD CONSTRAINT fk_hdc_office_expense_office_staff_ledger_id_hdc_office FOREIGN KEY(office_staff_ledger_id) REFERENCES hdc_office_staff_ledger (id);
   END IF;
 END;
 $hdc$;
@@ -2590,7 +2590,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_office_staff_attendance'::regclass
       AND conname = 'fk_hdc_office_staff_attendance_staff_id_hdc_office_staf'
   ) THEN
-    ALTER TABLE hdc_office_staff_attendance ADD CONSTRAINT fk_hdc_office_staff_attendance_staff_id_hdc_office_staf FOREIGN KEY(staff_id) REFERENCES hdc_office_staff (id)
+    ALTER TABLE hdc_office_staff_attendance ADD CONSTRAINT fk_hdc_office_staff_attendance_staff_id_hdc_office_staf FOREIGN KEY(staff_id) REFERENCES hdc_office_staff (id);
   END IF;
 END;
 $hdc$;
@@ -2602,7 +2602,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_office_staff_ledger'::regclass
       AND conname = 'fk_hdc_office_staff_ledger_staff_id_hdc_office_staff'
   ) THEN
-    ALTER TABLE hdc_office_staff_ledger ADD CONSTRAINT fk_hdc_office_staff_ledger_staff_id_hdc_office_staff FOREIGN KEY(staff_id) REFERENCES hdc_office_staff (id)
+    ALTER TABLE hdc_office_staff_ledger ADD CONSTRAINT fk_hdc_office_staff_ledger_staff_id_hdc_office_staff FOREIGN KEY(staff_id) REFERENCES hdc_office_staff (id);
   END IF;
 END;
 $hdc$;
@@ -2614,7 +2614,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_owner_payment'::regclass
       AND conname = 'fk_hdc_owner_payment_project_id_hdc_project'
   ) THEN
-    ALTER TABLE hdc_owner_payment ADD CONSTRAINT fk_hdc_owner_payment_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id)
+    ALTER TABLE hdc_owner_payment ADD CONSTRAINT fk_hdc_owner_payment_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id);
   END IF;
 END;
 $hdc$;
@@ -2626,7 +2626,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_owner_payment'::regclass
       AND conname = 'fk_hdc_owner_payment_received_to_account_id_hdc_account'
   ) THEN
-    ALTER TABLE hdc_owner_payment ADD CONSTRAINT fk_hdc_owner_payment_received_to_account_id_hdc_account FOREIGN KEY(received_to_account_id) REFERENCES hdc_account (id)
+    ALTER TABLE hdc_owner_payment ADD CONSTRAINT fk_hdc_owner_payment_received_to_account_id_hdc_account FOREIGN KEY(received_to_account_id) REFERENCES hdc_account (id);
   END IF;
 END;
 $hdc$;
@@ -2638,7 +2638,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_owner_payment'::regclass
       AND conname = 'fk_hdc_owner_payment_source_entry_id_hdc_cash_flow_entr'
   ) THEN
-    ALTER TABLE hdc_owner_payment ADD CONSTRAINT fk_hdc_owner_payment_source_entry_id_hdc_cash_flow_entr FOREIGN KEY(source_entry_id) REFERENCES hdc_cash_flow_entry (id)
+    ALTER TABLE hdc_owner_payment ADD CONSTRAINT fk_hdc_owner_payment_source_entry_id_hdc_cash_flow_entr FOREIGN KEY(source_entry_id) REFERENCES hdc_cash_flow_entry (id);
   END IF;
 END;
 $hdc$;
@@ -2650,7 +2650,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_payroll_item'::regclass
       AND conname = 'fk_hdc_payroll_item_run_id_hdc_payroll_run'
   ) THEN
-    ALTER TABLE hdc_payroll_item ADD CONSTRAINT fk_hdc_payroll_item_run_id_hdc_payroll_run FOREIGN KEY(run_id) REFERENCES hdc_payroll_run (id)
+    ALTER TABLE hdc_payroll_item ADD CONSTRAINT fk_hdc_payroll_item_run_id_hdc_payroll_run FOREIGN KEY(run_id) REFERENCES hdc_payroll_run (id);
   END IF;
 END;
 $hdc$;
@@ -2662,7 +2662,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_payroll_item'::regclass
       AND conname = 'fk_hdc_payroll_item_worker_id_hdc_worker'
   ) THEN
-    ALTER TABLE hdc_payroll_item ADD CONSTRAINT fk_hdc_payroll_item_worker_id_hdc_worker FOREIGN KEY(worker_id) REFERENCES hdc_worker (id)
+    ALTER TABLE hdc_payroll_item ADD CONSTRAINT fk_hdc_payroll_item_worker_id_hdc_worker FOREIGN KEY(worker_id) REFERENCES hdc_worker (id);
   END IF;
 END;
 $hdc$;
@@ -2674,7 +2674,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_project'::regclass
       AND conname = 'fk_hdc_project_client_party_id_hdc_cash_flow_party'
   ) THEN
-    ALTER TABLE hdc_project ADD CONSTRAINT fk_hdc_project_client_party_id_hdc_cash_flow_party FOREIGN KEY(client_party_id) REFERENCES hdc_cash_flow_party (id)
+    ALTER TABLE hdc_project ADD CONSTRAINT fk_hdc_project_client_party_id_hdc_cash_flow_party FOREIGN KEY(client_party_id) REFERENCES hdc_cash_flow_party (id);
   END IF;
 END;
 $hdc$;
@@ -2686,7 +2686,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_project'::regclass
       AND conname = 'fk_hdc_project_estimation_id_hdc_estimation'
   ) THEN
-    ALTER TABLE hdc_project ADD CONSTRAINT fk_hdc_project_estimation_id_hdc_estimation FOREIGN KEY(estimation_id) REFERENCES hdc_estimation (id)
+    ALTER TABLE hdc_project ADD CONSTRAINT fk_hdc_project_estimation_id_hdc_estimation FOREIGN KEY(estimation_id) REFERENCES hdc_estimation (id);
   END IF;
 END;
 $hdc$;
@@ -2698,7 +2698,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_purchase'::regclass
       AND conname = 'fk_hdc_purchase_material_id_hdc_material'
   ) THEN
-    ALTER TABLE hdc_purchase ADD CONSTRAINT fk_hdc_purchase_material_id_hdc_material FOREIGN KEY(material_id) REFERENCES hdc_material (id)
+    ALTER TABLE hdc_purchase ADD CONSTRAINT fk_hdc_purchase_material_id_hdc_material FOREIGN KEY(material_id) REFERENCES hdc_material (id);
   END IF;
 END;
 $hdc$;
@@ -2710,7 +2710,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_purchase'::regclass
       AND conname = 'fk_hdc_purchase_project_id_hdc_project'
   ) THEN
-    ALTER TABLE hdc_purchase ADD CONSTRAINT fk_hdc_purchase_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id)
+    ALTER TABLE hdc_purchase ADD CONSTRAINT fk_hdc_purchase_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id);
   END IF;
 END;
 $hdc$;
@@ -2722,7 +2722,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_purchase'::regclass
       AND conname = 'fk_hdc_purchase_stage_id_hdc_stage'
   ) THEN
-    ALTER TABLE hdc_purchase ADD CONSTRAINT fk_hdc_purchase_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id)
+    ALTER TABLE hdc_purchase ADD CONSTRAINT fk_hdc_purchase_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id);
   END IF;
 END;
 $hdc$;
@@ -2734,7 +2734,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_purchase_v2'::regclass
       AND conname = 'fk_hdc_purchase_v2_category_id_hdc_material_category'
   ) THEN
-    ALTER TABLE hdc_purchase_v2 ADD CONSTRAINT fk_hdc_purchase_v2_category_id_hdc_material_category FOREIGN KEY(category_id) REFERENCES hdc_material_category (id)
+    ALTER TABLE hdc_purchase_v2 ADD CONSTRAINT fk_hdc_purchase_v2_category_id_hdc_material_category FOREIGN KEY(category_id) REFERENCES hdc_material_category (id);
   END IF;
 END;
 $hdc$;
@@ -2746,7 +2746,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_purchase_v2'::regclass
       AND conname = 'fk_hdc_purchase_v2_material_id_hdc_material_v2'
   ) THEN
-    ALTER TABLE hdc_purchase_v2 ADD CONSTRAINT fk_hdc_purchase_v2_material_id_hdc_material_v2 FOREIGN KEY(material_id) REFERENCES hdc_material_v2 (id)
+    ALTER TABLE hdc_purchase_v2 ADD CONSTRAINT fk_hdc_purchase_v2_material_id_hdc_material_v2 FOREIGN KEY(material_id) REFERENCES hdc_material_v2 (id);
   END IF;
 END;
 $hdc$;
@@ -2758,7 +2758,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_purchase_v2'::regclass
       AND conname = 'fk_hdc_purchase_v2_supplier_id_hdc_supplier'
   ) THEN
-    ALTER TABLE hdc_purchase_v2 ADD CONSTRAINT fk_hdc_purchase_v2_supplier_id_hdc_supplier FOREIGN KEY(supplier_id) REFERENCES hdc_supplier (id)
+    ALTER TABLE hdc_purchase_v2 ADD CONSTRAINT fk_hdc_purchase_v2_supplier_id_hdc_supplier FOREIGN KEY(supplier_id) REFERENCES hdc_supplier (id);
   END IF;
 END;
 $hdc$;
@@ -2770,7 +2770,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_shared_expense'::regclass
       AND conname = 'fk_hdc_shared_expense_cf_entry_id_hdc_cash_flow_entry'
   ) THEN
-    ALTER TABLE hdc_shared_expense ADD CONSTRAINT fk_hdc_shared_expense_cf_entry_id_hdc_cash_flow_entry FOREIGN KEY(cf_entry_id) REFERENCES hdc_cash_flow_entry (id)
+    ALTER TABLE hdc_shared_expense ADD CONSTRAINT fk_hdc_shared_expense_cf_entry_id_hdc_cash_flow_entry FOREIGN KEY(cf_entry_id) REFERENCES hdc_cash_flow_entry (id);
   END IF;
 END;
 $hdc$;
@@ -2782,7 +2782,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_shared_expense'::regclass
       AND conname = 'fk_hdc_shared_expense_paid_from_account_id_hdc_account'
   ) THEN
-    ALTER TABLE hdc_shared_expense ADD CONSTRAINT fk_hdc_shared_expense_paid_from_account_id_hdc_account FOREIGN KEY(paid_from_account_id) REFERENCES hdc_account (id)
+    ALTER TABLE hdc_shared_expense ADD CONSTRAINT fk_hdc_shared_expense_paid_from_account_id_hdc_account FOREIGN KEY(paid_from_account_id) REFERENCES hdc_account (id);
   END IF;
 END;
 $hdc$;
@@ -2794,7 +2794,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_shared_expense'::regclass
       AND conname = 'fk_hdc_shared_expense_payer_party_id_hdc_shared_party'
   ) THEN
-    ALTER TABLE hdc_shared_expense ADD CONSTRAINT fk_hdc_shared_expense_payer_party_id_hdc_shared_party FOREIGN KEY(payer_party_id) REFERENCES hdc_shared_party (id)
+    ALTER TABLE hdc_shared_expense ADD CONSTRAINT fk_hdc_shared_expense_payer_party_id_hdc_shared_party FOREIGN KEY(payer_party_id) REFERENCES hdc_shared_party (id);
   END IF;
 END;
 $hdc$;
@@ -2806,7 +2806,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_shared_expense'::regclass
       AND conname = 'fk_hdc_shared_expense_txn_id_hdc_account_txn'
   ) THEN
-    ALTER TABLE hdc_shared_expense ADD CONSTRAINT fk_hdc_shared_expense_txn_id_hdc_account_txn FOREIGN KEY(txn_id) REFERENCES hdc_account_txn (id)
+    ALTER TABLE hdc_shared_expense ADD CONSTRAINT fk_hdc_shared_expense_txn_id_hdc_account_txn FOREIGN KEY(txn_id) REFERENCES hdc_account_txn (id);
   END IF;
 END;
 $hdc$;
@@ -2818,7 +2818,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_shared_party'::regclass
       AND conname = 'fk_hdc_shared_party_account_id_hdc_account'
   ) THEN
-    ALTER TABLE hdc_shared_party ADD CONSTRAINT fk_hdc_shared_party_account_id_hdc_account FOREIGN KEY(account_id) REFERENCES hdc_account (id)
+    ALTER TABLE hdc_shared_party ADD CONSTRAINT fk_hdc_shared_party_account_id_hdc_account FOREIGN KEY(account_id) REFERENCES hdc_account (id);
   END IF;
 END;
 $hdc$;
@@ -2830,7 +2830,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_shared_settlement'::regclass
       AND conname = 'fk_hdc_shared_settlement_cf_entry_id_hdc_cash_flow_entr'
   ) THEN
-    ALTER TABLE hdc_shared_settlement ADD CONSTRAINT fk_hdc_shared_settlement_cf_entry_id_hdc_cash_flow_entr FOREIGN KEY(cf_entry_id) REFERENCES hdc_cash_flow_entry (id)
+    ALTER TABLE hdc_shared_settlement ADD CONSTRAINT fk_hdc_shared_settlement_cf_entry_id_hdc_cash_flow_entr FOREIGN KEY(cf_entry_id) REFERENCES hdc_cash_flow_entry (id);
   END IF;
 END;
 $hdc$;
@@ -2842,7 +2842,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_shared_settlement'::regclass
       AND conname = 'fk_hdc_shared_settlement_from_party_id_hdc_shared_party'
   ) THEN
-    ALTER TABLE hdc_shared_settlement ADD CONSTRAINT fk_hdc_shared_settlement_from_party_id_hdc_shared_party FOREIGN KEY(from_party_id) REFERENCES hdc_shared_party (id)
+    ALTER TABLE hdc_shared_settlement ADD CONSTRAINT fk_hdc_shared_settlement_from_party_id_hdc_shared_party FOREIGN KEY(from_party_id) REFERENCES hdc_shared_party (id);
   END IF;
 END;
 $hdc$;
@@ -2854,7 +2854,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_shared_settlement'::regclass
       AND conname = 'fk_hdc_shared_settlement_to_account_id_hdc_account'
   ) THEN
-    ALTER TABLE hdc_shared_settlement ADD CONSTRAINT fk_hdc_shared_settlement_to_account_id_hdc_account FOREIGN KEY(to_account_id) REFERENCES hdc_account (id)
+    ALTER TABLE hdc_shared_settlement ADD CONSTRAINT fk_hdc_shared_settlement_to_account_id_hdc_account FOREIGN KEY(to_account_id) REFERENCES hdc_account (id);
   END IF;
 END;
 $hdc$;
@@ -2866,7 +2866,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_shared_settlement'::regclass
       AND conname = 'fk_hdc_shared_settlement_to_party_id_hdc_shared_party'
   ) THEN
-    ALTER TABLE hdc_shared_settlement ADD CONSTRAINT fk_hdc_shared_settlement_to_party_id_hdc_shared_party FOREIGN KEY(to_party_id) REFERENCES hdc_shared_party (id)
+    ALTER TABLE hdc_shared_settlement ADD CONSTRAINT fk_hdc_shared_settlement_to_party_id_hdc_shared_party FOREIGN KEY(to_party_id) REFERENCES hdc_shared_party (id);
   END IF;
 END;
 $hdc$;
@@ -2878,7 +2878,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_shared_settlement'::regclass
       AND conname = 'fk_hdc_shared_settlement_txn_id_hdc_account_txn'
   ) THEN
-    ALTER TABLE hdc_shared_settlement ADD CONSTRAINT fk_hdc_shared_settlement_txn_id_hdc_account_txn FOREIGN KEY(txn_id) REFERENCES hdc_account_txn (id)
+    ALTER TABLE hdc_shared_settlement ADD CONSTRAINT fk_hdc_shared_settlement_txn_id_hdc_account_txn FOREIGN KEY(txn_id) REFERENCES hdc_account_txn (id);
   END IF;
 END;
 $hdc$;
@@ -2890,7 +2890,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_shared_share'::regclass
       AND conname = 'fk_hdc_shared_share_expense_id_hdc_shared_expense'
   ) THEN
-    ALTER TABLE hdc_shared_share ADD CONSTRAINT fk_hdc_shared_share_expense_id_hdc_shared_expense FOREIGN KEY(expense_id) REFERENCES hdc_shared_expense (id)
+    ALTER TABLE hdc_shared_share ADD CONSTRAINT fk_hdc_shared_share_expense_id_hdc_shared_expense FOREIGN KEY(expense_id) REFERENCES hdc_shared_expense (id);
   END IF;
 END;
 $hdc$;
@@ -2902,7 +2902,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_shared_share'::regclass
       AND conname = 'fk_hdc_shared_share_party_id_hdc_shared_party'
   ) THEN
-    ALTER TABLE hdc_shared_share ADD CONSTRAINT fk_hdc_shared_share_party_id_hdc_shared_party FOREIGN KEY(party_id) REFERENCES hdc_shared_party (id)
+    ALTER TABLE hdc_shared_share ADD CONSTRAINT fk_hdc_shared_share_party_id_hdc_shared_party FOREIGN KEY(party_id) REFERENCES hdc_shared_party (id);
   END IF;
 END;
 $hdc$;
@@ -2914,7 +2914,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_staff_allowance'::regclass
       AND conname = 'fk_hdc_staff_allowance_category_id_hdc_allowance_catego'
   ) THEN
-    ALTER TABLE hdc_staff_allowance ADD CONSTRAINT fk_hdc_staff_allowance_category_id_hdc_allowance_catego FOREIGN KEY(category_id) REFERENCES hdc_allowance_category (id)
+    ALTER TABLE hdc_staff_allowance ADD CONSTRAINT fk_hdc_staff_allowance_category_id_hdc_allowance_catego FOREIGN KEY(category_id) REFERENCES hdc_allowance_category (id);
   END IF;
 END;
 $hdc$;
@@ -2926,7 +2926,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_staff_allowance'::regclass
       AND conname = 'fk_hdc_staff_allowance_staff_id_hdc_office_staff'
   ) THEN
-    ALTER TABLE hdc_staff_allowance ADD CONSTRAINT fk_hdc_staff_allowance_staff_id_hdc_office_staff FOREIGN KEY(staff_id) REFERENCES hdc_office_staff (id)
+    ALTER TABLE hdc_staff_allowance ADD CONSTRAINT fk_hdc_staff_allowance_staff_id_hdc_office_staff FOREIGN KEY(staff_id) REFERENCES hdc_office_staff (id);
   END IF;
 END;
 $hdc$;
@@ -2938,7 +2938,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_stage'::regclass
       AND conname = 'fk_hdc_stage_assigned_subcontractor_id_hdc_subcontracto'
   ) THEN
-    ALTER TABLE hdc_stage ADD CONSTRAINT fk_hdc_stage_assigned_subcontractor_id_hdc_subcontracto FOREIGN KEY(assigned_subcontractor_id) REFERENCES hdc_subcontractor (id)
+    ALTER TABLE hdc_stage ADD CONSTRAINT fk_hdc_stage_assigned_subcontractor_id_hdc_subcontracto FOREIGN KEY(assigned_subcontractor_id) REFERENCES hdc_subcontractor (id);
   END IF;
 END;
 $hdc$;
@@ -2950,7 +2950,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_stage'::regclass
       AND conname = 'fk_hdc_stage_definition_id_hdc_stage_definition'
   ) THEN
-    ALTER TABLE hdc_stage ADD CONSTRAINT fk_hdc_stage_definition_id_hdc_stage_definition FOREIGN KEY(definition_id) REFERENCES hdc_stage_definition (id)
+    ALTER TABLE hdc_stage ADD CONSTRAINT fk_hdc_stage_definition_id_hdc_stage_definition FOREIGN KEY(definition_id) REFERENCES hdc_stage_definition (id);
   END IF;
 END;
 $hdc$;
@@ -2962,7 +2962,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_stage'::regclass
       AND conname = 'fk_hdc_stage_project_id_hdc_project'
   ) THEN
-    ALTER TABLE hdc_stage ADD CONSTRAINT fk_hdc_stage_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id)
+    ALTER TABLE hdc_stage ADD CONSTRAINT fk_hdc_stage_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id);
   END IF;
 END;
 $hdc$;
@@ -2974,7 +2974,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_stage_definition'::regclass
       AND conname = 'fk_hdc_stage_definition_project_id_hdc_project'
   ) THEN
-    ALTER TABLE hdc_stage_definition ADD CONSTRAINT fk_hdc_stage_definition_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id)
+    ALTER TABLE hdc_stage_definition ADD CONSTRAINT fk_hdc_stage_definition_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id);
   END IF;
 END;
 $hdc$;
@@ -2986,7 +2986,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_stage_drawing'::regclass
       AND conname = 'fk_hdc_stage_drawing_stage_id_hdc_stage'
   ) THEN
-    ALTER TABLE hdc_stage_drawing ADD CONSTRAINT fk_hdc_stage_drawing_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id)
+    ALTER TABLE hdc_stage_drawing ADD CONSTRAINT fk_hdc_stage_drawing_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id);
   END IF;
 END;
 $hdc$;
@@ -2998,7 +2998,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_stage_rate_history'::regclass
       AND conname = 'fk_hdc_stage_rate_history_stage_id_hdc_stage'
   ) THEN
-    ALTER TABLE hdc_stage_rate_history ADD CONSTRAINT fk_hdc_stage_rate_history_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id)
+    ALTER TABLE hdc_stage_rate_history ADD CONSTRAINT fk_hdc_stage_rate_history_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id);
   END IF;
 END;
 $hdc$;
@@ -3010,7 +3010,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_subcontract_attendance'::regclass
       AND conname = 'fk_hdc_subcontract_attendance_subcontractor_id_hdc_subc'
   ) THEN
-    ALTER TABLE hdc_subcontract_attendance ADD CONSTRAINT fk_hdc_subcontract_attendance_subcontractor_id_hdc_subc FOREIGN KEY(subcontractor_id) REFERENCES hdc_subcontractor (id)
+    ALTER TABLE hdc_subcontract_attendance ADD CONSTRAINT fk_hdc_subcontract_attendance_subcontractor_id_hdc_subc FOREIGN KEY(subcontractor_id) REFERENCES hdc_subcontractor (id);
   END IF;
 END;
 $hdc$;
@@ -3022,7 +3022,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_subcontract_event'::regclass
       AND conname = 'fk_hdc_subcontract_event_actor_user_id_hdc_user'
   ) THEN
-    ALTER TABLE hdc_subcontract_event ADD CONSTRAINT fk_hdc_subcontract_event_actor_user_id_hdc_user FOREIGN KEY(actor_user_id) REFERENCES hdc_user (id)
+    ALTER TABLE hdc_subcontract_event ADD CONSTRAINT fk_hdc_subcontract_event_actor_user_id_hdc_user FOREIGN KEY(actor_user_id) REFERENCES hdc_user (id);
   END IF;
 END;
 $hdc$;
@@ -3034,7 +3034,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_subcontract_event'::regclass
       AND conname = 'fk_hdc_subcontract_event_project_id_hdc_project'
   ) THEN
-    ALTER TABLE hdc_subcontract_event ADD CONSTRAINT fk_hdc_subcontract_event_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id)
+    ALTER TABLE hdc_subcontract_event ADD CONSTRAINT fk_hdc_subcontract_event_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id);
   END IF;
 END;
 $hdc$;
@@ -3046,7 +3046,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_subcontract_event'::regclass
       AND conname = 'fk_hdc_subcontract_event_stage_id_hdc_stage'
   ) THEN
-    ALTER TABLE hdc_subcontract_event ADD CONSTRAINT fk_hdc_subcontract_event_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id)
+    ALTER TABLE hdc_subcontract_event ADD CONSTRAINT fk_hdc_subcontract_event_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id);
   END IF;
 END;
 $hdc$;
@@ -3058,7 +3058,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_subcontract_event'::regclass
       AND conname = 'fk_hdc_subcontract_event_subcontractor_id_hdc_subcontra'
   ) THEN
-    ALTER TABLE hdc_subcontract_event ADD CONSTRAINT fk_hdc_subcontract_event_subcontractor_id_hdc_subcontra FOREIGN KEY(subcontractor_id) REFERENCES hdc_subcontractor (id)
+    ALTER TABLE hdc_subcontract_event ADD CONSTRAINT fk_hdc_subcontract_event_subcontractor_id_hdc_subcontra FOREIGN KEY(subcontractor_id) REFERENCES hdc_subcontractor (id);
   END IF;
 END;
 $hdc$;
@@ -3070,7 +3070,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_subcontract_labour_attendance'::regclass
       AND conname = 'fk_hdc_subcontract_labour_attendance_project_id_hdc_pro'
   ) THEN
-    ALTER TABLE hdc_subcontract_labour_attendance ADD CONSTRAINT fk_hdc_subcontract_labour_attendance_project_id_hdc_pro FOREIGN KEY(project_id) REFERENCES hdc_project (id)
+    ALTER TABLE hdc_subcontract_labour_attendance ADD CONSTRAINT fk_hdc_subcontract_labour_attendance_project_id_hdc_pro FOREIGN KEY(project_id) REFERENCES hdc_project (id);
   END IF;
 END;
 $hdc$;
@@ -3082,7 +3082,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_subcontract_labour_attendance'::regclass
       AND conname = 'fk_hdc_subcontract_labour_attendance_stage_id_hdc_stage'
   ) THEN
-    ALTER TABLE hdc_subcontract_labour_attendance ADD CONSTRAINT fk_hdc_subcontract_labour_attendance_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id)
+    ALTER TABLE hdc_subcontract_labour_attendance ADD CONSTRAINT fk_hdc_subcontract_labour_attendance_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id);
   END IF;
 END;
 $hdc$;
@@ -3094,7 +3094,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_subcontract_labour_attendance'::regclass
       AND conname = 'fk_hdc_subcontract_labour_attendance_subcontractor_id_h'
   ) THEN
-    ALTER TABLE hdc_subcontract_labour_attendance ADD CONSTRAINT fk_hdc_subcontract_labour_attendance_subcontractor_id_h FOREIGN KEY(subcontractor_id) REFERENCES hdc_subcontractor (id)
+    ALTER TABLE hdc_subcontract_labour_attendance ADD CONSTRAINT fk_hdc_subcontract_labour_attendance_subcontractor_id_h FOREIGN KEY(subcontractor_id) REFERENCES hdc_subcontractor (id);
   END IF;
 END;
 $hdc$;
@@ -3106,7 +3106,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_subcontract_labour_attendance'::regclass
       AND conname = 'fk_hdc_subcontract_labour_attendance_worker_id_hdc_subc'
   ) THEN
-    ALTER TABLE hdc_subcontract_labour_attendance ADD CONSTRAINT fk_hdc_subcontract_labour_attendance_worker_id_hdc_subc FOREIGN KEY(worker_id) REFERENCES hdc_subcontract_labour_worker (id)
+    ALTER TABLE hdc_subcontract_labour_attendance ADD CONSTRAINT fk_hdc_subcontract_labour_attendance_worker_id_hdc_subc FOREIGN KEY(worker_id) REFERENCES hdc_subcontract_labour_worker (id);
   END IF;
 END;
 $hdc$;
@@ -3118,7 +3118,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_subcontract_labour_payment'::regclass
       AND conname = 'fk_hdc_subcontract_labour_payment_subcontractor_id_hdc_'
   ) THEN
-    ALTER TABLE hdc_subcontract_labour_payment ADD CONSTRAINT fk_hdc_subcontract_labour_payment_subcontractor_id_hdc_ FOREIGN KEY(subcontractor_id) REFERENCES hdc_subcontractor (id)
+    ALTER TABLE hdc_subcontract_labour_payment ADD CONSTRAINT fk_hdc_subcontract_labour_payment_subcontractor_id_hdc_ FOREIGN KEY(subcontractor_id) REFERENCES hdc_subcontractor (id);
   END IF;
 END;
 $hdc$;
@@ -3130,7 +3130,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_subcontract_labour_payment'::regclass
       AND conname = 'fk_hdc_subcontract_labour_payment_worker_id_hdc_subcont'
   ) THEN
-    ALTER TABLE hdc_subcontract_labour_payment ADD CONSTRAINT fk_hdc_subcontract_labour_payment_worker_id_hdc_subcont FOREIGN KEY(worker_id) REFERENCES hdc_subcontract_labour_worker (id)
+    ALTER TABLE hdc_subcontract_labour_payment ADD CONSTRAINT fk_hdc_subcontract_labour_payment_worker_id_hdc_subcont FOREIGN KEY(worker_id) REFERENCES hdc_subcontract_labour_worker (id);
   END IF;
 END;
 $hdc$;
@@ -3142,7 +3142,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_subcontract_labour_worker'::regclass
       AND conname = 'fk_hdc_subcontract_labour_worker_subcontractor_id_hdc_s'
   ) THEN
-    ALTER TABLE hdc_subcontract_labour_worker ADD CONSTRAINT fk_hdc_subcontract_labour_worker_subcontractor_id_hdc_s FOREIGN KEY(subcontractor_id) REFERENCES hdc_subcontractor (id)
+    ALTER TABLE hdc_subcontract_labour_worker ADD CONSTRAINT fk_hdc_subcontract_labour_worker_subcontractor_id_hdc_s FOREIGN KEY(subcontractor_id) REFERENCES hdc_subcontractor (id);
   END IF;
 END;
 $hdc$;
@@ -3154,7 +3154,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_subcontract_payment'::regclass
       AND conname = 'fk_hdc_subcontract_payment_project_id_hdc_project'
   ) THEN
-    ALTER TABLE hdc_subcontract_payment ADD CONSTRAINT fk_hdc_subcontract_payment_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id)
+    ALTER TABLE hdc_subcontract_payment ADD CONSTRAINT fk_hdc_subcontract_payment_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id);
   END IF;
 END;
 $hdc$;
@@ -3166,7 +3166,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_subcontract_payment'::regclass
       AND conname = 'fk_hdc_subcontract_payment_stage_id_hdc_stage'
   ) THEN
-    ALTER TABLE hdc_subcontract_payment ADD CONSTRAINT fk_hdc_subcontract_payment_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id)
+    ALTER TABLE hdc_subcontract_payment ADD CONSTRAINT fk_hdc_subcontract_payment_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id);
   END IF;
 END;
 $hdc$;
@@ -3178,7 +3178,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_subcontract_payment'::regclass
       AND conname = 'fk_hdc_subcontract_payment_subcontractor_id_hdc_subcont'
   ) THEN
-    ALTER TABLE hdc_subcontract_payment ADD CONSTRAINT fk_hdc_subcontract_payment_subcontractor_id_hdc_subcont FOREIGN KEY(subcontractor_id) REFERENCES hdc_subcontractor (id)
+    ALTER TABLE hdc_subcontract_payment ADD CONSTRAINT fk_hdc_subcontract_payment_subcontractor_id_hdc_subcont FOREIGN KEY(subcontractor_id) REFERENCES hdc_subcontractor (id);
   END IF;
 END;
 $hdc$;
@@ -3190,7 +3190,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_subcontract_team_attendance'::regclass
       AND conname = 'fk_hdc_subcontract_team_attendance_project_id_hdc_proje'
   ) THEN
-    ALTER TABLE hdc_subcontract_team_attendance ADD CONSTRAINT fk_hdc_subcontract_team_attendance_project_id_hdc_proje FOREIGN KEY(project_id) REFERENCES hdc_project (id)
+    ALTER TABLE hdc_subcontract_team_attendance ADD CONSTRAINT fk_hdc_subcontract_team_attendance_project_id_hdc_proje FOREIGN KEY(project_id) REFERENCES hdc_project (id);
   END IF;
 END;
 $hdc$;
@@ -3202,7 +3202,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_subcontract_team_attendance'::regclass
       AND conname = 'fk_hdc_subcontract_team_attendance_stage_id_hdc_stage'
   ) THEN
-    ALTER TABLE hdc_subcontract_team_attendance ADD CONSTRAINT fk_hdc_subcontract_team_attendance_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id)
+    ALTER TABLE hdc_subcontract_team_attendance ADD CONSTRAINT fk_hdc_subcontract_team_attendance_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id);
   END IF;
 END;
 $hdc$;
@@ -3214,7 +3214,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_subcontract_team_attendance'::regclass
       AND conname = 'fk_hdc_subcontract_team_attendance_subcontractor_id_hdc'
   ) THEN
-    ALTER TABLE hdc_subcontract_team_attendance ADD CONSTRAINT fk_hdc_subcontract_team_attendance_subcontractor_id_hdc FOREIGN KEY(subcontractor_id) REFERENCES hdc_subcontractor (id)
+    ALTER TABLE hdc_subcontract_team_attendance ADD CONSTRAINT fk_hdc_subcontract_team_attendance_subcontractor_id_hdc FOREIGN KEY(subcontractor_id) REFERENCES hdc_subcontractor (id);
   END IF;
 END;
 $hdc$;
@@ -3226,7 +3226,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_subcontractor'::regclass
       AND conname = 'fk_hdc_subcontractor_project_id_hdc_project'
   ) THEN
-    ALTER TABLE hdc_subcontractor ADD CONSTRAINT fk_hdc_subcontractor_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id)
+    ALTER TABLE hdc_subcontractor ADD CONSTRAINT fk_hdc_subcontractor_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id);
   END IF;
 END;
 $hdc$;
@@ -3238,7 +3238,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_subcontractor'::regclass
       AND conname = 'fk_hdc_subcontractor_stage_id_hdc_stage'
   ) THEN
-    ALTER TABLE hdc_subcontractor ADD CONSTRAINT fk_hdc_subcontractor_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id)
+    ALTER TABLE hdc_subcontractor ADD CONSTRAINT fk_hdc_subcontractor_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id);
   END IF;
 END;
 $hdc$;
@@ -3250,7 +3250,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_supplier_category'::regclass
       AND conname = 'fk_hdc_supplier_category_category_id_hdc_material_categ'
   ) THEN
-    ALTER TABLE hdc_supplier_category ADD CONSTRAINT fk_hdc_supplier_category_category_id_hdc_material_categ FOREIGN KEY(category_id) REFERENCES hdc_material_category (id)
+    ALTER TABLE hdc_supplier_category ADD CONSTRAINT fk_hdc_supplier_category_category_id_hdc_material_categ FOREIGN KEY(category_id) REFERENCES hdc_material_category (id);
   END IF;
 END;
 $hdc$;
@@ -3262,7 +3262,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_supplier_category'::regclass
       AND conname = 'fk_hdc_supplier_category_supplier_id_hdc_supplier'
   ) THEN
-    ALTER TABLE hdc_supplier_category ADD CONSTRAINT fk_hdc_supplier_category_supplier_id_hdc_supplier FOREIGN KEY(supplier_id) REFERENCES hdc_supplier (id)
+    ALTER TABLE hdc_supplier_category ADD CONSTRAINT fk_hdc_supplier_category_supplier_id_hdc_supplier FOREIGN KEY(supplier_id) REFERENCES hdc_supplier (id);
   END IF;
 END;
 $hdc$;
@@ -3274,7 +3274,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_supplier_ledger'::regclass
       AND conname = 'fk_hdc_supplier_ledger_supplier_id_hdc_supplier'
   ) THEN
-    ALTER TABLE hdc_supplier_ledger ADD CONSTRAINT fk_hdc_supplier_ledger_supplier_id_hdc_supplier FOREIGN KEY(supplier_id) REFERENCES hdc_supplier (id)
+    ALTER TABLE hdc_supplier_ledger ADD CONSTRAINT fk_hdc_supplier_ledger_supplier_id_hdc_supplier FOREIGN KEY(supplier_id) REFERENCES hdc_supplier (id);
   END IF;
 END;
 $hdc$;
@@ -3286,7 +3286,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_supplier_site'::regclass
       AND conname = 'fk_hdc_supplier_site_project_id_hdc_project'
   ) THEN
-    ALTER TABLE hdc_supplier_site ADD CONSTRAINT fk_hdc_supplier_site_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id)
+    ALTER TABLE hdc_supplier_site ADD CONSTRAINT fk_hdc_supplier_site_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id);
   END IF;
 END;
 $hdc$;
@@ -3298,7 +3298,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_supplier_site'::regclass
       AND conname = 'fk_hdc_supplier_site_supplier_id_hdc_supplier'
   ) THEN
-    ALTER TABLE hdc_supplier_site ADD CONSTRAINT fk_hdc_supplier_site_supplier_id_hdc_supplier FOREIGN KEY(supplier_id) REFERENCES hdc_supplier (id)
+    ALTER TABLE hdc_supplier_site ADD CONSTRAINT fk_hdc_supplier_site_supplier_id_hdc_supplier FOREIGN KEY(supplier_id) REFERENCES hdc_supplier (id);
   END IF;
 END;
 $hdc$;
@@ -3310,7 +3310,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_time_entry'::regclass
       AND conname = 'fk_hdc_time_entry_attendance_day_id_hdc_attendance_day'
   ) THEN
-    ALTER TABLE hdc_time_entry ADD CONSTRAINT fk_hdc_time_entry_attendance_day_id_hdc_attendance_day FOREIGN KEY(attendance_day_id) REFERENCES hdc_attendance_day (id)
+    ALTER TABLE hdc_time_entry ADD CONSTRAINT fk_hdc_time_entry_attendance_day_id_hdc_attendance_day FOREIGN KEY(attendance_day_id) REFERENCES hdc_attendance_day (id);
   END IF;
 END;
 $hdc$;
@@ -3322,7 +3322,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_time_entry'::regclass
       AND conname = 'fk_hdc_time_entry_project_id_hdc_project'
   ) THEN
-    ALTER TABLE hdc_time_entry ADD CONSTRAINT fk_hdc_time_entry_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id)
+    ALTER TABLE hdc_time_entry ADD CONSTRAINT fk_hdc_time_entry_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id);
   END IF;
 END;
 $hdc$;
@@ -3334,7 +3334,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_time_entry'::regclass
       AND conname = 'fk_hdc_time_entry_stage_id_hdc_stage'
   ) THEN
-    ALTER TABLE hdc_time_entry ADD CONSTRAINT fk_hdc_time_entry_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id)
+    ALTER TABLE hdc_time_entry ADD CONSTRAINT fk_hdc_time_entry_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id);
   END IF;
 END;
 $hdc$;
@@ -3346,7 +3346,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_time_entry'::regclass
       AND conname = 'fk_hdc_time_entry_worker_id_hdc_worker'
   ) THEN
-    ALTER TABLE hdc_time_entry ADD CONSTRAINT fk_hdc_time_entry_worker_id_hdc_worker FOREIGN KEY(worker_id) REFERENCES hdc_worker (id)
+    ALTER TABLE hdc_time_entry ADD CONSTRAINT fk_hdc_time_entry_worker_id_hdc_worker FOREIGN KEY(worker_id) REFERENCES hdc_worker (id);
   END IF;
 END;
 $hdc$;
@@ -3358,7 +3358,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool'::regclass
       AND conname = 'fk_hdc_tool_category_id_hdc_tool_category'
   ) THEN
-    ALTER TABLE hdc_tool ADD CONSTRAINT fk_hdc_tool_category_id_hdc_tool_category FOREIGN KEY(category_id) REFERENCES hdc_tool_category (id)
+    ALTER TABLE hdc_tool ADD CONSTRAINT fk_hdc_tool_category_id_hdc_tool_category FOREIGN KEY(category_id) REFERENCES hdc_tool_category (id);
   END IF;
 END;
 $hdc$;
@@ -3370,7 +3370,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_audit'::regclass
       AND conname = 'fk_hdc_tool_audit_created_by_hdc_user'
   ) THEN
-    ALTER TABLE hdc_tool_audit ADD CONSTRAINT fk_hdc_tool_audit_created_by_hdc_user FOREIGN KEY(created_by) REFERENCES hdc_user (id)
+    ALTER TABLE hdc_tool_audit ADD CONSTRAINT fk_hdc_tool_audit_created_by_hdc_user FOREIGN KEY(created_by) REFERENCES hdc_user (id);
   END IF;
 END;
 $hdc$;
@@ -3382,7 +3382,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_audit'::regclass
       AND conname = 'fk_hdc_tool_audit_project_id_hdc_project'
   ) THEN
-    ALTER TABLE hdc_tool_audit ADD CONSTRAINT fk_hdc_tool_audit_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id)
+    ALTER TABLE hdc_tool_audit ADD CONSTRAINT fk_hdc_tool_audit_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id);
   END IF;
 END;
 $hdc$;
@@ -3394,7 +3394,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_audit'::regclass
       AND conname = 'fk_hdc_tool_audit_stage_id_hdc_stage'
   ) THEN
-    ALTER TABLE hdc_tool_audit ADD CONSTRAINT fk_hdc_tool_audit_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id)
+    ALTER TABLE hdc_tool_audit ADD CONSTRAINT fk_hdc_tool_audit_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id);
   END IF;
 END;
 $hdc$;
@@ -3406,7 +3406,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_audit_line'::regclass
       AND conname = 'fk_hdc_tool_audit_line_adjusted_by_hdc_user'
   ) THEN
-    ALTER TABLE hdc_tool_audit_line ADD CONSTRAINT fk_hdc_tool_audit_line_adjusted_by_hdc_user FOREIGN KEY(adjusted_by) REFERENCES hdc_user (id)
+    ALTER TABLE hdc_tool_audit_line ADD CONSTRAINT fk_hdc_tool_audit_line_adjusted_by_hdc_user FOREIGN KEY(adjusted_by) REFERENCES hdc_user (id);
   END IF;
 END;
 $hdc$;
@@ -3418,7 +3418,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_audit_line'::regclass
       AND conname = 'fk_hdc_tool_audit_line_audit_id_hdc_tool_audit'
   ) THEN
-    ALTER TABLE hdc_tool_audit_line ADD CONSTRAINT fk_hdc_tool_audit_line_audit_id_hdc_tool_audit FOREIGN KEY(audit_id) REFERENCES hdc_tool_audit (id)
+    ALTER TABLE hdc_tool_audit_line ADD CONSTRAINT fk_hdc_tool_audit_line_audit_id_hdc_tool_audit FOREIGN KEY(audit_id) REFERENCES hdc_tool_audit (id);
   END IF;
 END;
 $hdc$;
@@ -3430,7 +3430,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_audit_line'::regclass
       AND conname = 'fk_hdc_tool_audit_line_scrap_id_hdc_tool_scrap'
   ) THEN
-    ALTER TABLE hdc_tool_audit_line ADD CONSTRAINT fk_hdc_tool_audit_line_scrap_id_hdc_tool_scrap FOREIGN KEY(scrap_id) REFERENCES hdc_tool_scrap (id)
+    ALTER TABLE hdc_tool_audit_line ADD CONSTRAINT fk_hdc_tool_audit_line_scrap_id_hdc_tool_scrap FOREIGN KEY(scrap_id) REFERENCES hdc_tool_scrap (id);
   END IF;
 END;
 $hdc$;
@@ -3442,7 +3442,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_audit_line'::regclass
       AND conname = 'fk_hdc_tool_audit_line_tool_id_hdc_tool'
   ) THEN
-    ALTER TABLE hdc_tool_audit_line ADD CONSTRAINT fk_hdc_tool_audit_line_tool_id_hdc_tool FOREIGN KEY(tool_id) REFERENCES hdc_tool (id)
+    ALTER TABLE hdc_tool_audit_line ADD CONSTRAINT fk_hdc_tool_audit_line_tool_id_hdc_tool FOREIGN KEY(tool_id) REFERENCES hdc_tool (id);
   END IF;
 END;
 $hdc$;
@@ -3454,7 +3454,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_movement_log'::regclass
       AND conname = 'fk_hdc_tool_movement_log_rental_id_hdc_tool_rental'
   ) THEN
-    ALTER TABLE hdc_tool_movement_log ADD CONSTRAINT fk_hdc_tool_movement_log_rental_id_hdc_tool_rental FOREIGN KEY(rental_id) REFERENCES hdc_tool_rental (id)
+    ALTER TABLE hdc_tool_movement_log ADD CONSTRAINT fk_hdc_tool_movement_log_rental_id_hdc_tool_rental FOREIGN KEY(rental_id) REFERENCES hdc_tool_rental (id);
   END IF;
 END;
 $hdc$;
@@ -3466,7 +3466,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_movement_log'::regclass
       AND conname = 'fk_hdc_tool_movement_log_return_id_hdc_tool_rental_retu'
   ) THEN
-    ALTER TABLE hdc_tool_movement_log ADD CONSTRAINT fk_hdc_tool_movement_log_return_id_hdc_tool_rental_retu FOREIGN KEY(return_id) REFERENCES hdc_tool_rental_return (id)
+    ALTER TABLE hdc_tool_movement_log ADD CONSTRAINT fk_hdc_tool_movement_log_return_id_hdc_tool_rental_retu FOREIGN KEY(return_id) REFERENCES hdc_tool_rental_return (id);
   END IF;
 END;
 $hdc$;
@@ -3478,7 +3478,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_movement_log'::regclass
       AND conname = 'fk_hdc_tool_movement_log_tool_id_hdc_tool'
   ) THEN
-    ALTER TABLE hdc_tool_movement_log ADD CONSTRAINT fk_hdc_tool_movement_log_tool_id_hdc_tool FOREIGN KEY(tool_id) REFERENCES hdc_tool (id)
+    ALTER TABLE hdc_tool_movement_log ADD CONSTRAINT fk_hdc_tool_movement_log_tool_id_hdc_tool FOREIGN KEY(tool_id) REFERENCES hdc_tool (id);
   END IF;
 END;
 $hdc$;
@@ -3490,7 +3490,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_movement_log'::regclass
       AND conname = 'fk_hdc_tool_movement_log_transfer_id_hdc_tool_rental_tr'
   ) THEN
-    ALTER TABLE hdc_tool_movement_log ADD CONSTRAINT fk_hdc_tool_movement_log_transfer_id_hdc_tool_rental_tr FOREIGN KEY(transfer_id) REFERENCES hdc_tool_rental_transfer (id)
+    ALTER TABLE hdc_tool_movement_log ADD CONSTRAINT fk_hdc_tool_movement_log_transfer_id_hdc_tool_rental_tr FOREIGN KEY(transfer_id) REFERENCES hdc_tool_rental_transfer (id);
   END IF;
 END;
 $hdc$;
@@ -3502,7 +3502,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_purchase'::regclass
       AND conname = 'fk_hdc_tool_purchase_created_by_hdc_user'
   ) THEN
-    ALTER TABLE hdc_tool_purchase ADD CONSTRAINT fk_hdc_tool_purchase_created_by_hdc_user FOREIGN KEY(created_by) REFERENCES hdc_user (id)
+    ALTER TABLE hdc_tool_purchase ADD CONSTRAINT fk_hdc_tool_purchase_created_by_hdc_user FOREIGN KEY(created_by) REFERENCES hdc_user (id);
   END IF;
 END;
 $hdc$;
@@ -3514,7 +3514,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_purchase'::regclass
       AND conname = 'fk_hdc_tool_purchase_tool_id_hdc_tool'
   ) THEN
-    ALTER TABLE hdc_tool_purchase ADD CONSTRAINT fk_hdc_tool_purchase_tool_id_hdc_tool FOREIGN KEY(tool_id) REFERENCES hdc_tool (id)
+    ALTER TABLE hdc_tool_purchase ADD CONSTRAINT fk_hdc_tool_purchase_tool_id_hdc_tool FOREIGN KEY(tool_id) REFERENCES hdc_tool (id);
   END IF;
 END;
 $hdc$;
@@ -3526,7 +3526,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental'::regclass
       AND conname = 'fk_hdc_tool_rental_created_by_hdc_user'
   ) THEN
-    ALTER TABLE hdc_tool_rental ADD CONSTRAINT fk_hdc_tool_rental_created_by_hdc_user FOREIGN KEY(created_by) REFERENCES hdc_user (id)
+    ALTER TABLE hdc_tool_rental ADD CONSTRAINT fk_hdc_tool_rental_created_by_hdc_user FOREIGN KEY(created_by) REFERENCES hdc_user (id);
   END IF;
 END;
 $hdc$;
@@ -3538,7 +3538,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental'::regclass
       AND conname = 'fk_hdc_tool_rental_project_id_hdc_project'
   ) THEN
-    ALTER TABLE hdc_tool_rental ADD CONSTRAINT fk_hdc_tool_rental_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id)
+    ALTER TABLE hdc_tool_rental ADD CONSTRAINT fk_hdc_tool_rental_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id);
   END IF;
 END;
 $hdc$;
@@ -3550,7 +3550,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental'::regclass
       AND conname = 'fk_hdc_tool_rental_stage_id_hdc_stage'
   ) THEN
-    ALTER TABLE hdc_tool_rental ADD CONSTRAINT fk_hdc_tool_rental_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id)
+    ALTER TABLE hdc_tool_rental ADD CONSTRAINT fk_hdc_tool_rental_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id);
   END IF;
 END;
 $hdc$;
@@ -3562,7 +3562,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental'::regclass
       AND conname = 'fk_hdc_tool_rental_voided_by_hdc_user'
   ) THEN
-    ALTER TABLE hdc_tool_rental ADD CONSTRAINT fk_hdc_tool_rental_voided_by_hdc_user FOREIGN KEY(voided_by) REFERENCES hdc_user (id)
+    ALTER TABLE hdc_tool_rental ADD CONSTRAINT fk_hdc_tool_rental_voided_by_hdc_user FOREIGN KEY(voided_by) REFERENCES hdc_user (id);
   END IF;
 END;
 $hdc$;
@@ -3574,7 +3574,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental_account_txn'::regclass
       AND conname = 'fk_hdc_tool_rental_account_txn_account_txn_id_hdc_accou'
   ) THEN
-    ALTER TABLE hdc_tool_rental_account_txn ADD CONSTRAINT fk_hdc_tool_rental_account_txn_account_txn_id_hdc_accou FOREIGN KEY(account_txn_id) REFERENCES hdc_account_txn (id)
+    ALTER TABLE hdc_tool_rental_account_txn ADD CONSTRAINT fk_hdc_tool_rental_account_txn_account_txn_id_hdc_accou FOREIGN KEY(account_txn_id) REFERENCES hdc_account_txn (id);
   END IF;
 END;
 $hdc$;
@@ -3586,7 +3586,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental_account_txn'::regclass
       AND conname = 'fk_hdc_tool_rental_account_txn_payment_id_hdc_tool_rent'
   ) THEN
-    ALTER TABLE hdc_tool_rental_account_txn ADD CONSTRAINT fk_hdc_tool_rental_account_txn_payment_id_hdc_tool_rent FOREIGN KEY(payment_id) REFERENCES hdc_tool_rental_payment (id)
+    ALTER TABLE hdc_tool_rental_account_txn ADD CONSTRAINT fk_hdc_tool_rental_account_txn_payment_id_hdc_tool_rent FOREIGN KEY(payment_id) REFERENCES hdc_tool_rental_payment (id);
   END IF;
 END;
 $hdc$;
@@ -3598,7 +3598,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental_discount'::regclass
       AND conname = 'fk_hdc_tool_rental_discount_created_by_hdc_user'
   ) THEN
-    ALTER TABLE hdc_tool_rental_discount ADD CONSTRAINT fk_hdc_tool_rental_discount_created_by_hdc_user FOREIGN KEY(created_by) REFERENCES hdc_user (id)
+    ALTER TABLE hdc_tool_rental_discount ADD CONSTRAINT fk_hdc_tool_rental_discount_created_by_hdc_user FOREIGN KEY(created_by) REFERENCES hdc_user (id);
   END IF;
 END;
 $hdc$;
@@ -3610,7 +3610,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental_discount'::regclass
       AND conname = 'fk_hdc_tool_rental_discount_payment_id_hdc_tool_rental_'
   ) THEN
-    ALTER TABLE hdc_tool_rental_discount ADD CONSTRAINT fk_hdc_tool_rental_discount_payment_id_hdc_tool_rental_ FOREIGN KEY(payment_id) REFERENCES hdc_tool_rental_payment (id)
+    ALTER TABLE hdc_tool_rental_discount ADD CONSTRAINT fk_hdc_tool_rental_discount_payment_id_hdc_tool_rental_ FOREIGN KEY(payment_id) REFERENCES hdc_tool_rental_payment (id);
   END IF;
 END;
 $hdc$;
@@ -3622,7 +3622,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental_discount'::regclass
       AND conname = 'fk_hdc_tool_rental_discount_rental_id_hdc_tool_rental'
   ) THEN
-    ALTER TABLE hdc_tool_rental_discount ADD CONSTRAINT fk_hdc_tool_rental_discount_rental_id_hdc_tool_rental FOREIGN KEY(rental_id) REFERENCES hdc_tool_rental (id)
+    ALTER TABLE hdc_tool_rental_discount ADD CONSTRAINT fk_hdc_tool_rental_discount_rental_id_hdc_tool_rental FOREIGN KEY(rental_id) REFERENCES hdc_tool_rental (id);
   END IF;
 END;
 $hdc$;
@@ -3634,7 +3634,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental_discount'::regclass
       AND conname = 'fk_hdc_tool_rental_discount_return_id_hdc_tool_rental_r'
   ) THEN
-    ALTER TABLE hdc_tool_rental_discount ADD CONSTRAINT fk_hdc_tool_rental_discount_return_id_hdc_tool_rental_r FOREIGN KEY(return_id) REFERENCES hdc_tool_rental_return (id)
+    ALTER TABLE hdc_tool_rental_discount ADD CONSTRAINT fk_hdc_tool_rental_discount_return_id_hdc_tool_rental_r FOREIGN KEY(return_id) REFERENCES hdc_tool_rental_return (id);
   END IF;
 END;
 $hdc$;
@@ -3646,7 +3646,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental_item'::regclass
       AND conname = 'fk_hdc_tool_rental_item_rental_id_hdc_tool_rental'
   ) THEN
-    ALTER TABLE hdc_tool_rental_item ADD CONSTRAINT fk_hdc_tool_rental_item_rental_id_hdc_tool_rental FOREIGN KEY(rental_id) REFERENCES hdc_tool_rental (id)
+    ALTER TABLE hdc_tool_rental_item ADD CONSTRAINT fk_hdc_tool_rental_item_rental_id_hdc_tool_rental FOREIGN KEY(rental_id) REFERENCES hdc_tool_rental (id);
   END IF;
 END;
 $hdc$;
@@ -3658,7 +3658,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental_item'::regclass
       AND conname = 'fk_hdc_tool_rental_item_tool_id_hdc_tool'
   ) THEN
-    ALTER TABLE hdc_tool_rental_item ADD CONSTRAINT fk_hdc_tool_rental_item_tool_id_hdc_tool FOREIGN KEY(tool_id) REFERENCES hdc_tool (id)
+    ALTER TABLE hdc_tool_rental_item ADD CONSTRAINT fk_hdc_tool_rental_item_tool_id_hdc_tool FOREIGN KEY(tool_id) REFERENCES hdc_tool (id);
   END IF;
 END;
 $hdc$;
@@ -3670,7 +3670,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental_payment'::regclass
       AND conname = 'fk_hdc_tool_rental_payment_created_by_hdc_user'
   ) THEN
-    ALTER TABLE hdc_tool_rental_payment ADD CONSTRAINT fk_hdc_tool_rental_payment_created_by_hdc_user FOREIGN KEY(created_by) REFERENCES hdc_user (id)
+    ALTER TABLE hdc_tool_rental_payment ADD CONSTRAINT fk_hdc_tool_rental_payment_created_by_hdc_user FOREIGN KEY(created_by) REFERENCES hdc_user (id);
   END IF;
 END;
 $hdc$;
@@ -3682,7 +3682,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental_payment'::regclass
       AND conname = 'fk_hdc_tool_rental_payment_received_to_account_id_hdc_a'
   ) THEN
-    ALTER TABLE hdc_tool_rental_payment ADD CONSTRAINT fk_hdc_tool_rental_payment_received_to_account_id_hdc_a FOREIGN KEY(received_to_account_id) REFERENCES hdc_account (id)
+    ALTER TABLE hdc_tool_rental_payment ADD CONSTRAINT fk_hdc_tool_rental_payment_received_to_account_id_hdc_a FOREIGN KEY(received_to_account_id) REFERENCES hdc_account (id);
   END IF;
 END;
 $hdc$;
@@ -3694,7 +3694,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental_payment'::regclass
       AND conname = 'fk_hdc_tool_rental_payment_rental_id_hdc_tool_rental'
   ) THEN
-    ALTER TABLE hdc_tool_rental_payment ADD CONSTRAINT fk_hdc_tool_rental_payment_rental_id_hdc_tool_rental FOREIGN KEY(rental_id) REFERENCES hdc_tool_rental (id)
+    ALTER TABLE hdc_tool_rental_payment ADD CONSTRAINT fk_hdc_tool_rental_payment_rental_id_hdc_tool_rental FOREIGN KEY(rental_id) REFERENCES hdc_tool_rental (id);
   END IF;
 END;
 $hdc$;
@@ -3706,7 +3706,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental_payment'::regclass
       AND conname = 'fk_hdc_tool_rental_payment_return_id_hdc_tool_rental_re'
   ) THEN
-    ALTER TABLE hdc_tool_rental_payment ADD CONSTRAINT fk_hdc_tool_rental_payment_return_id_hdc_tool_rental_re FOREIGN KEY(return_id) REFERENCES hdc_tool_rental_return (id)
+    ALTER TABLE hdc_tool_rental_payment ADD CONSTRAINT fk_hdc_tool_rental_payment_return_id_hdc_tool_rental_re FOREIGN KEY(return_id) REFERENCES hdc_tool_rental_return (id);
   END IF;
 END;
 $hdc$;
@@ -3718,7 +3718,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental_return'::regclass
       AND conname = 'fk_hdc_tool_rental_return_created_by_hdc_user'
   ) THEN
-    ALTER TABLE hdc_tool_rental_return ADD CONSTRAINT fk_hdc_tool_rental_return_created_by_hdc_user FOREIGN KEY(created_by) REFERENCES hdc_user (id)
+    ALTER TABLE hdc_tool_rental_return ADD CONSTRAINT fk_hdc_tool_rental_return_created_by_hdc_user FOREIGN KEY(created_by) REFERENCES hdc_user (id);
   END IF;
 END;
 $hdc$;
@@ -3730,7 +3730,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental_return'::regclass
       AND conname = 'fk_hdc_tool_rental_return_rental_id_hdc_tool_rental'
   ) THEN
-    ALTER TABLE hdc_tool_rental_return ADD CONSTRAINT fk_hdc_tool_rental_return_rental_id_hdc_tool_rental FOREIGN KEY(rental_id) REFERENCES hdc_tool_rental (id)
+    ALTER TABLE hdc_tool_rental_return ADD CONSTRAINT fk_hdc_tool_rental_return_rental_id_hdc_tool_rental FOREIGN KEY(rental_id) REFERENCES hdc_tool_rental (id);
   END IF;
 END;
 $hdc$;
@@ -3742,7 +3742,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental_return_item'::regclass
       AND conname = 'fk_hdc_tool_rental_return_item_rental_item_id_hdc_tool_'
   ) THEN
-    ALTER TABLE hdc_tool_rental_return_item ADD CONSTRAINT fk_hdc_tool_rental_return_item_rental_item_id_hdc_tool_ FOREIGN KEY(rental_item_id) REFERENCES hdc_tool_rental_item (id)
+    ALTER TABLE hdc_tool_rental_return_item ADD CONSTRAINT fk_hdc_tool_rental_return_item_rental_item_id_hdc_tool_ FOREIGN KEY(rental_item_id) REFERENCES hdc_tool_rental_item (id);
   END IF;
 END;
 $hdc$;
@@ -3754,7 +3754,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental_return_item'::regclass
       AND conname = 'fk_hdc_tool_rental_return_item_return_id_hdc_tool_renta'
   ) THEN
-    ALTER TABLE hdc_tool_rental_return_item ADD CONSTRAINT fk_hdc_tool_rental_return_item_return_id_hdc_tool_renta FOREIGN KEY(return_id) REFERENCES hdc_tool_rental_return (id)
+    ALTER TABLE hdc_tool_rental_return_item ADD CONSTRAINT fk_hdc_tool_rental_return_item_return_id_hdc_tool_renta FOREIGN KEY(return_id) REFERENCES hdc_tool_rental_return (id);
   END IF;
 END;
 $hdc$;
@@ -3766,7 +3766,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental_return_item'::regclass
       AND conname = 'fk_hdc_tool_rental_return_item_tool_id_hdc_tool'
   ) THEN
-    ALTER TABLE hdc_tool_rental_return_item ADD CONSTRAINT fk_hdc_tool_rental_return_item_tool_id_hdc_tool FOREIGN KEY(tool_id) REFERENCES hdc_tool (id)
+    ALTER TABLE hdc_tool_rental_return_item ADD CONSTRAINT fk_hdc_tool_rental_return_item_tool_id_hdc_tool FOREIGN KEY(tool_id) REFERENCES hdc_tool (id);
   END IF;
 END;
 $hdc$;
@@ -3778,7 +3778,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental_transfer'::regclass
       AND conname = 'fk_hdc_tool_rental_transfer_created_by_hdc_user'
   ) THEN
-    ALTER TABLE hdc_tool_rental_transfer ADD CONSTRAINT fk_hdc_tool_rental_transfer_created_by_hdc_user FOREIGN KEY(created_by) REFERENCES hdc_user (id)
+    ALTER TABLE hdc_tool_rental_transfer ADD CONSTRAINT fk_hdc_tool_rental_transfer_created_by_hdc_user FOREIGN KEY(created_by) REFERENCES hdc_user (id);
   END IF;
 END;
 $hdc$;
@@ -3790,7 +3790,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental_transfer'::regclass
       AND conname = 'fk_hdc_tool_rental_transfer_from_project_id_hdc_project'
   ) THEN
-    ALTER TABLE hdc_tool_rental_transfer ADD CONSTRAINT fk_hdc_tool_rental_transfer_from_project_id_hdc_project FOREIGN KEY(from_project_id) REFERENCES hdc_project (id)
+    ALTER TABLE hdc_tool_rental_transfer ADD CONSTRAINT fk_hdc_tool_rental_transfer_from_project_id_hdc_project FOREIGN KEY(from_project_id) REFERENCES hdc_project (id);
   END IF;
 END;
 $hdc$;
@@ -3802,7 +3802,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental_transfer'::regclass
       AND conname = 'fk_hdc_tool_rental_transfer_from_stage_id_hdc_stage'
   ) THEN
-    ALTER TABLE hdc_tool_rental_transfer ADD CONSTRAINT fk_hdc_tool_rental_transfer_from_stage_id_hdc_stage FOREIGN KEY(from_stage_id) REFERENCES hdc_stage (id)
+    ALTER TABLE hdc_tool_rental_transfer ADD CONSTRAINT fk_hdc_tool_rental_transfer_from_stage_id_hdc_stage FOREIGN KEY(from_stage_id) REFERENCES hdc_stage (id);
   END IF;
 END;
 $hdc$;
@@ -3814,7 +3814,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental_transfer'::regclass
       AND conname = 'fk_hdc_tool_rental_transfer_rental_id_hdc_tool_rental'
   ) THEN
-    ALTER TABLE hdc_tool_rental_transfer ADD CONSTRAINT fk_hdc_tool_rental_transfer_rental_id_hdc_tool_rental FOREIGN KEY(rental_id) REFERENCES hdc_tool_rental (id)
+    ALTER TABLE hdc_tool_rental_transfer ADD CONSTRAINT fk_hdc_tool_rental_transfer_rental_id_hdc_tool_rental FOREIGN KEY(rental_id) REFERENCES hdc_tool_rental (id);
   END IF;
 END;
 $hdc$;
@@ -3826,7 +3826,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental_transfer'::regclass
       AND conname = 'fk_hdc_tool_rental_transfer_to_project_id_hdc_project'
   ) THEN
-    ALTER TABLE hdc_tool_rental_transfer ADD CONSTRAINT fk_hdc_tool_rental_transfer_to_project_id_hdc_project FOREIGN KEY(to_project_id) REFERENCES hdc_project (id)
+    ALTER TABLE hdc_tool_rental_transfer ADD CONSTRAINT fk_hdc_tool_rental_transfer_to_project_id_hdc_project FOREIGN KEY(to_project_id) REFERENCES hdc_project (id);
   END IF;
 END;
 $hdc$;
@@ -3838,7 +3838,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental_transfer'::regclass
       AND conname = 'fk_hdc_tool_rental_transfer_to_rental_id_hdc_tool_renta'
   ) THEN
-    ALTER TABLE hdc_tool_rental_transfer ADD CONSTRAINT fk_hdc_tool_rental_transfer_to_rental_id_hdc_tool_renta FOREIGN KEY(to_rental_id) REFERENCES hdc_tool_rental (id)
+    ALTER TABLE hdc_tool_rental_transfer ADD CONSTRAINT fk_hdc_tool_rental_transfer_to_rental_id_hdc_tool_renta FOREIGN KEY(to_rental_id) REFERENCES hdc_tool_rental (id);
   END IF;
 END;
 $hdc$;
@@ -3850,7 +3850,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental_transfer'::regclass
       AND conname = 'fk_hdc_tool_rental_transfer_to_stage_id_hdc_stage'
   ) THEN
-    ALTER TABLE hdc_tool_rental_transfer ADD CONSTRAINT fk_hdc_tool_rental_transfer_to_stage_id_hdc_stage FOREIGN KEY(to_stage_id) REFERENCES hdc_stage (id)
+    ALTER TABLE hdc_tool_rental_transfer ADD CONSTRAINT fk_hdc_tool_rental_transfer_to_stage_id_hdc_stage FOREIGN KEY(to_stage_id) REFERENCES hdc_stage (id);
   END IF;
 END;
 $hdc$;
@@ -3862,7 +3862,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental_transfer_item'::regclass
       AND conname = 'fk_hdc_tool_rental_transfer_item_rental_item_id_hdc_too'
   ) THEN
-    ALTER TABLE hdc_tool_rental_transfer_item ADD CONSTRAINT fk_hdc_tool_rental_transfer_item_rental_item_id_hdc_too FOREIGN KEY(rental_item_id) REFERENCES hdc_tool_rental_item (id)
+    ALTER TABLE hdc_tool_rental_transfer_item ADD CONSTRAINT fk_hdc_tool_rental_transfer_item_rental_item_id_hdc_too FOREIGN KEY(rental_item_id) REFERENCES hdc_tool_rental_item (id);
   END IF;
 END;
 $hdc$;
@@ -3874,7 +3874,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental_transfer_item'::regclass
       AND conname = 'fk_hdc_tool_rental_transfer_item_tool_id_hdc_tool'
   ) THEN
-    ALTER TABLE hdc_tool_rental_transfer_item ADD CONSTRAINT fk_hdc_tool_rental_transfer_item_tool_id_hdc_tool FOREIGN KEY(tool_id) REFERENCES hdc_tool (id)
+    ALTER TABLE hdc_tool_rental_transfer_item ADD CONSTRAINT fk_hdc_tool_rental_transfer_item_tool_id_hdc_tool FOREIGN KEY(tool_id) REFERENCES hdc_tool (id);
   END IF;
 END;
 $hdc$;
@@ -3886,7 +3886,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_rental_transfer_item'::regclass
       AND conname = 'fk_hdc_tool_rental_transfer_item_transfer_id_hdc_tool_r'
   ) THEN
-    ALTER TABLE hdc_tool_rental_transfer_item ADD CONSTRAINT fk_hdc_tool_rental_transfer_item_transfer_id_hdc_tool_r FOREIGN KEY(transfer_id) REFERENCES hdc_tool_rental_transfer (id)
+    ALTER TABLE hdc_tool_rental_transfer_item ADD CONSTRAINT fk_hdc_tool_rental_transfer_item_transfer_id_hdc_tool_r FOREIGN KEY(transfer_id) REFERENCES hdc_tool_rental_transfer (id);
   END IF;
 END;
 $hdc$;
@@ -3898,7 +3898,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_scrap'::regclass
       AND conname = 'fk_hdc_tool_scrap_created_by_hdc_user'
   ) THEN
-    ALTER TABLE hdc_tool_scrap ADD CONSTRAINT fk_hdc_tool_scrap_created_by_hdc_user FOREIGN KEY(created_by) REFERENCES hdc_user (id)
+    ALTER TABLE hdc_tool_scrap ADD CONSTRAINT fk_hdc_tool_scrap_created_by_hdc_user FOREIGN KEY(created_by) REFERENCES hdc_user (id);
   END IF;
 END;
 $hdc$;
@@ -3910,7 +3910,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_scrap'::regclass
       AND conname = 'fk_hdc_tool_scrap_tool_id_hdc_tool'
   ) THEN
-    ALTER TABLE hdc_tool_scrap ADD CONSTRAINT fk_hdc_tool_scrap_tool_id_hdc_tool FOREIGN KEY(tool_id) REFERENCES hdc_tool (id)
+    ALTER TABLE hdc_tool_scrap ADD CONSTRAINT fk_hdc_tool_scrap_tool_id_hdc_tool FOREIGN KEY(tool_id) REFERENCES hdc_tool (id);
   END IF;
 END;
 $hdc$;
@@ -3922,7 +3922,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_serial'::regclass
       AND conname = 'fk_hdc_tool_serial_created_by_hdc_user'
   ) THEN
-    ALTER TABLE hdc_tool_serial ADD CONSTRAINT fk_hdc_tool_serial_created_by_hdc_user FOREIGN KEY(created_by) REFERENCES hdc_user (id)
+    ALTER TABLE hdc_tool_serial ADD CONSTRAINT fk_hdc_tool_serial_created_by_hdc_user FOREIGN KEY(created_by) REFERENCES hdc_user (id);
   END IF;
 END;
 $hdc$;
@@ -3934,7 +3934,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_serial'::regclass
       AND conname = 'fk_hdc_tool_serial_current_rental_id_hdc_tool_rental'
   ) THEN
-    ALTER TABLE hdc_tool_serial ADD CONSTRAINT fk_hdc_tool_serial_current_rental_id_hdc_tool_rental FOREIGN KEY(current_rental_id) REFERENCES hdc_tool_rental (id)
+    ALTER TABLE hdc_tool_serial ADD CONSTRAINT fk_hdc_tool_serial_current_rental_id_hdc_tool_rental FOREIGN KEY(current_rental_id) REFERENCES hdc_tool_rental (id);
   END IF;
 END;
 $hdc$;
@@ -3946,7 +3946,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_serial'::regclass
       AND conname = 'fk_hdc_tool_serial_current_rental_item_id_hdc_tool_rent'
   ) THEN
-    ALTER TABLE hdc_tool_serial ADD CONSTRAINT fk_hdc_tool_serial_current_rental_item_id_hdc_tool_rent FOREIGN KEY(current_rental_item_id) REFERENCES hdc_tool_rental_item (id)
+    ALTER TABLE hdc_tool_serial ADD CONSTRAINT fk_hdc_tool_serial_current_rental_item_id_hdc_tool_rent FOREIGN KEY(current_rental_item_id) REFERENCES hdc_tool_rental_item (id);
   END IF;
 END;
 $hdc$;
@@ -3958,7 +3958,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_serial'::regclass
       AND conname = 'fk_hdc_tool_serial_tool_id_hdc_tool'
   ) THEN
-    ALTER TABLE hdc_tool_serial ADD CONSTRAINT fk_hdc_tool_serial_tool_id_hdc_tool FOREIGN KEY(tool_id) REFERENCES hdc_tool (id)
+    ALTER TABLE hdc_tool_serial ADD CONSTRAINT fk_hdc_tool_serial_tool_id_hdc_tool FOREIGN KEY(tool_id) REFERENCES hdc_tool (id);
   END IF;
 END;
 $hdc$;
@@ -3970,7 +3970,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_serial'::regclass
       AND conname = 'fk_hdc_tool_serial_updated_by_hdc_user'
   ) THEN
-    ALTER TABLE hdc_tool_serial ADD CONSTRAINT fk_hdc_tool_serial_updated_by_hdc_user FOREIGN KEY(updated_by) REFERENCES hdc_user (id)
+    ALTER TABLE hdc_tool_serial ADD CONSTRAINT fk_hdc_tool_serial_updated_by_hdc_user FOREIGN KEY(updated_by) REFERENCES hdc_user (id);
   END IF;
 END;
 $hdc$;
@@ -3982,7 +3982,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_serial_movement'::regclass
       AND conname = 'fk_hdc_tool_serial_movement_created_by_hdc_user'
   ) THEN
-    ALTER TABLE hdc_tool_serial_movement ADD CONSTRAINT fk_hdc_tool_serial_movement_created_by_hdc_user FOREIGN KEY(created_by) REFERENCES hdc_user (id)
+    ALTER TABLE hdc_tool_serial_movement ADD CONSTRAINT fk_hdc_tool_serial_movement_created_by_hdc_user FOREIGN KEY(created_by) REFERENCES hdc_user (id);
   END IF;
 END;
 $hdc$;
@@ -3994,7 +3994,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_serial_movement'::regclass
       AND conname = 'fk_hdc_tool_serial_movement_rental_id_hdc_tool_rental'
   ) THEN
-    ALTER TABLE hdc_tool_serial_movement ADD CONSTRAINT fk_hdc_tool_serial_movement_rental_id_hdc_tool_rental FOREIGN KEY(rental_id) REFERENCES hdc_tool_rental (id)
+    ALTER TABLE hdc_tool_serial_movement ADD CONSTRAINT fk_hdc_tool_serial_movement_rental_id_hdc_tool_rental FOREIGN KEY(rental_id) REFERENCES hdc_tool_rental (id);
   END IF;
 END;
 $hdc$;
@@ -4006,7 +4006,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_serial_movement'::regclass
       AND conname = 'fk_hdc_tool_serial_movement_return_id_hdc_tool_rental_r'
   ) THEN
-    ALTER TABLE hdc_tool_serial_movement ADD CONSTRAINT fk_hdc_tool_serial_movement_return_id_hdc_tool_rental_r FOREIGN KEY(return_id) REFERENCES hdc_tool_rental_return (id)
+    ALTER TABLE hdc_tool_serial_movement ADD CONSTRAINT fk_hdc_tool_serial_movement_return_id_hdc_tool_rental_r FOREIGN KEY(return_id) REFERENCES hdc_tool_rental_return (id);
   END IF;
 END;
 $hdc$;
@@ -4018,7 +4018,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_serial_movement'::regclass
       AND conname = 'fk_hdc_tool_serial_movement_serial_id_hdc_tool_serial'
   ) THEN
-    ALTER TABLE hdc_tool_serial_movement ADD CONSTRAINT fk_hdc_tool_serial_movement_serial_id_hdc_tool_serial FOREIGN KEY(serial_id) REFERENCES hdc_tool_serial (id)
+    ALTER TABLE hdc_tool_serial_movement ADD CONSTRAINT fk_hdc_tool_serial_movement_serial_id_hdc_tool_serial FOREIGN KEY(serial_id) REFERENCES hdc_tool_serial (id);
   END IF;
 END;
 $hdc$;
@@ -4030,7 +4030,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_tool_serial_movement'::regclass
       AND conname = 'fk_hdc_tool_serial_movement_transfer_id_hdc_tool_rental'
   ) THEN
-    ALTER TABLE hdc_tool_serial_movement ADD CONSTRAINT fk_hdc_tool_serial_movement_transfer_id_hdc_tool_rental FOREIGN KEY(transfer_id) REFERENCES hdc_tool_rental_transfer (id)
+    ALTER TABLE hdc_tool_serial_movement ADD CONSTRAINT fk_hdc_tool_serial_movement_transfer_id_hdc_tool_rental FOREIGN KEY(transfer_id) REFERENCES hdc_tool_rental_transfer (id);
   END IF;
 END;
 $hdc$;
@@ -4042,7 +4042,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_usage_log_v2'::regclass
       AND conname = 'fk_hdc_usage_log_v2_material_id_hdc_material_v2'
   ) THEN
-    ALTER TABLE hdc_usage_log_v2 ADD CONSTRAINT fk_hdc_usage_log_v2_material_id_hdc_material_v2 FOREIGN KEY(material_id) REFERENCES hdc_material_v2 (id)
+    ALTER TABLE hdc_usage_log_v2 ADD CONSTRAINT fk_hdc_usage_log_v2_material_id_hdc_material_v2 FOREIGN KEY(material_id) REFERENCES hdc_material_v2 (id);
   END IF;
 END;
 $hdc$;
@@ -4054,7 +4054,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_usage_log_v2'::regclass
       AND conname = 'fk_hdc_usage_log_v2_project_id_hdc_project'
   ) THEN
-    ALTER TABLE hdc_usage_log_v2 ADD CONSTRAINT fk_hdc_usage_log_v2_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id)
+    ALTER TABLE hdc_usage_log_v2 ADD CONSTRAINT fk_hdc_usage_log_v2_project_id_hdc_project FOREIGN KEY(project_id) REFERENCES hdc_project (id);
   END IF;
 END;
 $hdc$;
@@ -4066,7 +4066,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_usage_log_v2'::regclass
       AND conname = 'fk_hdc_usage_log_v2_purchase_id_hdc_purchase_v2'
   ) THEN
-    ALTER TABLE hdc_usage_log_v2 ADD CONSTRAINT fk_hdc_usage_log_v2_purchase_id_hdc_purchase_v2 FOREIGN KEY(purchase_id) REFERENCES hdc_purchase_v2 (id)
+    ALTER TABLE hdc_usage_log_v2 ADD CONSTRAINT fk_hdc_usage_log_v2_purchase_id_hdc_purchase_v2 FOREIGN KEY(purchase_id) REFERENCES hdc_purchase_v2 (id);
   END IF;
 END;
 $hdc$;
@@ -4078,7 +4078,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_usage_log_v2'::regclass
       AND conname = 'fk_hdc_usage_log_v2_stage_id_hdc_stage'
   ) THEN
-    ALTER TABLE hdc_usage_log_v2 ADD CONSTRAINT fk_hdc_usage_log_v2_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id)
+    ALTER TABLE hdc_usage_log_v2 ADD CONSTRAINT fk_hdc_usage_log_v2_stage_id_hdc_stage FOREIGN KEY(stage_id) REFERENCES hdc_stage (id);
   END IF;
 END;
 $hdc$;
@@ -4090,7 +4090,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_user_activity'::regclass
       AND conname = 'fk_hdc_user_activity_user_id_hdc_user'
   ) THEN
-    ALTER TABLE hdc_user_activity ADD CONSTRAINT fk_hdc_user_activity_user_id_hdc_user FOREIGN KEY(user_id) REFERENCES hdc_user (id)
+    ALTER TABLE hdc_user_activity ADD CONSTRAINT fk_hdc_user_activity_user_id_hdc_user FOREIGN KEY(user_id) REFERENCES hdc_user (id);
   END IF;
 END;
 $hdc$;
@@ -4102,7 +4102,7 @@ BEGIN
     WHERE conrelid = 'public.hdc_worker_rate'::regclass
       AND conname = 'fk_hdc_worker_rate_worker_id_hdc_worker'
   ) THEN
-    ALTER TABLE hdc_worker_rate ADD CONSTRAINT fk_hdc_worker_rate_worker_id_hdc_worker FOREIGN KEY(worker_id) REFERENCES hdc_worker (id)
+    ALTER TABLE hdc_worker_rate ADD CONSTRAINT fk_hdc_worker_rate_worker_id_hdc_worker FOREIGN KEY(worker_id) REFERENCES hdc_worker (id);
   END IF;
 END;
 $hdc$;
