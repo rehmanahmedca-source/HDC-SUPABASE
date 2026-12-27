@@ -158,6 +158,29 @@ def _ensure_model_columns(connection, inspector):
                             table.name, column.name, exc)
 
 
+def _ensure_row_level_security(connection):
+    """Enable RLS on model tables that lack it (e.g. newly added models).
+
+    The app connects as the table owner and bypasses RLS, but enabling it
+    with no policies keeps anon/authenticated Data-API roles denied by
+    default on tables created at runtime via ``create_all``.
+    """
+    rows = connection.execute(text(
+        "SELECT t.tablename FROM pg_tables t "
+        "JOIN pg_class c ON c.relname = t.tablename "
+        "WHERE t.schemaname = 'public' AND NOT c.relrowsecurity "
+        "AND t.tablename = ANY(:model_tables)"),
+        {'model_tables': sorted(db.metadata.tables)}).fetchall()
+    for (tablename,) in rows:
+        try:
+            connection.execute(text(
+                f'ALTER TABLE {quote_identifier(tablename)} ENABLE ROW LEVEL SECURITY'))
+            connection.commit()
+        except Exception as exc:  # pragma: no cover - defensive
+            connection.rollback()
+            log.debug('RLS not enabled on %s: %s', tablename, exc)
+
+
 def _ensure_model_indexes(connection):
     """Create ORM indexes that are absent on an upgraded Postgres database."""
     for table in db.metadata.tables.values():
@@ -257,6 +280,7 @@ def ensure_postgres_schema():
         connection.commit()
         _ensure_model_columns(connection, sa_inspect(connection))
         _ensure_model_indexes(connection)
+        _ensure_row_level_security(connection)
         _run_best_effort(connection, POSTGRES_INDEX_STATEMENTS, 'Postgres index')
         _run_best_effort(connection, POSTGRES_BACKFILL_STATEMENTS, 'Postgres backfill')
     # The runtime flag table is not represented by an older raw DDL script on
