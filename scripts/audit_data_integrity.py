@@ -7,9 +7,14 @@ Exit: 0 clean, 1 findings, 2 unable to complete.  This command never commits.
 import argparse
 import json
 import os
+import sys
 
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.exc import SQLAlchemyError
+
+# Allow running as ``python scripts/audit_data_integrity.py`` from any
+# directory: the ``hdc`` package lives at the repository root.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 def quote(name):
