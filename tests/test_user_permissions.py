@@ -237,6 +237,16 @@ class UserPermissionsTestCase(unittest.TestCase):
         self.assertIn('[data-password-toggle]', body)
         self.assertIn('Suspend', body)
         self.assertIn('Active', body)
+        # All Users is a card list, not a wide table: actions wrap inside each
+        # card and the Access/Password panels expand full-width below the
+        # user instead of overlapping table cells.
+        self.assertIn('user-card', body)
+        self.assertIn('user-card-actions', body)
+        self.assertIn('id="access-', body)
+        self.assertIn('id="password-settings-', body)
+        self.assertNotIn('Account actions', body)
+        self.assertNotIn('<tr class="collapse"', body)
+        self.assertNotIn('max-width:650px', body)
 
     def test_admin_resets_provider_password_with_confirmation_and_audit_redaction(self):
         old_password = self.staff_password
