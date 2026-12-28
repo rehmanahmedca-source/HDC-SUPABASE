@@ -24,7 +24,13 @@
                 <form method="POST" data-hdc-dialog>
                     <input type="hidden" name="action" value="add">
                     <div class="mb-3"><label class="form-label">Username *</label><input type="text" name="username" class="form-control" placeholder="e.g. manager_ali" required></div>
-                    <div class="mb-3"><label class="form-label">Password *</label><input type="password" name="password" class="form-control" placeholder="8+ characters with upper/lower, number and symbol" autocomplete="new-password" minlength="8" required></div>
+                    <div class="mb-3">
+                        <label class="form-label" for="newUserPassword">Password *</label>
+                        <div class="input-group">
+                            <input type="password" id="newUserPassword" name="password" class="form-control" placeholder="8+ characters with upper/lower, number and symbol" autocomplete="new-password" minlength="8" required>
+                            <button type="button" class="btn btn-outline-secondary" data-password-toggle="newUserPassword" aria-label="Show password" aria-pressed="false" title="Show password"><i class="fas fa-eye" aria-hidden="true"></i></button>
+                        </div>
+                    </div>
                     <div class="mb-3">
                         <label class="form-label">Base role</label>
                         <select name="role" class="form-select">
@@ -154,6 +160,20 @@
 </div>
 <script>
 (function(){
+  document.querySelectorAll('[data-password-toggle]').forEach(function(button){
+    button.addEventListener('click',function(){
+      var input=document.getElementById(button.getAttribute('data-password-toggle'));
+      if(!input)return;
+      var show=input.type==='password';
+      input.type=show?'text':'password';
+      var icon=button.querySelector('i');
+      if(icon){icon.classList.toggle('fa-eye',!show);icon.classList.toggle('fa-eye-slash',show);}
+      button.setAttribute('aria-pressed',show?'true':'false');
+      button.setAttribute('aria-label',show?'Hide password':'Show password');
+      button.title=show?'Hide password':'Show password';
+      if(show)input.focus();
+    });
+  });
   document.querySelectorAll('[data-password-reveal]').forEach(function(toggle){
     toggle.addEventListener('change',function(){
       var form=toggle.closest('form');
