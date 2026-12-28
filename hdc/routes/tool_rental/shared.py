@@ -722,15 +722,49 @@ def _page_args(total, default_per_page=50, max_per_page=250):
     page = max(1, min(page, pages))
     return page, per_page, pages
 
-def _page_context(page, per_page, pages, total, endpoint, query=None, label='entries'):
-    """Context for ``shared/_pagination.html``."""
+def _page_context(page, per_page, pages, total, endpoint, query=None, label='entries',
+                  param_name='page'):
+    """Context for ``shared/_pagination.html``.
+
+    ``param_name`` is the querystring key carrying the page number.  Pages
+    with several independently-paged lists (Reports, Glance) pass a distinct
+    name per list (``pur_page``, ``dest_page``, …) so paging one list never
+    resets the others; single-list pages keep the historic ``page``.
+    """
     clean = {str(k): v for k, v in (query or {}).items() if v not in (None, '')}
     return {
         'pg_page': int(page), 'pg_total_pages': int(pages),
         'pg_total_items': int(total or 0), 'pg_per_page': int(per_page),
         'pg_endpoint': endpoint, 'pg_url_kwargs': {}, 'pg_query': clean,
-        'pg_label': label,
+        'pg_label': label, 'pg_param_name': param_name,
     }
+
+
+def _named_page_slice(items, param, default_per_page=50, max_per_page=250):
+    """One page of ``items`` for the list whose page param is ``param``.
+
+    The page size comes from the shared ``per_page`` querystring value (so a
+    user choosing 10 applies to every list on the page); the page *number*
+    comes from ``param``.  Returns ``(page_items, page, per_page, pages,
+    total)`` with the page clamped into range, mirroring :func:`_page_args`.
+    Use with :func:`_page_context` (``param_name=param``) and pass the
+    returned section dict to the template as ``pg_ctx``.
+    """
+    items = list(items)
+    total = len(items)
+    try:
+        per_page = int(request.args.get('per_page') or default_per_page)
+    except (TypeError, ValueError):
+        per_page = default_per_page
+    per_page = max(10, min(max_per_page, per_page))
+    pages = max(1, -(-total // per_page))
+    try:
+        page = int(request.args.get(param) or 1)
+    except (TypeError, ValueError):
+        page = 1
+    page = max(1, min(page, pages))
+    start = (page - 1) * per_page
+    return items[start:start + per_page], page, per_page, pages, total
 
 def _rental_form_access_allowed():
     """Same write gate for the rental form, whether it creates or edits."""

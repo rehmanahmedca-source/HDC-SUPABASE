@@ -42,8 +42,8 @@ from qa_support import create_test_app                                    # noqa
 from hdc.extensions import db                                     # noqa: E402
 from hdc.models.projects import Project, Stage                    # noqa: E402
 from hdc.models.tool_rental import (                              # noqa: E402
-    Tool, ToolCategory, ToolRental, ToolRentalItem, ToolRentalPayment,
-    ToolRentalTransfer, ToolRentalTransferItem,
+    Tool, ToolCategory, ToolPurchase, ToolRental, ToolRentalItem,
+    ToolRentalPayment, ToolRentalTransfer, ToolRentalTransferItem, ToolScrap,
 )
 from hdc.services.tool_rental import rental_transfer_chain        # noqa: E402
 from hdc.services.tool_tracking import (                          # noqa: E402
@@ -925,6 +925,156 @@ class ToolTrackingTestCase(unittest.TestCase):
         self.assertEqual(summary['totals']['discount_value'], 500.0)
         self.assertEqual(summary['customer_count'], 3)
         self.assertEqual(summary['unpaid_rental_count'], 4)
+
+    # ---------------------------------------------------- pagination
+    def _make_numbered_tools(self, count=12):
+        return [self._make_tool(f'TOOL-{1000 + i}', f'Tool {i:02d}', 1)
+                for i in range(1, count + 1)]
+
+    def test_dashboard_and_inventory_paginate_tool_items(self):
+        """60+ tool types must not render as one endless table + dialogs."""
+        tools = self._make_numbered_tools(12)
+
+        page1 = self.client.get(
+            '/hdc/tool-rental/dashboard?per_page=10').get_data(as_text=True)
+        self.assertIn('>Tool 01</a>', page1)
+        self.assertNotIn('>Tool 12</a>', page1)
+        # KPI/footer totals still describe the whole filtered set (12 items),
+        # not just the rendered page of 10.
+        self.assertIn('Totals (12 shown)', page1)
+        self.assertIn('of <strong>12</strong> tool items', page1)
+
+        page2 = self.client.get(
+            '/hdc/tool-rental/dashboard?per_page=10&page=2').get_data(as_text=True)
+        self.assertIn('>Tool 12</a>', page2)
+        self.assertNotIn('>Tool 01</a>', page2)
+        self.assertIn('Totals (12 shown)', page2)
+
+        inv1 = self.client.get(
+            '/hdc/tool-rental/inventory?per_page=10').get_data(as_text=True)
+        self.assertIn('<strong>Tool 01</strong>', inv1)
+        self.assertIn('12 tools', inv1)
+        self.assertIn('Totals (12 shown)', inv1)
+        # Each row carries an Edit dialog: those are paged with the table.
+        self.assertNotIn(f'id="editModal{tools[11].id}"', inv1)
+
+        inv2 = self.client.get(
+            '/hdc/tool-rental/inventory?per_page=10&page=2').get_data(as_text=True)
+        self.assertIn('<strong>Tool 12</strong>', inv2)
+        self.assertNotIn('<strong>Tool 01</strong>', inv2)
+        self.assertIn(f'id="editModal{tools[11].id}"', inv2)
+
+        # A filter narrows the set first; an out-of-range page clamps back.
+        filtered = self.client.get(
+            '/hdc/tool-rental/inventory?per_page=10&page=2&q=Tool+01'
+        ).get_data(as_text=True)
+        self.assertIn('<strong>Tool 01</strong>', filtered)
+        self.assertIn('Totals (1 shown)', filtered)
+
+    def test_audit_overview_paginates_matrix_rows(self):
+        self._make_numbered_tools(12)
+
+        def matrix_segment(html):
+            start = html.index('tool-audit-table')
+            end = html.index('</table>', start)
+            return html[start:end]
+
+        page1 = self.client.get(
+            '/hdc/tool-rental/audit?per_page=10').get_data(as_text=True)
+        self.assertIn('12 tool(s) listed', page1)
+        self.assertIn('>Tool 01</a>', matrix_segment(page1))
+        self.assertNotIn('>Tool 12</a>', matrix_segment(page1))
+
+        page2 = self.client.get(
+            '/hdc/tool-rental/audit?per_page=10&page=2').get_data(as_text=True)
+        segment = matrix_segment(page2)
+        self.assertIn('>Tool 12</a>', segment)
+        self.assertNotIn('>Tool 01</a>', segment)
+        # Book-wide totals in the footer are not page totals.
+        self.assertIn('Totals', segment)
+
+    def test_tracking_paginates_locations_and_their_dialogs(self):
+        tool = self._make_tool('TOOL-0001', 'Vibrator', 20)
+        for i in range(1, 13):
+            self._rent([(tool, 1)], renter_type='external',
+                       customer_name=f'Cust {i:02d}')
+
+        def summary_segment(html):
+            start = html.index('tool-tracking-table')
+            end = html.index('</table>', start)
+            return html[start:end]
+
+        page1 = self.client.get(
+            '/hdc/tool-rental/tracking?per_page=10').get_data(as_text=True)
+        # KPI counts every matching location (12 customers + store), not the
+        # 10 rows rendered on this page.
+        self.assertIn('<div class="kpi-value">13</div>', page1)
+        self.assertIn('Cust 01', summary_segment(page1))
+        self.assertNotIn('Cust 12', page1)  # page-2 location + its dialog absent
+        self.assertEqual(page1.count('modal fade tool-tracking-modal'), 10)
+
+        page2 = self.client.get(
+            '/hdc/tool-rental/tracking?per_page=10&page=2').get_data(as_text=True)
+        self.assertIn('Cust 12', summary_segment(page2))
+        self.assertNotIn('Cust 01', summary_segment(page2))
+        self.assertEqual(page2.count('modal fade tool-tracking-modal'), 3)
+
+    def test_reports_lists_paginate_independently_with_full_totals(self):
+        tool = self._make_tool('TOOL-0001', 'Vibrator', 100)
+        for i in range(1, 13):
+            db.session.add(ToolPurchase(
+                purchase_code=f'PUR-TEST-{i:02d}', tool_id=tool.id,
+                purchase_date=_pkt_today(), qty=1, unit_cost=10, total_cost=10))
+            db.session.add(ToolScrap(
+                scrap_code=f'SCR-TEST-{i:02d}', tool_id=tool.id,
+                scrap_date=_pkt_today(), qty=1, reason='damaged',
+                unit_cost=5, value_written_off=5))
+        db.session.commit()
+        rental_codes = []
+        for i in range(1, 13):
+            rental_codes.append(self._rent(
+                [(tool, 1)], renter_type='external',
+                customer_name=f'RepCust {i:02d}').rental_code)
+
+        def segment(html, start_marker, end_marker):
+            return html[html.index(start_marker):html.index(end_marker)]
+
+        page1 = self.client.get('/hdc/tool-rental/reports?per_page=10').get_data(as_text=True)
+        purchases = segment(page1, 'Purchases — Stock In', 'Scrap — Discarded')
+        self.assertIn('PUR-TEST-12', purchases)      # newest first
+        self.assertNotIn('PUR-TEST-01', purchases)
+        self.assertIn('<span class="badge bg-secondary">12</span>', purchases)
+
+        # Paging purchases leaves the scrap register on its first page.
+        pur2 = self.client.get(
+            '/hdc/tool-rental/reports?per_page=10&pur_page=2').get_data(as_text=True)
+        purchases2 = segment(pur2, 'Purchases — Stock In', 'Scrap — Discarded')
+        self.assertIn('PUR-TEST-01', purchases2)
+        self.assertNotIn('PUR-TEST-12', purchases2)
+        # Register footer still totals all 12 records, not this page's 2.
+        self.assertIn('<td class="text-center">12</td>', purchases2)
+        scraps2 = segment(pur2, 'Scrap — Discarded', 'Archived tools')
+        self.assertIn('SCR-TEST-12', scraps2)
+
+        # Detailed rentals page independently (newest first: codes reversed).
+        rentals1 = segment(page1, 'Detailed Rentals', 'By Site / Client')
+        self.assertIn(rental_codes[-1], rentals1)
+        self.assertNotIn(rental_codes[0], rentals1)
+        rentals2 = self.client.get(
+            '/hdc/tool-rental/reports?per_page=10&rental_page=2'
+        ).get_data(as_text=True)
+        rentals2_seg = segment(rentals2, 'Detailed Rentals', 'By Site / Client')
+        self.assertIn(rental_codes[0], rentals2_seg)
+        self.assertNotIn(rental_codes[-1], rentals2_seg)
+
+        # ...and so does the By Site / Customer summary.
+        site2 = self.client.get(
+            '/hdc/tool-rental/reports?per_page=10&site_page=2'
+        ).get_data(as_text=True)
+        sites_seg = site2[site2.index('tool-report-location-table'):
+                          site2.index('</table>', site2.index('tool-report-location-table'))]
+        self.assertIn('RepCust 01', sites_seg)
+        self.assertNotIn('RepCust 12', sites_seg)
 
     def test_tool_position_page_renders_chain(self):
         vib = self._make_tool('TOOL-0001', 'Vibrator', 10)

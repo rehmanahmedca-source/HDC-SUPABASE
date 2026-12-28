@@ -125,6 +125,53 @@ class ToolGlanceTestCase(unittest.TestCase):
         rows = re.findall(r'<td><strong>(Shovel — [^<]+)</strong>', filtered)
         self.assertEqual(rows, ['Shovel — Shovel No 3'])
 
+    def test_destinations_paginate_independently_of_pieces(self):
+        """The destinations summary grows per site/customer ever sent to, so
+        it pages under dest_page without disturbing the pieces paginator."""
+        self._login()
+        with self.app.app_context():
+            tool = Tool.query.filter_by(tool_code='TOOL-GL1').one()
+            rental = ToolRental.query.filter_by(rental_code='RENT-GL1').one()
+            for i in range(1, 13):
+                serial = ToolSerial(
+                    serial_number=f'Shovel No {100 + i}', tool_id=tool.id,
+                    is_in_store=False, status='rented',
+                    current_rental_id=rental.id,
+                    current_location_label=f'DestCust {i:02d}')
+                db.session.add(serial)
+                db.session.flush()
+                db.session.add(ToolSerialMovement(
+                    serial_id=serial.id, movement_type='rental_out',
+                    rental_id=rental.id, from_location_label=STORE_LABEL,
+                    to_location_label=f'DestCust {i:02d}',
+                    timestamp=datetime(2026, 9, 10, 10, i)))
+            db.session.commit()
+
+        def dest_segment(html):
+            start = html.index('tool-glance-destinations-table')
+            return html[start:html.index('</table>', start)]
+
+        page1 = self.client.get(
+            '/hdc/tool-rental/glance?per_page=10').get_data(as_text=True)
+        # 12 new customers + Ali Customer + Site Alpha = 14 destinations,
+        # while only the first 10 rows render.
+        self.assertIn('14 destination(s)', page1)
+        self.assertIn('DestCust 01', dest_segment(page1))
+        self.assertNotIn('DestCust 12', dest_segment(page1))
+        # The pieces paginator belongs to the pieces card (above the
+        # destinations card), not underneath the destinations table.
+        self.assertLess(page1.index('hdc-pagination'),
+                        page1.index('All Sites &amp; Customers'))
+
+        page2 = self.client.get(
+            '/hdc/tool-rental/glance?per_page=10&dest_page=2').get_data(as_text=True)
+        self.assertIn('DestCust 12', dest_segment(page2))
+        self.assertNotIn('DestCust 01', dest_segment(page2))
+        # Pieces links preserve the destinations page (independent lists).
+        pieces_card = page2[:page2.index('All Sites &amp; Customers')]
+        self.assertIn('dest_page=2', pieces_card)
+        self.assertIn('page=2', pieces_card)
+
     def test_requires_login(self):
         resp = self.client.get('/hdc/tool-rental/glance')
         self.assertEqual(resp.status_code, 302)

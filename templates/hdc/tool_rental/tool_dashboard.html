@@ -155,7 +155,7 @@
                 {% if rows %}
                 <tfoot class="table-light fw-bold">
                     <tr>
-                        <td colspan="3">Totals ({{ rows|length }} shown)</td>
+                        <td colspan="3">Totals ({{ pg_total_items }} shown)</td>
                         <td class="text-end">{{ "%g"|format(t.owned_qty) }}</td>
                         <td class="text-end text-success">{{ "%g"|format(t.in_store_qty) }}</td>
                         <td class="text-end text-warning">{{ "%g"|format(t.out_qty) }}</td>
@@ -168,6 +168,7 @@
             </table>
         </div>
     </div>
+    {% include 'shared/_pagination.html' %}
 </div>
 
 {# ---------------------------------------------- tool photo viewer + saver -- #}

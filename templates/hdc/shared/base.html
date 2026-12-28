@@ -361,20 +361,23 @@ document.addEventListener('DOMContentLoaded', function() {
 </script>
 <script>
 // Jump-to-page field used by the shared pagination component (and any page
-// that renders an equivalent <input name="page"> form). Keeps every current
-// filter in the query string and only replaces the `page` param.
+// that renders an equivalent <input name="..."> form). Keeps every current
+// filter in the query string and only replaces the page-number param —
+// whose name is the input's own name, so pages with several independently
+// paged lists (Reports, Glance) can jump by their own key (pur_page, …).
 function hdcJumpToPage(event) {
     event.preventDefault();
     var form = event.target;
-    var input = form.querySelector('input[name="page"]');
+    var input = form.querySelector('input[name]');
     if (!input) return false;
+    var param = input.name || 'page';
     var max = parseInt(input.max, 10) || 1;
     var page = parseInt(input.value, 10);
     if (!page || page < 1) page = 1;
     if (max && page > max) page = max;
     var url = new URL(window.location.href);
-    if (url.searchParams.get('page') === String(page)) return false;
-    url.searchParams.set('page', String(page));
+    if (url.searchParams.get(param) === String(page)) return false;
+    url.searchParams.set(param, String(page));
     window.location.assign(url.pathname + url.search + url.hash);
     return false;
 }

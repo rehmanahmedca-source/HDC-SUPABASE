@@ -705,6 +705,8 @@ def register(app):
     _audit_counts_from_form = _shared._audit_counts_from_form
     _audit_redirect = _shared._audit_redirect
     _audit_write_allowed = _shared._audit_write_allowed
+    _page_args = _shared._page_args
+    _page_context = _shared._page_context
 
     @app.route('/hdc/tool-rental/audit')
     @login_required
@@ -727,11 +729,26 @@ def register(app):
             term=(request.args.get('q') or '').strip() or None,
             category_id=request.args.get('category_id', type=int),
             only_discrepancies=(request.args.get('only') or '').strip() == 'variance')
+        # Paginate the per-tool matrix rows.  ``matrix_totals`` were totalled
+        # over the whole filtered set in the service, so the footer and KPI
+        # cards stay book-wide while only one page of rows renders.  The
+        # place cards above and the count-sheet history below are separate
+        # lists (history is already capped) and are not paged here.
+        all_rows = matrix['rows']
+        page, per_page, pages = _page_args(len(all_rows), default_per_page=50)
+        start = (page - 1) * per_page
 
         return render_template('tool_rental/tool_audit.html',
             ledger=ledger, totals=ledger['totals'],
             cards=cards, selected_location=selected,
-            rows=matrix['rows'], matrix_totals=matrix['totals'],
+            rows=all_rows[start:start + per_page], matrix_totals=matrix['totals'],
+            **_page_context(page=page, per_page=per_page, pages=pages,
+                            total=len(all_rows), endpoint='hdc_tool_rental_audit',
+                            query={'location': selected or '',
+                                   'q': (request.args.get('q') or '').strip(),
+                                   'category_id': request.args.get('category_id', type=int) or '',
+                                   'only': (request.args.get('only') or '').strip()},
+                            label='tools'),
             summary=audit_summary(ledger=ledger, locations=cards),
             history=audit_history(limit=25, location_key_filter=selected),
             categories=ToolCategory.query.order_by(ToolCategory.name.asc()).all(),
