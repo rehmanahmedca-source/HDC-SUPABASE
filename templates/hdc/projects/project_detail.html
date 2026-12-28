@@ -90,6 +90,7 @@
         {% if hdc_page_allowed('project_detail') %}
         <a class="btn btn-sm btn-danger" href="{{ url_for('hdc_project_costs', pid=p.id) }}"><i class="fas fa-coins me-1"></i>Costs</a>
         {% endif %}
+        <a class="btn btn-sm btn-outline-primary" href="#clientQrPortal"><i class="fas fa-qrcode me-1"></i>Client QR</a>
     </div>
 </nav>
 {% if hdc_page_allowed('project_financials') %}
@@ -1018,4 +1019,87 @@ document.addEventListener('DOMContentLoaded', function () {
     });
 });
 </script>
+
+<!-- CLIENT QR CODE PORTAL -->
+<div class="card hdc-card mt-3 mb-4" id="clientQrPortal">
+    <div class="card-header hdc-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span><i class="fas fa-qrcode me-2 text-primary"></i>Client QR Code Portal</span>
+        {% if p.share_enabled and p.share_token %}
+        <span class="badge bg-success">Active</span>
+        {% else %}
+        <span class="badge bg-secondary">Disabled</span>
+        {% endif %}
+    </div>
+    <div class="card-body">
+        {% set portal_base = (config.get('CLIENT_PORTAL_URL') or 'https://hdc-status.rehmanahmedca.workers.dev').rstrip('/') %}
+        {% set portal_url = (portal_base ~ '/p/' ~ p.share_token) if (p.share_enabled and p.share_token) else '' %}
+        <div class="row g-3 align-items-center">
+            <div class="col-md-7">
+                <form method="POST" action="{{ url_for('hdc_project_portal_update', pid=p.id) }}">
+                    <div class="form-check form-switch mb-2">
+                        <input class="form-check-input" type="checkbox" role="switch" id="shareEnabledSwitch"
+                               name="share_enabled" value="1" {% if p.share_enabled %}checked{% endif %}>
+                        <label class="form-check-label fw-semibold" for="shareEnabledSwitch">
+                            Enable read-only client status page
+                        </label>
+                    </div>
+                    <div class="form-check form-switch mb-2">
+                        <input class="form-check-input" type="checkbox" role="switch" id="shareMaterialsSwitch"
+                               name="share_show_materials" value="1" {% if p.share_show_materials %}checked{% endif %}>
+                        <label class="form-check-label" for="shareMaterialsSwitch">
+                            Show materials delivered / used <span class="text-muted small">(quantities only — no prices)</span>
+                        </label>
+                    </div>
+                    <div class="form-check form-switch mb-3">
+                        <input class="form-check-input" type="checkbox" role="switch" id="shareWorkforceSwitch"
+                               name="share_show_workforce" value="1" {% if p.share_show_workforce %}checked{% endif %}>
+                        <label class="form-check-label" for="shareWorkforceSwitch">
+                            Show daily workforce headcount by trade <span class="text-muted small">(no names or wages)</span>
+                        </label>
+                    </div>
+                    <div class="d-flex flex-wrap gap-2">
+                        <button type="submit" name="action" value="save" class="btn btn-sm btn-primary">
+                            <i class="fas fa-save me-1"></i>Save Settings
+                        </button>
+                        {% if p.share_token %}
+                        <button type="submit" name="action" value="regenerate" class="btn btn-sm btn-outline-warning"
+                                onclick="return confirm('Regenerate QR link? Any previously printed QR code will stop working.');">
+                            <i class="fas fa-rotate me-1"></i>Regenerate Link
+                        </button>
+                        {% endif %}
+                    </div>
+                </form>
+                {% if portal_url %}
+                <div class="mt-3">
+                    <label class="form-label small text-muted mb-1">Client Portal Link (Cloudflare Worker)</label>
+                    <div class="input-group input-group-sm">
+                        <input type="text" class="form-control" id="clientPortalUrlInput" value="{{ portal_url }}" readonly>
+                        <button type="button" class="btn btn-outline-secondary"
+                                onclick="navigator.clipboard.writeText(document.getElementById('clientPortalUrlInput').value); this.innerHTML='<i class=\'fas fa-check\'></i> Copied';">
+                            <i class="fas fa-copy me-1"></i>Copy
+                        </button>
+                        <a href="{{ portal_url }}" target="_blank" rel="noopener" class="btn btn-outline-success">
+                            <i class="fas fa-external-link-alt me-1"></i>Open
+                        </a>
+                    </div>
+                </div>
+                {% endif %}
+            </div>
+            <div class="col-md-5 text-center">
+                {% if portal_url %}
+                <div class="p-3 bg-white border rounded d-inline-block">
+                    <img src="https://api.qrserver.com/v1/create-qr-code/?size=180x180&data={{ portal_url|urlencode }}"
+                         alt="QR code for {{ p.name }}" width="180" height="180" class="d-block">
+                    <div class="small fw-semibold mt-2">{{ p.project_code }} · {{ p.name }}</div>
+                </div>
+                {% else %}
+                <div class="text-muted small py-4">
+                    <i class="fas fa-qrcode fa-3x mb-2 opacity-25 d-block"></i>
+                    Enable the client portal and click <strong>Save Settings</strong> to generate a QR code.
+                </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
 {% endblock %}
