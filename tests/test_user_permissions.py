@@ -224,7 +224,9 @@ class UserPermissionsTestCase(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         body = response.get_data(as_text=True)
         self.assertIn('Supabase Auth', body)
-        self.assertIn('Managed by Supabase Auth', body)
+        # No per-user "Managed by Supabase Auth" repeat on the cards (the one
+        # notice at the top of the page already explains it).
+        self.assertNotIn('Managed by Supabase Auth', body)
         self.assertIn('Password / reset', body)
         self.assertIn('Confirm new password', body)
         self.assertIn('Passwords cannot be viewed or recovered', body)

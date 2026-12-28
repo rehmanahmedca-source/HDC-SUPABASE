@@ -77,7 +77,7 @@
                     <div class="user-card-head">
                         <div class="min-w-0">
                             <div class="user-name fw-bold">{{ u.username }}{% if u.id == current_user.id %}<span class="badge bg-primary ms-1 align-middle">You</span>{% endif %}</div>
-                            <div class="small text-muted">Managed by Supabase Auth · Created {{ u.created_at.strftime('%Y-%m-%d') if u.created_at else '—' }}</div>
+                            <div class="small text-muted">Created {{ u.created_at.strftime('%Y-%m-%d') if u.created_at else '—' }}</div>
                             <div class="d-flex flex-wrap gap-1 mt-1">
                                 <span class="badge {% if u.role == 'admin' %}bg-danger{% elif u.role == 'manager' %}bg-success{% else %}bg-info text-dark{% endif %}">{{ u.role|title }}</span>
                                 {% if u.permissions_json %}<span class="badge bg-primary">Custom</span>{% else %}<span class="badge bg-secondary">Role defaults</span>{% endif %}
