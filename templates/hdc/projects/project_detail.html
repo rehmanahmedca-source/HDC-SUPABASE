@@ -471,24 +471,37 @@
             {% if members %}
             <div class="table-responsive stage-panel-table mb-3">
                 <table class="table table-sm table-bordered align-middle mb-0 bg-body">
-                    <thead class="table-light"><tr>
-                        <th>Subcontractor</th><th>Type</th><th>Rate/sqft</th><th>Sqft</th><th>Lump sum</th><th>Ret %</th>
-                        <th>Contract</th><th>Paid</th><th>Completion %</th><th class="text-end">Actions</th>
+                    <thead><tr>
+                        <th class="table-dark">Subcontractor</th>
+                        <th class="table-light">Type</th>
+                        <th class="table-light">Rate/sqft</th>
+                        <th class="table-light">Sqft</th>
+                        <th class="table-light">Lump sum</th>
+                        <th class="table-warning">Ret %</th>
+                        <th class="table-primary">Contract</th>
+                        <th class="table-success text-success">Paid</th>
+                        <th class="table-info">Completion %</th>
+                        <th class="table-dark text-end">Actions</th>
                     </tr></thead>
                     <tbody>
                     {% for member in members %}
-                    <tr>
+                    {% set m_pct = (member.work_done_percentage or 0)|int %}
+                    <tr class="{% if m_pct >= 100 %}table-success{% endif %}">
                         <td>
                             <a href="{{ url_for('hdc_subcontractor_ledger', sid=member.id) }}" class="fw-semibold text-decoration-none">{{ member.name }}</a>
                             <div class="small text-muted">{{ member.subcontractor_code or ('SUB-' ~ member.id) }}{% if member.work_type %} · {{ member.work_type }}{% endif %}</div>
                         </td>
-                        <td class="small">{{ 'Per sqft' if member.contract_type == 'sqft' else 'Lump sum' }}</td>
+                        <td class="small">
+                            <span class="badge {% if member.contract_type == 'sqft' %}bg-info text-dark{% else %}bg-secondary{% endif %}">
+                                {{ 'Per sqft' if member.contract_type == 'sqft' else 'Lump sum' }}
+                            </span>
+                        </td>
                         <td class="small">{{ "{:,.2f}".format(member.rate_per_sqft or 0) if member.contract_type == 'sqft' else '—' }}</td>
                         <td class="small">{{ "{:,.0f}".format(member.total_sqft or 0) if member.contract_type == 'sqft' else '—' }}</td>
                         <td class="small">{{ "{:,.0f}".format(member.lump_sum_amount or 0) if member.contract_type != 'sqft' else '—' }}</td>
-                        <td class="small">{{ "%.1f"|format(member.retention_percentage or 0) }}</td>
-                        <td class="fw-semibold">{{ "{:,.0f}".format(member.contract_value or 0) }}</td>
-                        <td class="small">{{ "{:,.0f}".format(member.total_paid or 0) }}</td>
+                        <td class="small text-warning fw-semibold">{{ "%.1f"|format(member.retention_percentage or 0) }}%</td>
+                        <td class="fw-bold text-primary table-primary">{{ "{:,.0f}".format(member.contract_value or 0) }}</td>
+                        <td class="fw-semibold text-success table-success">{{ "{:,.0f}".format(member.total_paid or 0) }}</td>
                         <td style="min-width:190px">
                             <form method="POST" action="{{ url_for('hdc_stage_sub_progress', sid=s.id) }}" class="d-flex gap-1" data-hdc-dialog>
                                 <input type="hidden" name="subcontractor_id" value="{{ member.id }}">
@@ -496,6 +509,11 @@
                                        style="width:90px" value="{{ member.work_done_percentage or 0 }}" aria-label="{{ member.name }} completion %">
                                 <button class="btn btn-sm btn-primary">Save</button>
                             </form>
+                            <div class="progress mt-1" style="height: 6px;">
+                                <div class="progress-bar {% if m_pct >= 100 %}bg-success{% elif m_pct >= 50 %}bg-info{% else %}bg-warning{% endif %}"
+                                     role="progressbar" style="width: {{ [m_pct, 100]|min }}%;"
+                                     aria-valuenow="{{ m_pct }}" aria-valuemin="0" aria-valuemax="100"></div>
+                            </div>
                         </td>
                         <td class="text-end text-nowrap">
                             {% if not stage_done %}
