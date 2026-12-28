@@ -10,6 +10,13 @@
 .access-matrix{font-size:.9rem}.access-section{border:1px solid var(--bs-border-color,#dee2e6);border-radius:.65rem;padding:.65rem .8rem;background:var(--bs-body-bg,#fff)}
 .access-section-title{font-weight:700;color:#24443d;margin-bottom:.25rem}.access-row{display:grid;grid-template-columns:minmax(180px,1fr) 90px 90px;align-items:center;gap:.5rem;padding:.32rem .1rem;border-top:1px solid rgba(120,140,135,.15)}
 .access-check{display:flex;align-items:center;gap:.42rem;margin:0;cursor:pointer}.access-check .form-check-input{margin:0}.access-matrix select[multiple]{min-height:135px}
+.user-card{border:1px solid var(--bs-border-color,#dee2e6);border-radius:.65rem;padding:.85rem 1rem;background:var(--bs-body-bg,#fff);min-width:0}
+.user-card-current{border-color:var(--bs-primary,#0d6efd);box-shadow:inset 3px 0 0 var(--bs-primary,#0d6efd)}
+.user-card-head{display:flex;flex-wrap:wrap;gap:.5rem 1rem;align-items:flex-start;justify-content:space-between}
+.user-name{font-size:1rem;overflow-wrap:anywhere}
+.user-card-actions{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin-top:.7rem}
+.user-card-actions form{margin:0}
+@media(max-width:576px){.user-card{padding:.75rem}}
 @media(max-width:520px){.access-row{grid-template-columns:minmax(120px,1fr) 68px 68px;font-size:.82rem}}
 </style>
 <div class="alert alert-info mt-3 mb-0" role="note">
@@ -59,73 +66,78 @@
     <div class="col-xl-8">
         <div class="card hdc-card">
             <div class="card-header hdc-card-header d-flex justify-content-between align-items-center"><span><i class="fas fa-users me-2"></i>All Users</span><span class="badge bg-light text-dark">{{ users|length }}</span></div>
-            <div class="table-responsive">
-                <table class="table hdc-table table-sm align-middle mb-0">
-                    <thead><tr><th>#</th><th>Username</th><th>Password</th><th>Role / Access</th><th>Status</th><th>Created</th><th>Account actions</th></tr></thead>
-                    <tbody>
-                    {% for u in users %}
-                    <tr {{ u|hdc_row_attrs }} class="{% if u.id == current_user.id %}table-active{% endif %}">
-                        <td class="text-muted">{{ loop.index }}</td>
-                        <td><strong>{{ u.username }}</strong>{% if u.id == current_user.id %}<span class="badge bg-primary ms-1">You</span>{% endif %}</td>
-                        <td style="min-width:10.5rem">
-                            <span class="small text-muted">Managed by Supabase Auth</span>
-                        </td>
-                        <td>
-                            <span class="badge {% if u.role == 'admin' %}bg-danger{% elif u.role == 'manager' %}bg-success{% else %}bg-info text-dark{% endif %}">{{ u.role|title }}</span>
-                            {% if u.permissions_json %}<span class="badge bg-primary">Custom</span>{% else %}<span class="badge bg-secondary">Role defaults</span>{% endif %}
-                            {% if u.record_scope_enabled and u.role != 'admin' %}<div class="small text-primary mt-1"><i class="fas fa-shield-halved me-1"></i>Exact data only</div>{% endif %}
-                            {% if u.stage_scope_enabled %}<div class="small text-warning-emphasis mt-1"><i class="fas fa-layer-group me-1"></i>Stage-limited</div>{% endif %}
-                        </td>
-                        <td>
+            {# One card per user instead of a wide table: the old layout crammed
+               nowrap action buttons into a cell and put a 650px password panel
+               (plus a collapsing <tr> access panel) inside table cells, which
+               overlapped/squeezed every column.  Cards stack naturally, wrap
+               their actions, and the panels expand full-width below the user. #}
+            <div class="p-3 d-flex flex-column gap-3">
+            {% for u in users %}
+                <article {{ u|hdc_row_attrs }} class="user-card {% if u.id == current_user.id %}user-card-current{% endif %}">
+                    <div class="user-card-head">
+                        <div class="min-w-0">
+                            <div class="user-name fw-bold">{{ u.username }}{% if u.id == current_user.id %}<span class="badge bg-primary ms-1 align-middle">You</span>{% endif %}</div>
+                            <div class="small text-muted">Managed by Supabase Auth · Created {{ u.created_at.strftime('%Y-%m-%d') if u.created_at else '—' }}</div>
+                            <div class="d-flex flex-wrap gap-1 mt-1">
+                                <span class="badge {% if u.role == 'admin' %}bg-danger{% elif u.role == 'manager' %}bg-success{% else %}bg-info text-dark{% endif %}">{{ u.role|title }}</span>
+                                {% if u.permissions_json %}<span class="badge bg-primary">Custom</span>{% else %}<span class="badge bg-secondary">Role defaults</span>{% endif %}
+                                {% if u.record_scope_enabled and u.role != 'admin' %}<span class="badge bg-primary-subtle text-primary-emphasis border border-primary-subtle"><i class="fas fa-shield-halved me-1"></i>Exact data only</span>{% endif %}
+                                {% if u.stage_scope_enabled %}<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle"><i class="fas fa-layer-group me-1"></i>Stage-limited</span>{% endif %}
+                            </div>
+                        </div>
+                        <div class="flex-shrink-0">
                             {% if u.is_active %}<span class="badge bg-success"><i class="fas fa-circle-check me-1"></i>Active</span>
                             {% else %}<span class="badge bg-secondary"><i class="fas fa-circle-pause me-1"></i>Suspended</span>{% endif %}
-                        </td>
-                        <td class="text-muted small">{{ u.created_at.strftime('%Y-%m-%d') if u.created_at else '—' }}</td>
-                        <td class="text-nowrap">
-                            <button class="btn btn-sm btn-outline-primary" type="button" data-bs-toggle="collapse" data-bs-target="#access-{{ u.id }}" aria-expanded="false" aria-controls="access-{{ u.id }}"><i class="fas fa-sliders me-1"></i>Access</button>
-                            <button class="btn btn-sm btn-outline-warning btn-wrap" type="button" data-bs-toggle="collapse" data-bs-target="#password-settings-{{ u.id }}" aria-expanded="false" aria-controls="password-settings-{{ u.id }}" title="Set a new password for this account"><i class="fas fa-key me-1"></i>Password / reset</button>
-                            {% if u.id != current_user.id %}
-                            <form method="POST" class="d-inline ms-1" onsubmit="{% if u.is_active %}return confirm('Suspend this account? The user will be signed out.');{% else %}return true;{% endif %}">
-                                <input type="hidden" name="action" value="set_status"><input type="hidden" name="user_id" value="{{ u.id }}">
-                                <input type="hidden" name="status" value="{{ 'suspended' if u.is_active else 'active' }}">
-                                <button type="submit" class="btn btn-sm {% if u.is_active %}btn-outline-danger{% else %}btn-outline-success{% endif %}" aria-label="{{ 'Suspend' if u.is_active else 'Activate' }} {{ u.username }}" title="{{ 'Suspend login' if u.is_active else 'Reactivate account' }}">
-                                    <i class="fas {% if u.is_active %}fa-user-slash{% else %}fa-user-check{% endif %} me-1"></i>{{ 'Suspend' if u.is_active else 'Activate' }}
-                                </button>
-                            </form>
-                            <form method="POST" class="d-inline ms-1" data-hdc-confirm="Delete this user permanently?">
-                                <input type="hidden" name="action" value="delete"><input type="hidden" name="user_id" value="{{ u.id }}">
-                                <button type="submit" class="btn btn-sm btn-outline-danger" aria-label="Delete {{ u.username }}" title="Delete user"><i class="fas fa-trash"></i></button>
-                            </form>
-                            {% else %}
-                            <span class="small text-muted ms-1">Your account</span>
-                            {% endif %}
-                            <div class="collapse mt-2" id="password-settings-{{ u.id }}">
-                                <div class="p-3 border rounded bg-body-tertiary" style="min-width:280px;max-width:650px;white-space:normal">
-                                    <div class="fw-semibold mb-1"><i class="fas fa-lock me-1"></i>Password settings for {{ u.username }}</div>
-                                    <p class="small text-muted mb-2">Set a new password for this account in Supabase Auth. The old one stops working immediately and the user is signed out. Passwords cannot be viewed or recovered by HDC.</p>
-                                    <form method="POST" data-hdc-dialog>
-                                        <input type="hidden" name="action" value="reset_password"><input type="hidden" name="user_id" value="{{ u.id }}">
-                                        <div class="row g-2">
-                                            <div class="col-md-6">
-                                                <label class="form-label small mb-1" for="new-password-{{ u.id }}">New password</label>
-                                                <input type="password" id="new-password-{{ u.id }}" name="new_password" class="form-control form-control-sm" placeholder="8+ chars, upper/lower, number, symbol" autocomplete="new-password" minlength="8" data-managed-password required>
-                                            </div>
-                                            <div class="col-md-6">
-                                                <label class="form-label small mb-1" for="confirm-password-{{ u.id }}">Confirm new password</label>
-                                                <input type="password" id="confirm-password-{{ u.id }}" name="confirm_password" class="form-control form-control-sm" placeholder="Enter it again" autocomplete="new-password" minlength="8" data-managed-password required>
-                                            </div>
-                                        </div>
-                                        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-2">
-                                            <label class="form-check small mb-0"><input class="form-check-input" type="checkbox" data-password-reveal><span class="form-check-label">Show typed password</span></label>
-                                            <button type="submit" class="btn btn-warning btn-sm"><i class="fas fa-key me-1"></i>Set new password</button>
-                                        </div>
-                                    </form>
+                        </div>
+                    </div>
+
+                    <div class="user-card-actions">
+                        <button class="btn btn-sm btn-outline-primary" type="button" data-bs-toggle="collapse" data-bs-target="#access-{{ u.id }}" aria-expanded="false" aria-controls="access-{{ u.id }}"><i class="fas fa-sliders me-1"></i>Access</button>
+                        <button class="btn btn-sm btn-outline-warning btn-wrap" type="button" data-bs-toggle="collapse" data-bs-target="#password-settings-{{ u.id }}" aria-expanded="false" aria-controls="password-settings-{{ u.id }}" title="Set a new password for this account"><i class="fas fa-key me-1"></i>Password / reset</button>
+                        {% if u.id != current_user.id %}
+                        <form method="POST" onsubmit="{% if u.is_active %}return confirm('Suspend this account? The user will be signed out.');{% else %}return true;{% endif %}">
+                            <input type="hidden" name="action" value="set_status"><input type="hidden" name="user_id" value="{{ u.id }}">
+                            <input type="hidden" name="status" value="{{ 'suspended' if u.is_active else 'active' }}">
+                            <button type="submit" class="btn btn-sm {% if u.is_active %}btn-outline-danger{% else %}btn-outline-success{% endif %}" aria-label="{{ 'Suspend' if u.is_active else 'Activate' }} {{ u.username }}" title="{{ 'Suspend login' if u.is_active else 'Reactivate account' }}">
+                                <i class="fas {% if u.is_active %}fa-user-slash{% else %}fa-user-check{% endif %} me-1"></i>{{ 'Suspend' if u.is_active else 'Activate' }}
+                            </button>
+                        </form>
+                        <form method="POST" data-hdc-confirm="Delete this user permanently?">
+                            <input type="hidden" name="action" value="delete"><input type="hidden" name="user_id" value="{{ u.id }}">
+                            <button type="submit" class="btn btn-sm btn-outline-danger" aria-label="Delete {{ u.username }}" title="Delete user"><i class="fas fa-trash"></i></button>
+                        </form>
+                        {% else %}
+                        <span class="small text-muted">Your account</span>
+                        {% endif %}
+                    </div>
+
+                    <div class="collapse mt-3" id="password-settings-{{ u.id }}">
+                        <div class="p-3 border rounded bg-body-tertiary">
+                            <div class="fw-semibold mb-1"><i class="fas fa-lock me-1"></i>Password settings for {{ u.username }}</div>
+                            <p class="small text-muted mb-2">Set a new password for this account in Supabase Auth. The old one stops working immediately and the user is signed out. Passwords cannot be viewed or recovered by HDC.</p>
+                            <form method="POST" data-hdc-dialog>
+                                <input type="hidden" name="action" value="reset_password"><input type="hidden" name="user_id" value="{{ u.id }}">
+                                <div class="row g-2">
+                                    <div class="col-md-6">
+                                        <label class="form-label small mb-1" for="new-password-{{ u.id }}">New password</label>
+                                        <input type="password" id="new-password-{{ u.id }}" name="new_password" class="form-control form-control-sm" placeholder="8+ chars, upper/lower, number, symbol" autocomplete="new-password" minlength="8" data-managed-password required>
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label class="form-label small mb-1" for="confirm-password-{{ u.id }}">Confirm new password</label>
+                                        <input type="password" id="confirm-password-{{ u.id }}" name="confirm_password" class="form-control form-control-sm" placeholder="Enter it again" autocomplete="new-password" minlength="8" data-managed-password required>
+                                    </div>
                                 </div>
-                            </div>
-                        </td>
-                    </tr>
-                    <tr class="collapse" id="access-{{ u.id }}"><td colspan="7" class="p-0 border-0">
-                        <form method="POST" class="p-3 bg-body-tertiary border-bottom" data-hdc-dialog>
+                                <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-2">
+                                    <label class="form-check small mb-0"><input class="form-check-input" type="checkbox" data-password-reveal><span class="form-check-label">Show typed password</span></label>
+                                    <button type="submit" class="btn btn-warning btn-sm"><i class="fas fa-key me-1"></i>Set new password</button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+
+                    <div class="collapse mt-3" id="access-{{ u.id }}">
+                        <div class="border rounded bg-body-tertiary p-3">
+                        <form method="POST" data-hdc-dialog>
                             <input type="hidden" name="action" value="configure_permissions"><input type="hidden" name="user_id" value="{{ u.id }}">
                             <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
                                 <div><strong>Access for {{ u.username }}</strong><div class="small text-muted">Changes take effect on their next request.{% if u.role == 'admin' %} Admin role always has unrestricted access.{% endif %}</div></div>
@@ -146,10 +158,12 @@
                             {{ render_record_access(record_catalog, record_cards_by_user.get(u.id, []), u.record_scope_enabled, 'u' ~ u.id, project_options, stages_by_project, cascade_branches_by_user.get(u.id, [])) }}
                             <div class="d-flex justify-content-end gap-2 mt-3"><button type="submit" class="btn btn-primary"><i class="fas fa-check me-1"></i>Save access</button></div>
                         </form>
-                    </td></tr>
-                    {% endfor %}
-                    </tbody>
-                </table>
+                        </div>
+                    </div>
+                </article>
+            {% else %}
+                <div class="text-center text-muted py-4">No users yet.</div>
+            {% endfor %}
             </div>
             <div class="px-3 py-3 border-top small text-muted">
                 <strong>Role defaults</strong> preserve current system behavior. Enable <strong>Only selected data (strict)</strong> for deny-by-default control of individual records and actions. A custom map replaces page access with only the checked Read / Write grants; write always requires read. Admin-only operations retain their existing stricter checks.
