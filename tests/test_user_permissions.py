@@ -229,6 +229,12 @@ class UserPermissionsTestCase(unittest.TestCase):
         self.assertIn('Confirm new password', body)
         self.assertIn('Passwords cannot be viewed or recovered', body)
         self.assertNotIn('Viewing passwords:', body)
+        # The Add New User form offers an eye toggle to reveal the password
+        # being typed (same affordance as the login page), wired by id.
+        self.assertIn('id="newUserPassword"', body)
+        self.assertIn('data-password-toggle="newUserPassword"', body)
+        self.assertIn('aria-label="Show password"', body)
+        self.assertIn('[data-password-toggle]', body)
         self.assertIn('Suspend', body)
         self.assertIn('Active', body)
 
