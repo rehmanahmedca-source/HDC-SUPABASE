@@ -4,6 +4,7 @@ from hdc.routes.accounts import register as _register_accounts
 from hdc.routes.accounts_manage import register as _register_accounts_manage
 from hdc.routes.api_accounts import register as _register_api_accounts
 from hdc.routes.api_actors import register as _register_api_actors
+from hdc.routes.api_portal import register as _register_api_portal
 from hdc.routes.api_purchase import register as _register_api_purchase
 from hdc.routes.auth import register as _register_auth
 from hdc.routes.cashflow import register as _register_cashflow
@@ -39,6 +40,7 @@ def register_all(app):
     _register_accounts_manage(app)
     _register_api_accounts(app)
     _register_api_actors(app)
+    _register_api_portal(app)
     _register_api_purchase(app)
     _register_auth(app)
     _register_cashflow(app)
