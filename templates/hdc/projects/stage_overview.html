@@ -35,24 +35,51 @@
         {% if selected_project %}Project Stages{% else %}All Stages{% endif %}
     </div>
     <div class="table-responsive">
-        <table class="table hdc-table table-sm mb-0">
+        <table class="table hdc-table table-sm table-bordered align-middle mb-0">
             <thead><tr>
-                <th>Project</th><th>Stage</th><th>Status</th>
-                <th>Estimated</th><th>Actual</th><th>Progress</th><th>End Date</th>
+                <th class="table-dark">Project</th>
+                <th class="table-dark">Stage</th>
+                <th class="table-dark">Status</th>
+                <th class="table-warning">Estimated</th>
+                <th class="table-warning">Actual</th>
+                <th class="table-info">Progress</th>
+                <th class="table-light">End Date</th>
             </tr></thead>
             <tbody>
             {% for s in stages %}
-            <tr {{ s|hdc_row_attrs }}>
-                <td>{{ s.project.name if s.project else '' }}</td>
-                <td>{{ s.name }}</td>
-                <td>{{ s.status }}</td>
-                <td>{{ "{:,.0f}".format(s.estimated_cost or 0) }}</td>
-                <td>{{ "{:,.0f}".format(s.actual_cost or 0) }}</td>
-                <td>{{ "{:,.0f}".format(s.progress or 0) }}%</td>
-                <td>{{ s.end_date or '' }}</td>
+            {% set st_low = (s.status or 'Active')|lower %}
+            {% set is_done = st_low in ['completed', 'complete'] %}
+            {% set st_cls = 'bg-success' if is_done else ('bg-warning text-dark' if st_low in ['paused', 'on hold', 'stopped', 'hold'] else 'bg-primary') %}
+            {% set est = s.estimated_cost or 0 %}
+            {% set act = s.actual_cost or 0 %}
+            {% set over_budget = est > 0 and act > est %}
+            {% set pct = (s.progress or 0)|int %}
+            <tr {{ s|hdc_row_attrs }} class="{% if is_done %}table-success{% elif over_budget %}table-danger{% endif %}">
+                <td class="fw-semibold">
+                    {% if s.project %}
+                    <a href="{{ url_for('hdc_project_detail', pid=s.project.id) }}" class="text-decoration-none">{{ s.project.name }}</a>
+                    {% else %}—{% endif %}
+                </td>
+                <td>
+                    <a href="{{ url_for('hdc_stage_ledger', sid=s.id) }}" class="fw-semibold text-decoration-none">{{ s.name }}</a>
+                </td>
+                <td><span class="badge {{ st_cls }}">{{ s.status or 'Active' }}</span></td>
+                <td class="text-muted">{{ "{:,.0f}".format(est) }}</td>
+                <td class="fw-semibold {% if over_budget %}text-danger table-danger{% else %}text-dark{% endif %}">{{ "{:,.0f}".format(act) }}</td>
+                <td style="min-width: 120px;">
+                    <div class="d-flex align-items-center gap-1">
+                        <div class="progress flex-grow-1" style="height: 8px;">
+                            <div class="progress-bar {% if pct >= 100 %}bg-success{% elif pct >= 50 %}bg-info{% else %}bg-warning{% endif %}"
+                                 role="progressbar" style="width: {{ [pct, 100]|min }}%;"
+                                 aria-valuenow="{{ pct }}" aria-valuemin="0" aria-valuemax="100"></div>
+                        </div>
+                        <small class="fw-semibold">{{ pct }}%</small>
+                    </div>
+                </td>
+                <td class="small text-muted">{{ s.end_date or '—' }}</td>
             </tr>
             {% else %}
-            <tr {{ s|hdc_row_attrs }}><td colspan="7" class="text-center text-muted py-4">No stages found.</td></tr>
+            <tr><td colspan="7" class="text-center text-muted py-4">No stages found.</td></tr>
             {% endfor %}
             </tbody>
         </table>
