@@ -14,11 +14,30 @@
     </div>
 </div>
 
-{% macro render_project_box(title, icon, badge_cls, box_projects, empty_msg, max_h='360px') %}
-<div class="card hdc-card mb-3">
-<div class="card-header hdc-card-header d-flex justify-content-between align-items-center">
+{% macro render_project_box(box_id, title, icon, badge_cls, box_projects, empty_msg, max_h='360px') %}
+<div class="card hdc-card mb-3" data-project-box="{{ box_id }}">
+<div class="card-header hdc-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
     <span><i class="fas {{ icon }} me-2"></i>{{ title }}</span>
-    <span class="badge {{ badge_cls }}">{{ box_projects|length }}</span>
+    <div class="d-flex align-items-center gap-2">
+        {% if box_projects %}
+        <div class="input-group input-group-sm" style="width: 240px; max-width: 100%;">
+            <span class="input-group-text bg-white border-end-0 text-muted"><i class="fas fa-search"></i></span>
+            <input type="search"
+                   class="form-control border-start-0 js-project-box-search"
+                   list="dl-{{ box_id }}"
+                   placeholder="Search name, code, client..."
+                   aria-label="Search {{ title }}"
+                   data-box-id="{{ box_id }}"
+                   autocomplete="off">
+            <datalist id="dl-{{ box_id }}">
+                {% for p in box_projects %}
+                <option value="{{ p.name }}">{{ p.project_code }}{% if p.client %} · {{ p.client }}{% endif %}</option>
+                {% endfor %}
+            </datalist>
+        </div>
+        {% endif %}
+        <span class="badge {{ badge_cls }} js-project-box-count" data-total="{{ box_projects|length }}">{{ box_projects|length }}</span>
+    </div>
 </div>
 <div class="table-responsive" style="max-height: {{ max_h }}; overflow-y: auto;">
 <table class="table hdc-table mb-0">
@@ -28,7 +47,7 @@
     </tr></thead>
     <tbody>
     {% for p in box_projects %}
-    <tr {{ p|hdc_row_attrs }}>
+    <tr {{ p|hdc_row_attrs }} data-search="{{ ((p.project_code or '') ~ ' ' ~ (p.name or '') ~ ' ' ~ (p.client or '') ~ ' ' ~ (p.location or ''))|lower }}">
         <td><span class="badge bg-secondary">{{ p.project_code }}</span></td>
         <td><strong><a href="{{ url_for('hdc_project_detail', pid=p.id) }}" class="text-decoration-none hdc-name-link" title="Open project detail">{{ p.name }}</a></strong></td>
         <td class="small">
@@ -104,12 +123,34 @@
     {% endif %}
 {% endfor %}
 
-{{ render_project_box('Active / Running Projects', 'fa-play-circle text-success', 'bg-success', active_projects, 'No active projects.', '380px') }}
-{{ render_project_box('Stopped Projects', 'fa-pause-circle text-warning', 'bg-warning text-dark', stopped_projects, 'No stopped projects.', '280px') }}
-{{ render_project_box('Completed Projects', 'fa-check-circle text-secondary', 'bg-secondary', completed_projects, 'No completed projects.', '280px') }}
+{{ render_project_box('active', 'Active / Running Projects', 'fa-play-circle text-success', 'bg-success', active_projects, 'No active projects.', '380px') }}
+{{ render_project_box('stopped', 'Stopped Projects', 'fa-pause-circle text-warning', 'bg-warning text-dark', stopped_projects, 'No stopped projects.', '280px') }}
+{{ render_project_box('completed', 'Completed Projects', 'fa-check-circle text-secondary', 'bg-secondary', completed_projects, 'No completed projects.', '280px') }}
 
 {% include 'shared/_pagination.html' %}
 <div class="alert alert-info small mt-3">
     <i class="fas fa-link me-1"></i><strong>Projects ↔ Parties integration:</strong> Each project's Client / Owner is auto-linked to <a href="{{ url_for('hdc_parties', category='client') }}">Parties → Clients / Owners</a>. Creating a project creates the Party if missing; the Party page shows all projects + combined receivable. The reverse also works: open a party and choose <em>New Project</em> to create a project already linked to that client. Use <a href="{{ url_for('hdc_parties') }}">Sync Project Clients</a> to backfill old projects.
 </div>
+<script>
+document.querySelectorAll('.js-project-box-search').forEach(function (input) {
+    input.addEventListener('input', function () {
+        var boxId = input.getAttribute('data-box-id');
+        var card = document.querySelector('[data-project-box="' + boxId + '"]');
+        if (!card) return;
+        var q = (input.value || '').trim().toLowerCase();
+        var rows = card.querySelectorAll('tbody tr[data-search]');
+        var visible = 0;
+        rows.forEach(function (row) {
+            var match = !q || (row.getAttribute('data-search') || '').indexOf(q) !== -1;
+            row.style.display = match ? '' : 'none';
+            if (match) visible++;
+        });
+        var badge = card.querySelector('.js-project-box-count');
+        if (badge) {
+            var total = badge.getAttribute('data-total') || rows.length;
+            badge.textContent = q ? (visible + ' / ' + total) : total;
+        }
+    });
+});
+</script>
 {% endblock %}
