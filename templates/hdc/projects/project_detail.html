@@ -270,18 +270,35 @@
     </div>
 
     <div class="table-responsive stage-table-viewport">
-        <table class="table hdc-table table-sm mb-0">
-            <thead><tr>
-                <th>Stage</th><th>Status</th><th>Exec</th><th>Basis</th>
-                <th>Rate/sqft</th><th>Disc/sqft</th><th>Sqft</th>
-                <th>Lump Sum</th><th class="text-success">Contract Val</th>
-                <th>Est Cost</th><th>Actual Cost</th><th>Progress</th>
-                <th>Labour</th><th>Materials</th><th>Expenses</th>
-                <th class="text-success">Profit</th><th>Drawings</th><th></th>
-            </tr></thead>
+        <table class="table hdc-table table-sm table-bordered align-middle mb-0">
+            <thead>
+                <tr>
+                    <th class="table-dark">Stage</th>
+                    <th class="table-dark">Status</th>
+                    <th class="table-dark">Exec</th>
+                    <th class="table-light">Basis</th>
+                    <th class="table-light">Rate/sqft</th>
+                    <th class="table-light text-danger">Disc/sqft</th>
+                    <th class="table-light">Sqft</th>
+                    <th class="table-light">Lump Sum</th>
+                    <th class="table-success text-success">Contract Val</th>
+                    <th class="table-warning">Est Cost</th>
+                    <th class="table-warning">Actual Cost</th>
+                    <th class="table-info">Progress</th>
+                    <th class="table-primary">Labour</th>
+                    <th class="table-secondary">Materials</th>
+                    <th class="table-danger">Expenses</th>
+                    <th class="table-success text-success">Profit</th>
+                    <th class="table-light">Drawings</th>
+                    <th class="table-dark"></th>
+                </tr>
+            </thead>
             <tbody>
             {% for s in stages %}
-            <tr {{ s|hdc_row_attrs }}>
+            {% set is_done = s.status in ['completed','Complete'] %}
+            {% set over_budget = (s.estimated_cost or 0) > 0 and (s.actual_cost or 0) > (s.estimated_cost or 0) %}
+            {% set pct = (s.progress or 0)|int %}
+            <tr {{ s|hdc_row_attrs }} class="{% if s.stage_profit < 0 %}table-danger{% elif is_done %}table-success{% endif %}">
                 <td class="stage-name-cell">
                     <div class="d-flex align-items-start gap-2">
                         <button type="button" class="stage-expand-btn" data-bs-toggle="collapse"
@@ -320,19 +337,28 @@
                 <td class="text-danger">{{ "{:,.0f}".format(s.discount_per_sqft) if s.discount_per_sqft else '—' }}</td>
                 <td>{{ "{:,.0f}".format(s.qty_sqft) if s.qty_sqft else '—' }}</td>
                 <td>{{ "{:,.0f}".format(s.lump_sum_value) if s.lump_sum_value else '—' }}</td>
-                <td class="fw-bold text-success">{{ "{:,.0f}".format(s.contract_value) }}</td>
-                <td>{{ "{:,.0f}".format(s.estimated_cost or 0) }}</td>
-                <td>{{ "{:,.0f}".format(s.actual_cost or 0) }}</td>
-                <td>{{ "{:,.0f}".format(s.progress or 0) }}%</td>
-                <td class="small">{{ "{:,.0f}".format(s.stage_labour_cost) }}</td>
-                <td class="small">{{ "{:,.0f}".format(s.stage_material_cost) }}</td>
-                <td class="small">
+                <td class="fw-bold text-success table-success">{{ "{:,.0f}".format(s.contract_value) }}</td>
+                <td class="text-muted">{{ "{:,.0f}".format(s.estimated_cost or 0) }}</td>
+                <td class="fw-semibold {% if over_budget %}text-danger table-danger{% else %}text-dark{% endif %}">{{ "{:,.0f}".format(s.actual_cost or 0) }}</td>
+                <td style="min-width: 90px;">
+                    <div class="d-flex align-items-center gap-1">
+                        <div class="progress flex-grow-1" style="height: 8px;">
+                            <div class="progress-bar {% if pct >= 100 %}bg-success{% elif pct >= 50 %}bg-info{% else %}bg-warning{% endif %}"
+                                 role="progressbar" style="width: {{ [pct, 100]|min }}%;"
+                                 aria-valuenow="{{ pct }}" aria-valuemin="0" aria-valuemax="100"></div>
+                        </div>
+                        <small class="fw-semibold">{{ pct }}%</small>
+                    </div>
+                </td>
+                <td class="small text-primary fw-semibold">{{ "{:,.0f}".format(s.stage_labour_cost) }}</td>
+                <td class="small text-secondary fw-semibold">{{ "{:,.0f}".format(s.stage_material_cost) }}</td>
+                <td class="small text-danger">
                     {{ "{:,.0f}".format(s.stage_expense_cost) }}
                     {% if (s.stage_tip_expense or 0) > 0 %}
                     <div><small class="text-info">Tip: {{ "{:,.0f}".format(s.stage_tip_expense or 0) }}</small></div>
                     {% endif %}
                 </td>
-                <td class="fw-bold {% if s.stage_profit >= 0 %}text-success{% else %}text-danger{% endif %}">
+                <td class="fw-bold {% if s.stage_profit >= 0 %}text-success table-success{% else %}text-danger table-danger{% endif %}">
                     {{ "{:,.0f}".format(s.stage_profit) }}
                 </td>
                 <td class="text-nowrap">
