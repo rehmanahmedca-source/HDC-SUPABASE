@@ -601,6 +601,24 @@ def tool_ledger():
     from hdc.services.tool_rental import stock_stats_for, tool_stock_aggregates
     stock_stats = tool_stock_aggregates([int(t.id) for t in tools])
 
+    # Serial-piece counts in one grouped query.  This used to be three
+    # COUNT queries per tool inside the loop below (3 x every tool on every
+    # dashboard/tracking/reports load), even though no caller reads them.
+    serial_counts = {}
+    if tools:
+        for _tid, _in_store, _n in (db.session.query(
+                ToolSerial.tool_id, ToolSerial.is_in_store,
+                func.count(ToolSerial.id))
+                .group_by(ToolSerial.tool_id, ToolSerial.is_in_store)
+                .all()):
+            slot = serial_counts.setdefault(int(_tid),
+                                            {'total': 0, 'in_store': 0, 'rented': 0})
+            slot['total'] += int(_n)
+            if _in_store:
+                slot['in_store'] += int(_n)
+            elif _in_store is not None:
+                slot['rented'] += int(_n)
+
     tool_rows = []
     locations = {}
     totals = {
@@ -791,10 +809,11 @@ def tool_ledger():
             'holdings': sorted(holdings, key=lambda h: (h['loc_type'], h['label'], -h['qty'])),
             'current_label': _primary_location_label(holdings, in_store),
             'rental_ids': sorted(rental_ids_for_tool),
-            # Serial data for the new serial tracking feature
-            'serial_count': ToolSerial.query.filter_by(tool_id=tool.id).count(),
-            'serials_in_store': ToolSerial.query.filter_by(tool_id=tool.id, is_in_store=True).count(),
-            'serials_rented': ToolSerial.query.filter_by(tool_id=tool.id, is_in_store=False).count(),
+            # Serial data for the new serial tracking feature (grouped above,
+            # never one COUNT per tool).
+            'serial_count': serial_counts.get(int(tool.id), {}).get('total', 0),
+            'serials_in_store': serial_counts.get(int(tool.id), {}).get('in_store', 0),
+            'serials_rented': serial_counts.get(int(tool.id), {}).get('rented', 0),
         })
 
     # Rent pending is a rental-level number; a rental can now hold pieces at
@@ -1010,9 +1029,16 @@ def customer_dues_by_tool():
     by a concession is not a customer due.
 
     Returns ``{'by_tool': {tool_id: amount}, 'customer_count': n,
-    'rental_count': n, 'internal_pending': amount, 'discount_value': amount}``.
+    'rental_count': n, 'internal_pending': amount, 'discount_value': amount,
+    'by_tool_customers': {tool_id: {customer keys}},
+    'by_tool_rentals': {tool_id: {rental ids}}}`` — the per-tool sets let a
+    filtered dashboard count only the customers/rentals behind the items
+    actually shown, instead of pairing a filtered amount with book-wide
+    counts.
     """
     by_tool = {}
+    by_tool_customers = {}
+    by_tool_rentals = {}
     customers = set()
     rental_count = 0
 
@@ -1047,11 +1073,14 @@ def customer_dues_by_tool():
         if total_weight <= 0:
             continue
         rental_count += 1
-        customers.add((rental.customer_name or '').strip().lower() or f'#{rental.id}')
+        customer_key = (rental.customer_name or '').strip().lower() or f'#{rental.id}'
+        customers.add(customer_key)
         for item in items:
             share = pending * (weights[int(item.id)] / total_weight)
             tool_id = int(item.tool_id)
             by_tool[tool_id] = by_tool.get(tool_id, 0.0) + share
+            by_tool_customers.setdefault(tool_id, set()).add(customer_key)
+            by_tool_rentals.setdefault(tool_id, set()).add(int(rental.id))
 
     # Internal charges are not customer dues, but the dashboard still tells
     # the reader how much own-site money is floating around (one query).
@@ -1068,15 +1097,24 @@ def customer_dues_by_tool():
     internal_pending = sum(max(0.0, _flt(total) - _flt(paid) - _flt(disc))
                            for total, paid, disc in internal_rows)
 
-    # Total concessions granted on open rentals — shown on the dashboard so
-    # "rent not paid" is never mistaken for "rent we gave up".
+    # Total concessions granted on open *customer* rentals — shown on the
+    # dashboard so "rent not paid" is never mistaken for "rent we gave up".
+    # Internal (own-site) concessions and discounts on rentals that are
+    # already settled are excluded: they are not part of the customer-due
+    # story the card tells.
     discount_value = float(db.session.query(
         func.coalesce(func.sum(ToolRental.total_discount), 0.0)
     ).filter(ToolRental.is_void == False,  # noqa: E712
-             func.coalesce(ToolRental.billing_type, '') != 'no_charge').scalar() or 0.0)
+             ToolRental.renter_type == 'external',
+             func.coalesce(ToolRental.billing_type, '') != 'no_charge',
+             (func.coalesce(ToolRental.total_amount, 0.0)
+              - func.coalesce(ToolRental.total_paid, 0.0)
+              - func.coalesce(ToolRental.total_discount, 0.0)) > 0).scalar() or 0.0)
 
     return {
         'by_tool': {tid: _round_qty(amount) for tid, amount in by_tool.items()},
+        'by_tool_customers': by_tool_customers,
+        'by_tool_rentals': by_tool_rentals,
         'customer_count': len(customers),
         'rental_count': rental_count,
         'internal_pending': _round_qty(internal_pending),
@@ -1137,11 +1175,21 @@ def tool_item_summary(term=None, category_id=None):
                            if totals['owned_qty'] > 0 else 0.0)
     totals['out_pct'] = (round(totals['out_qty'] / totals['owned_qty'] * 100.0, 1)
                          if totals['owned_qty'] > 0 else 0.0)
+    # The KPI card pairs this amount with a customer/rental count, so the
+    # counts must describe the same (possibly filtered) set of items —
+    # otherwise searching one tool shows its money next to every customer's
+    # name count.
+    shown_customers = set()
+    shown_rentals = set()
+    for r in rows:
+        tid = int(r['tool_id'])
+        shown_customers |= dues.get('by_tool_customers', {}).get(tid, set())
+        shown_rentals |= dues.get('by_tool_rentals', {}).get(tid, set())
     return {
         'rows': rows,
         'totals': totals,
-        'customer_count': dues['customer_count'],
-        'unpaid_rental_count': dues['rental_count'],
+        'customer_count': len(shown_customers),
+        'unpaid_rental_count': len(shown_rentals),
         'internal_pending': dues['internal_pending'],
         'today': ledger['today'],
     }

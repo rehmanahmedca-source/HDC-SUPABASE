@@ -879,6 +879,53 @@ class ToolTrackingTestCase(unittest.TestCase):
         self.assertAlmostEqual(by_name['Jack Hammer']['pending_amount'],
                                8000.0 / 14000.0 * 10000.0, places=2)
 
+    def test_item_summary_filtered_counts_match_shown_items(self):
+        """Filtered KPIs: counts describe the shown items, not the whole book."""
+        vib = self._make_tool('TOOL-0001', 'Vibrator', 50, rate=500)
+        jack = self._make_tool('TOOL-0002', 'Jack Hammer', 20, rate=1000)
+        self._rent([(vib, 4)], renter_type='external', customer_name='Ali Traders')
+        self._rent([(jack, 3)], renter_type='external', customer_name='Beta Traders')
+        # one shared rental: both items belong to one customer / one rental
+        self._rent([(vib, 2), (jack, 1)], renter_type='external',
+                   customer_name='Ali Traders')
+
+        summary = tool_item_summary()
+        self.assertEqual(summary['customer_count'], 2)
+        self.assertEqual(summary['unpaid_rental_count'], 3)
+
+        only_vib = tool_item_summary(term='Vibrator')
+        self.assertEqual(only_vib['totals']['items_shown'], 1)
+        self.assertEqual(only_vib['totals']['items_total'], 2)
+        # Ali only (solo + shared) — one customer, two rentals
+        self.assertEqual(only_vib['customer_count'], 1)
+        self.assertEqual(only_vib['unpaid_rental_count'], 2)
+        # solo 4x500 = 2,000 plus the Vibrator share of the shared rental
+        self.assertAlmostEqual(only_vib['totals']['pending_amount'], 3000.0, places=2)
+
+        only_jack = tool_item_summary(term='Jack Hammer')
+        self.assertEqual(only_jack['customer_count'], 2)  # Beta + Ali (shared)
+        self.assertEqual(only_jack['unpaid_rental_count'], 2)
+
+        # a rental settled entirely by a discount owes nothing and its
+        # concession is not reported as an open-rental discount
+        settled = self._rent([(vib, 2)], renter_type='external',
+                             customer_name='Settled Co')
+        settled.total_discount = 1000.0
+        db.session.commit()
+        summary = tool_item_summary()
+        self.assertEqual(summary['totals']['discount_value'], 0.0)
+        self.assertEqual(summary['customer_count'], 2)
+
+        # ...while a discount on a still-open customer rental is reported
+        open_rental = self._rent([(jack, 2)], renter_type='external',
+                                 customer_name='Open Co')
+        open_rental.total_discount = 500.0
+        db.session.commit()
+        summary = tool_item_summary()
+        self.assertEqual(summary['totals']['discount_value'], 500.0)
+        self.assertEqual(summary['customer_count'], 3)
+        self.assertEqual(summary['unpaid_rental_count'], 4)
+
     def test_tool_position_page_renders_chain(self):
         vib = self._make_tool('TOOL-0001', 'Vibrator', 10)
         rental = self._rent([(vib, 10)], renter_type='internal', project=self.site_a)

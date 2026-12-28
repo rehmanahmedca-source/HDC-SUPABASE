@@ -14,6 +14,12 @@
 {% include "tool_rental/_scope_note.html" %}
 {% set t = totals %}
 {% set internal_pending = summary.internal_pending or 0 %}
+{# When a search/category filter is on, every headline number (and the
+   customer/rental counts behind the pending-rent card) describes the shown
+   items only — see tool_item_summary.  Book-wide lines (discounts granted,
+   internal pending) are hidden then so they cannot be read as belonging to
+   the filtered amount. #}
+{% set tools_filtered = q or selected_category %}
 
 <!-- ============ HEADLINE NUMBERS ============ -->
 <div class="row g-3 mt-1">
@@ -22,7 +28,7 @@
             <div class="kpi-icon"><i class="fas fa-tools"></i></div>
             <div class="kpi-value">{{ "%g"|format(t.owned_qty) }}</div>
             <div class="kpi-label">Total Tools Owned</div>
-            <div class="kpi-sub">{{ t.items_total }} item(s) in the list</div>
+            <div class="kpi-sub">{{ (t.items_shown if tools_filtered else t.items_total) }} item(s) in the list</div>
         </div>
     </div>
     <div class="col-6 col-xl">
@@ -51,13 +57,13 @@
     <div class="col-6 col-xl">
         <div class="kpi-card kpi-purple h-100">
             <div class="kpi-icon"><i class="fas fa-boxes-stacked"></i></div>
-            <div class="kpi-value">{{ t.items_total }}</div>
+            <div class="kpi-value">{{ t.items_shown if tools_filtered else t.items_total }}</div>
             <div class="kpi-label">Tool Items</div>
-            <div class="kpi-sub">Distinct items tracked</div>
+            <div class="kpi-sub">{% if tools_filtered %}Shown of {{ t.items_total }} total{% else %}Distinct items tracked{% endif %}</div>
         </div>
     </div>
     <div class="col-6 col-xl">
-        <div class="kpi-card {% if t.pending_amount > 0 %}kpi-purple{% else %}kpi-teal{% endif %} h-100">
+        <div class="kpi-card {% if t.pending_amount > 0 %}kpi-red{% else %}kpi-teal{% endif %} h-100">
             <div class="kpi-icon"><i class="fas fa-hand-holding-dollar"></i></div>
             <div class="kpi-value small">{{ "{:,.0f}".format(t.pending_amount) }}</div>
             <div class="kpi-label">Rent Not Paid by Customers (PKR)</div>
@@ -68,12 +74,12 @@
                 Nothing pending — every customer has paid
                 {% endif %}
             </div>
-            {% if (t.discount_value or 0) > 0 %}
-            <div class="kpi-sub" title="Concessions granted — money the customer never pays">
+            {% if not tools_filtered and (t.discount_value or 0) > 0 %}
+            <div class="kpi-sub" title="Concessions granted on open customer rentals — money the customer never pays">
                 <i class="fas fa-percent me-1"></i>{{ "{:,.0f}".format(t.discount_value or 0) }} PKR discounted
             </div>
             {% endif %}
-            {% if internal_pending > 0 %}
+            {% if not tools_filtered and internal_pending > 0 %}
             <div class="kpi-sub">{{ "{:,.0f}".format(internal_pending) }} PKR on own-site (internal) rentals not counted</div>
             {% endif %}
         </div>
@@ -89,9 +95,9 @@
             <span class="text-muted small ms-2">Owned, in store, rented out &amp; unpaid customer rent per tool</span>
         </div>
         <form method="GET" action="{{ url_for('hdc_tool_rental_dashboard') }}" class="d-flex flex-wrap gap-2 align-items-center">
-            <input type="text" name="q" value="{{ q or '' }}" class="form-control form-control-sm" style="width:200px;" placeholder="Search tool name or code...">
+            <input type="text" name="q" value="{{ q or '' }}" class="form-control form-control-sm" style="width:200px;" placeholder="Search tool name or code..." aria-label="Search tool name or code">
             {% if categories %}
-            <select name="category_id" class="form-select form-select-sm" style="width:170px;" onchange="this.form.submit()">
+            <select name="category_id" class="form-select form-select-sm" style="width:170px;" onchange="this.form.submit()" aria-label="Filter by category">
                 <option value="">All Categories</option>
                 {% for cat in categories %}
                 <option value="{{ cat.id }}" {% if selected_category == cat.id %}selected{% endif %}>{{ cat.name }}</option>
@@ -139,7 +145,10 @@
                     </tr>
                     {% else %}
                     <tr>
-                        <td colspan="9" class="text-center text-muted py-4">No item matches this search</td>
+                        <td colspan="9" class="text-center text-muted py-4">
+                            {% if tools_filtered %}No item matches this search
+                            {% else %}No tools yet — add stock from the Inventory page{% endif %}
+                        </td>
                     </tr>
                     {% endfor %}
                 </tbody>
