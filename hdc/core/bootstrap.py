@@ -209,10 +209,16 @@ def _ensure_bootstrap_once(app=None, force=False):
     with _HDC_BOOTSTRAP_LOCK:
         if state['done'] and not force:
             return
-        with _app_obj.app_context(), _bootstrap_process_lock():
-            _bootstrap_hdc()
-            if not sa_inspect(db.engine).has_table('hdc_user'):
-                raise RuntimeError('Database bootstrap did not create the hdc_user table.')
+        with _app_obj.app_context():
+            if not force and db.engine.dialect.name == 'postgresql':
+                if sa_inspect(db.engine).has_table('hdc_user'):
+                    state['done'] = True
+                    _HDC_BOOTSTRAP_DONE = True
+                    return
+            with _bootstrap_process_lock():
+                _bootstrap_hdc()
+                if not sa_inspect(db.engine).has_table('hdc_user'):
+                    raise RuntimeError('Database bootstrap did not create the hdc_user table.')
         state['done'] = True
         # Keep the old exported name meaningful for legacy callers, while it
         # no longer controls whether another app is bootstrapped.
