@@ -212,6 +212,23 @@ def _ensure_bootstrap_once(app=None, force=False):
         with _app_obj.app_context():
             if not force and db.engine.dialect.name == 'postgresql':
                 if sa_inspect(db.engine).has_table('hdc_user'):
+                    # Lightweight additive column check for client QR portal fields
+                    # (no advisory lock needed — ADD COLUMN IF NOT EXISTS is idempotent).
+                    try:
+                        with db.engine.begin() as conn:
+                            conn.execute(text(
+                                'ALTER TABLE hdc_project '
+                                'ADD COLUMN IF NOT EXISTS share_token VARCHAR(48), '
+                                'ADD COLUMN IF NOT EXISTS share_enabled BOOLEAN NOT NULL DEFAULT FALSE, '
+                                'ADD COLUMN IF NOT EXISTS share_show_materials BOOLEAN NOT NULL DEFAULT FALSE, '
+                                'ADD COLUMN IF NOT EXISTS share_show_workforce BOOLEAN NOT NULL DEFAULT FALSE'
+                            ))
+                            conn.execute(text(
+                                'CREATE UNIQUE INDEX IF NOT EXISTS ix_hdc_project_share_token '
+                                'ON hdc_project (share_token)'
+                            ))
+                    except Exception:
+                        pass
                     state['done'] = True
                     _HDC_BOOTSTRAP_DONE = True
                     return
