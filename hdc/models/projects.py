@@ -58,6 +58,11 @@ class Project(db.Model):
     budget_total          = db.Column(db.Float, default=0.0)
     planned_start         = db.Column(db.Date, default=_pkt_today)
     planned_end           = db.Column(db.Date, nullable=True)
+    # Client QR code portal (read-only status page via Cloudflare Worker).
+    share_token           = db.Column(db.String(48), unique=True, nullable=True, index=True)
+    share_enabled         = db.Column(db.Boolean, default=False, nullable=False)
+    share_show_materials  = db.Column(db.Boolean, default=False, nullable=False)
+    share_show_workforce  = db.Column(db.Boolean, default=False, nullable=False)
     created_at            = db.Column(db.DateTime, default=_pkt_now_naive)
 
     stages           = db.relationship('Stage', backref='project', lazy=True, cascade='all, delete-orphan')
