@@ -12,7 +12,7 @@
     <div class="col-6 col-md-3"><div class="kpi-card kpi-blue"><div class="kpi-icon"><i class="fas fa-tools"></i></div><div class="kpi-value">{{ "%.0f"|format(kpis.total_tools) }}</div><div class="kpi-label">Total Owned</div></div></div>
     <div class="col-6 col-md-3"><div class="kpi-card kpi-green"><div class="kpi-icon"><i class="fas fa-warehouse"></i></div><div class="kpi-value">{{ "%.0f"|format(kpis.available) }}</div><div class="kpi-label">In Warehouse</div></div></div>
     <div class="col-6 col-md-3"><div class="kpi-card kpi-orange"><div class="kpi-icon"><i class="fas fa-map-location-dot"></i></div><div class="kpi-value">{{ "%.0f"|format(kpis.rented_out) }}</div><div class="kpi-label">Out on Sites / Customers</div></div></div>
-    <div class="col-6 col-md-3"><div class="kpi-card kpi-purple"><div class="kpi-icon"><i class="fas fa-location-dot"></i></div><div class="kpi-value">{{ locations|length }}</div><div class="kpi-label">Locations Tracked</div></div></div>
+    <div class="col-6 col-md-3"><div class="kpi-card kpi-purple"><div class="kpi-icon"><i class="fas fa-location-dot"></i></div><div class="kpi-value">{{ locations_total }}</div><div class="kpi-label">Locations Tracked</div></div></div>
 </div>
 
 <div class="card hdc-card mt-3">
@@ -110,6 +110,7 @@
             </tbody>
         </table>
     </div>
+    {% include 'shared/_pagination.html' %}
 </div>
 
 {% for loc in locations %}

@@ -9,7 +9,21 @@
      pg_query        (dict, current querystring filters to preserve)
    Optional:
      pg_label        (str, default 'entries')
+     pg_param_name   (str, querystring key for the page number, default
+                      'page'; pages with several paged lists pass a distinct
+                      key per list so the paginators stay independent)
+   Pages with more than one paged list pass each list's context dict (from
+   the route's _page_context) as ``pg_ctx`` before including this partial:
+     {% set pg_ctx = purchases_pagination %}{% include 'shared/_pagination.html' %}
 #}
+{% if pg_ctx is defined and pg_ctx %}
+{% set pg_page = pg_ctx.pg_page %}{% set pg_total_pages = pg_ctx.pg_total_pages %}
+{% set pg_total_items = pg_ctx.pg_total_items %}{% set pg_per_page = pg_ctx.pg_per_page %}
+{% set pg_endpoint = pg_ctx.pg_endpoint %}{% set pg_url_kwargs = pg_ctx.pg_url_kwargs %}
+{% set pg_query = pg_ctx.pg_query %}{% set pg_label = pg_ctx.pg_label %}
+{% set pg_param_name = pg_ctx.pg_param_name|default('page') %}
+{% endif %}
+{% set pg_param = pg_param_name|default('page') %}
 {% if pg_total_pages and pg_total_pages > 1 %}
 <nav class="hdc-pagination d-flex flex-wrap align-items-center justify-content-between gap-2 px-2 py-2"
      style="border-top:1px solid var(--border-color, #dee2e6);">
@@ -22,17 +36,17 @@
     <form class="hdc-jump-page d-flex align-items-center gap-1" method="get"
           onsubmit="return hdcJumpToPage(event);">
         <label class="small text-muted text-nowrap mb-0">Jump to page</label>
-        <input type="number" name="page" class="form-control form-control-sm"
+        <input type="number" name="{{ pg_param }}" class="form-control form-control-sm"
                style="width:4.75rem;" min="1" max="{{ pg_total_pages }}"
                value="{{ pg_page }}" inputmode="numeric"
                aria-label="Page number">
         <button type="submit" class="btn btn-sm btn-outline-primary">Go</button>
     </form>
     <ul class="pagination pagination-sm mb-0">
-        {% set first_kwargs = pg_url_kwargs.copy() %}{% set _ = first_kwargs.update(pg_query) %}{% set _ = first_kwargs.update({'page': 1}) %}
-        {% set prev_kwargs = pg_url_kwargs.copy() %}{% set _ = prev_kwargs.update(pg_query) %}{% set _ = prev_kwargs.update({'page': [pg_page - 1, 1] | max}) %}
-        {% set next_kwargs = pg_url_kwargs.copy() %}{% set _ = next_kwargs.update(pg_query) %}{% set _ = next_kwargs.update({'page': [pg_page + 1, pg_total_pages] | min}) %}
-        {% set last_kwargs = pg_url_kwargs.copy() %}{% set _ = last_kwargs.update(pg_query) %}{% set _ = last_kwargs.update({'page': pg_total_pages}) %}
+        {% set first_kwargs = pg_url_kwargs.copy() %}{% set _ = first_kwargs.update(pg_query) %}{% set _ = first_kwargs.update({pg_param: 1}) %}
+        {% set prev_kwargs = pg_url_kwargs.copy() %}{% set _ = prev_kwargs.update(pg_query) %}{% set _ = prev_kwargs.update({pg_param: [pg_page - 1, 1] | max}) %}
+        {% set next_kwargs = pg_url_kwargs.copy() %}{% set _ = next_kwargs.update(pg_query) %}{% set _ = next_kwargs.update({pg_param: [pg_page + 1, pg_total_pages] | min}) %}
+        {% set last_kwargs = pg_url_kwargs.copy() %}{% set _ = last_kwargs.update(pg_query) %}{% set _ = last_kwargs.update({pg_param: pg_total_pages}) %}
         <li class="page-item {% if pg_page <= 1 %}disabled{% endif %}">
             <a class="page-link" href="{{ url_for(pg_endpoint, **first_kwargs) }}" aria-label="First">&laquo;</a>
         </li>
@@ -46,7 +60,7 @@
             <li class="page-item disabled"><span class="page-link">…</span></li>
         {% endif %}
         {% for p in range(win_start, win_end + 1) %}
-            {% set p_kwargs = pg_url_kwargs.copy() %}{% set _ = p_kwargs.update(pg_query) %}{% set _ = p_kwargs.update({'page': p}) %}
+            {% set p_kwargs = pg_url_kwargs.copy() %}{% set _ = p_kwargs.update(pg_query) %}{% set _ = p_kwargs.update({pg_param: p}) %}
             <li class="page-item {% if p == pg_page %}active{% endif %}">
                 <a class="page-link" href="{{ url_for(pg_endpoint, **p_kwargs) }}">{{ p }}</a>
             </li>

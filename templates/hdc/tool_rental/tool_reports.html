@@ -61,7 +61,7 @@
         <div class="card hdc-card">
             <div class="card-header hdc-card-header d-flex justify-content-between align-items-center">
                 <span><i class="fas fa-cart-plus me-2"></i>Purchases — Stock In</span>
-                <span class="badge bg-secondary">{{ purchases|length }}</span>
+                <span class="badge bg-secondary">{{ purchase_totals.count }}</span>
             </div>
             <div class="table-responsive">
                 <table class="table hdc-table table-sm mb-0">
@@ -85,13 +85,14 @@
                     </tfoot>
                 </table>
             </div>
+            {% set pg_ctx = pur_pagination %}{% include 'shared/_pagination.html' %}
         </div>
     </div>
     <div class="col-lg-6">
         <div class="card hdc-card">
             <div class="card-header hdc-card-header d-flex justify-content-between align-items-center">
                 <span><i class="fas fa-trash-can me-2"></i>Scrap — Discarded / Lost</span>
-                <span class="badge bg-secondary">{{ scraps|length }}</span>
+                <span class="badge bg-secondary">{{ scrap_totals.count }}</span>
             </div>
             <div class="table-responsive">
                 <table class="table hdc-table table-sm mb-0">
@@ -115,6 +116,7 @@
                     </tfoot>
                 </table>
             </div>
+            {% set pg_ctx = scrap_pagination %}{% include 'shared/_pagination.html' %}
         </div>
     </div>
 </div>
@@ -180,6 +182,7 @@
                 </tbody>
             </table>
         </div>
+        {% set pg_ctx = arch_pagination %}{% include 'shared/_pagination.html' %}
     </div>
 </div>
 
@@ -202,7 +205,10 @@
 
         <div class="card hdc-card mt-3">
             <div class="card-header hdc-card-header"><i class="fas fa-tools me-2"></i>Per Tool Breakdown</div>
-            <div class="table-responsive">
+            {# Scroll-capped rather than paged: this side card is a scan-all-types
+               summary, so every type stays present but the card cannot stretch
+               the page when the tool list grows. #}
+            <div class="table-responsive" style="max-height: 460px; overflow-y: auto;">
                 <table class="table hdc-table table-sm mb-0">
                     <thead><tr><th>Tool</th><th>Rented</th><th>Returned</th><th>Pending</th><th>Amount</th></tr></thead>
                     <tbody>
@@ -262,6 +268,7 @@
                     </tbody>
                 </table>
             </div>
+            {% set pg_ctx = rental_pagination %}{% include 'shared/_pagination.html' %}
         </div>
     </div>
 </div>
@@ -302,6 +309,7 @@
                     </tbody>
                 </table>
             </div>
+            {% set pg_ctx = site_pagination %}{% include 'shared/_pagination.html' %}
         </div>
     </div>
 </div>

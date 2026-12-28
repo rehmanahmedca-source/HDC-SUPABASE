@@ -703,6 +703,7 @@ from . import shared as _shared
 def register(app):
     _page_args = _shared._page_args
     _page_context = _shared._page_context
+    _named_page_slice = _shared._named_page_slice
     _rental_form_access_allowed = _shared._rental_form_access_allowed
 
     @app.route('/hdc/tool-rental/dashboard')
@@ -720,6 +721,14 @@ def register(app):
         category_id = request.args.get('category_id', type=int)
         summary = tool_item_summary(term=q or None, category_id=category_id)
         categories = ToolCategory.query.order_by(ToolCategory.name.asc()).all()
+        # Paginate the item table (one row per tool type).  The service has
+        # already totalled the *filtered* set, so slicing the rows here keeps
+        # every KPI and the footer describing the whole filtered set while
+        # only one page of rows is rendered.
+        all_rows = summary['rows']
+        page, per_page, pages = _page_args(len(all_rows), default_per_page=50)
+        start = (page - 1) * per_page
+        summary = dict(summary, rows=all_rows[start:start + per_page])
 
         return render_template('tool_rental/tool_dashboard.html',
             summary=summary,
@@ -731,6 +740,10 @@ def register(app):
             # The photo dialog is offered only to a writer; a reader still gets
             # the thumbnail and the full-size viewer.
             can_write_tools=_rental_form_access_allowed(),
+            **_page_context(page=page, per_page=per_page, pages=pages,
+                            total=len(all_rows), endpoint='hdc_tool_rental_dashboard',
+                            query={'q': q or '', 'category_id': category_id or ''},
+                            label='tool items'),
         )
 
     @app.route('/hdc/tool-rental/tool/<int:tool_id>')
@@ -843,13 +856,34 @@ def register(app):
         page, per_page, pages = _page_args(len(rows), default_per_page=50)
         start = (page - 1) * per_page
         page_rows = rows[start:start + per_page]
+        # The destinations summary grows by one row per site/customer ever
+        # sent to, so it gets its own paginator (dest_page) instead of
+        # listing every destination on every load.  Each paginator's links
+        # preserve the other list's page.
+        dest_rows, dest_page, dest_per_page, dest_pages, dest_total = \
+            _named_page_slice(data['destinations'], 'dest_page', default_per_page=50)
+        base_query = {'q': q or '', 'only': only or ''}
+        pieces_query = dict(base_query)
+        if dest_page > 1:
+            pieces_query['dest_page'] = dest_page
+        dest_query = dict(base_query)
+        if page > 1:
+            dest_query['page'] = page
+        if per_page != 50:
+            pieces_query['per_page'] = per_page
+            dest_query['per_page'] = per_page
         return render_template('tool_rental/tool_glance.html',
-            rows=page_rows, destinations=data['destinations'], kpis=data['kpis'],
+            rows=page_rows, destinations=dest_rows, destinations_total=dest_total,
+            kpis=data['kpis'],
             search=q, only=only,
-            **_page_context(page=page, per_page=per_page, pages=pages,
-                            total=len(rows), endpoint='hdc_tool_rental_glance',
-                            query={'q': q or '', 'only': only or ''},
-                            label='pieces'),
+            pieces_pagination=_page_context(
+                page=page, per_page=per_page, pages=pages,
+                total=len(rows), endpoint='hdc_tool_rental_glance',
+                query=pieces_query, label='pieces'),
+            dest_pagination=_page_context(
+                page=dest_page, per_page=dest_per_page, pages=dest_pages,
+                total=dest_total, endpoint='hdc_tool_rental_glance',
+                query=dest_query, label='destinations', param_name='dest_page'),
         )
 
     @app.route('/hdc/tool-rental/tracking')
@@ -864,8 +898,16 @@ def register(app):
         projects = Project.query.order_by(Project.name.asc()).all()
         tools = Tool.query.filter(Tool.is_void==False).order_by(Tool.name.asc()).all()
         kpis = tool_kpis()
+        # Paginate the location rows.  Each row also carries a hidden View
+        # dialog with every holding and movement at that location, so paging
+        # the rows is what keeps a long customer/site list from rendering
+        # dozens of heavy dialogs on every load.
+        locations_total = len(locations)
+        page, per_page, pages = _page_args(locations_total, default_per_page=50)
+        start = (page - 1) * per_page
         return render_template('tool_rental/tool_tracking.html',
-            locations=locations,
+            locations=locations[start:start + per_page],
+            locations_total=locations_total,
             projects=projects,
             project_options=_tool_project_combo_options(projects),
             tools=tools,
@@ -873,7 +915,12 @@ def register(app):
             selected_tool=tool_id,
             selected_project=project_id,
             q=q,
-            kpis=kpis
+            kpis=kpis,
+            **_page_context(page=page, per_page=per_page, pages=pages,
+                            total=locations_total, endpoint='hdc_tool_rental_tracking',
+                            query={'tool_id': tool_id or '', 'project_id': project_id or '',
+                                   'q': q or ''},
+                            label='locations'),
         )
 
     @app.route('/hdc/tool-rental/reports')
@@ -1014,13 +1061,17 @@ def register(app):
         # list below carries a Restore action.
         include_archived = (request.args.get('include_archived') or '').strip().lower() in (
             '1', 'true', 'yes', 'on')
+        # The registers are fetched whole (no silent 200-row cap: the totals
+        # below must describe the full filtered register) and paged per list
+        # further down, each under its own page param so paging Purchases
+        # never resets the Detailed Rentals list, and so on.
         purchases = tool_purchases(tool_id=filters.get('tool_id'), date_from=date_from,
                                    date_to=date_to, search_text=filters.get('search_text'),
-                                   include_archived=include_archived)
+                                   limit=None, include_archived=include_archived)
         scraps = tool_scraps(tool_id=filters.get('tool_id'), date_from=date_from,
                              date_to=date_to, search_text=filters.get('search_text'),
-                             include_archived=include_archived)
-        archived_tools = archived_tool_rows(term=filters.get('search_text'))
+                             limit=None, include_archived=include_archived)
+        archived_tools = archived_tool_rows(term=filters.get('search_text'), limit=None)
         toggle_args = {k: v for k, v in request.args.items()
                        if k != 'include_archived' and v not in (None, '')}
         hide_archived_url = url_for('hdc_tool_rental_reports', **toggle_args)
@@ -1036,6 +1087,47 @@ def register(app):
             'value': sum(float(s.value_written_off or 0) for s in scraps),
             'count': len(scraps),
         }
+
+        # ---- paginate each list on this page under its own param ----------
+        # Totals above (and the page KPIs / summary card) describe the full
+        # filtered sets; only the rendered rows are sliced.  The per-tool
+        # breakdown table is the one exception: it stays whole inside a
+        # scroll-capped box in the template, as paging a side summary would
+        # hide tool types from the very card meant to scan them all.
+        purchases, pur_page, pur_per, pur_pages, pur_total = _named_page_slice(
+            purchases, 'pur_page', default_per_page=50)
+        scraps, scrap_page, scrap_per, scrap_pages, scrap_total = _named_page_slice(
+            scraps, 'scrap_page', default_per_page=50)
+        archived_tools, arch_page, arch_per, arch_pages, arch_total = \
+            _named_page_slice(archived_tools, 'arch_page', default_per_page=50)
+        report_rentals, rental_page, rental_per, rental_pages, rental_total = \
+            _named_page_slice(report_rentals, 'rental_page', default_per_page=50)
+        site_items, site_page, site_per, site_pages, site_total = _named_page_slice(
+            list(site_breakdown.items()), 'site_page', default_per_page=50)
+        site_breakdown = dict(site_items)
+
+        base_query = {k: v for k, v in filters.items() if v not in (None, '')}
+        if include_archived:
+            base_query['include_archived'] = '1'
+        page_values = {
+            'pur_page': pur_page, 'scrap_page': scrap_page, 'arch_page': arch_page,
+            'rental_page': rental_page, 'site_page': site_page,
+        }
+
+        def _reports_query(own_param):
+            query = dict(base_query)
+            for key, value in page_values.items():
+                if key != own_param and value > 1:
+                    query[key] = value
+            if pur_per != 50:
+                query['per_page'] = pur_per
+            return query
+
+        def _reports_pagination(param, page, per_page, pages, total, label):
+            return _page_context(
+                page=page, per_page=per_page, pages=pages, total=total,
+                endpoint='hdc_tool_rental_reports', query=_reports_query(param),
+                label=label, param_name=param)
 
         return render_template('tool_rental/tool_reports.html',
             rentals=rentals,
@@ -1064,7 +1156,17 @@ def register(app):
             tool_options=_tool_picker_options(tools),
             known_customers=known_tool_customers(),
             receiving_accounts=receiving_accounts,
-            kpis=kpis
+            kpis=kpis,
+            pur_pagination=_reports_pagination('pur_page', pur_page, pur_per,
+                                               pur_pages, pur_total, 'purchases'),
+            scrap_pagination=_reports_pagination('scrap_page', scrap_page, scrap_per,
+                                                 scrap_pages, scrap_total, 'scrap records'),
+            arch_pagination=_reports_pagination('arch_page', arch_page, arch_per,
+                                                arch_pages, arch_total, 'archived tools'),
+            rental_pagination=_reports_pagination('rental_page', rental_page, rental_per,
+                                                  rental_pages, rental_total, 'rentals'),
+            site_pagination=_reports_pagination('site_page', site_page, site_per,
+                                                site_pages, site_total, 'sites / customers'),
         )
 
     @app.route('/hdc/tool-rental/serials')

@@ -275,7 +275,7 @@
             <a href="{{ url_for('hdc_tool_rental_audit') }}" class="small ms-2">show all places</a>
             {% endif %}
         </span>
-        <small class="text-muted">{{ rows|length }} tool(s) listed · differences first</small>
+        <small class="text-muted">{{ pg_total_items }} tool(s) listed · differences first</small>
     </div>
     <div class="table-responsive tool-audit-scroll">
         <table class="table hdc-table table-sm mb-0 tool-audit-table">
@@ -381,6 +381,7 @@
             {% endif %}
         </table>
     </div>
+    {% include 'shared/_pagination.html' %}
     <div class="card-footer">
         <small class="text-muted">
             <i class="fas fa-circle-info me-1" aria-hidden="true"></i>

@@ -202,7 +202,7 @@
     <div class="col-xl-8">
         <div class="card hdc-card">
             <div class="card-header hdc-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
-                <span><i class="fas fa-warehouse me-2"></i>Inventory — {% if all_tools_count is defined and tools|length != all_tools_count %}{{ tools|length }} of {{ all_tools_count }} tools{% else %}{{ tools|length }} tools{% endif %}</span>
+                <span><i class="fas fa-warehouse me-2"></i>Inventory — {% if all_tools_count is defined and pg_total_items != all_tools_count %}{{ pg_total_items }} of {{ all_tools_count }} tools{% else %}{{ pg_total_items }} tools{% endif %}</span>
                 <div class="d-flex gap-2 flex-wrap">
                     <button class="btn btn-sm btn-mint" id="openPurchaseModalBtn" data-bs-toggle="modal" data-bs-target="#purchaseModal"><i class="fas fa-cart-plus me-1"></i>Purchase Stock</button>
                     <button class="btn btn-sm btn-outline-danger" data-bs-toggle="modal" data-bs-target="#scrapModal"><i class="fas fa-trash-can me-1"></i>Scrap</button>
@@ -351,18 +351,20 @@
                     </tbody>
                     <tfoot>
                         <tr class="hdc-empty-row">
-                            <td class="fw-bold">Totals ({{ tools|length }} shown)</td>
+                            <td class="fw-bold">Totals ({{ pg_total_items }} shown)</td>
                             <td></td>
-                            <td class="text-center fw-bold">{{ "%g"|format(tools|sum(attribute='owned_qty')) }}</td>
-                            <td class="text-center fw-bold">{{ "%g"|format(tools|sum(attribute='in_store_qty')) }}</td>
-                            <td class="text-center fw-bold">{{ "%g"|format(tools|sum(attribute='out_qty')) }}</td>
-                            <td class="text-center fw-bold">{{ "%g"|format(tools|sum(attribute='purchased_qty')) }}</td>
-                            <td class="text-center fw-bold">{{ "%g"|format(tools|sum(attribute='scrapped_qty')) }}</td>
+                            <td class="text-center fw-bold">{{ "%g"|format(filtered_totals.owned_qty) }}</td>
+                            <td class="text-center fw-bold">{{ "%g"|format(filtered_totals.in_store_qty) }}</td>
+                            <td class="text-center fw-bold">{{ "%g"|format(filtered_totals.out_qty) }}</td>
+                            <td></td>
+                            <td class="text-center fw-bold">{{ "%g"|format(filtered_totals.purchased_qty) }}</td>
+                            <td class="text-center fw-bold">{{ "%g"|format(filtered_totals.scrapped_qty) }}</td>
                             <td colspan="3"></td>
                         </tr>
                     </tfoot>
                 </table>
             </div>
+            {% include 'shared/_pagination.html' %}
         </div>
     </div>
 </div>

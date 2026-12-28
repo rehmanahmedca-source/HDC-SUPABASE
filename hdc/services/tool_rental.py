@@ -2847,7 +2847,9 @@ def archived_tool_rows(term=None, limit=200):
     """
     q = Tool.query.filter(Tool.is_void == True).order_by(  # noqa: E712
         func.coalesce(Tool.voided_at, Tool.updated_at).desc(), Tool.id.desc())
-    tools = q.limit(int(limit or 200)).all()
+    # limit=None means "every archived tool" (the Reports page pages the
+    # result itself); the default keeps the historic 200-row safety cap.
+    tools = q.limit(int(limit)).all() if limit else q.all()
     term = (term or '').strip().lower()
     if term:
         tools = [t for t in tools

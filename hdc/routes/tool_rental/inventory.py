@@ -721,6 +721,8 @@ def register(app):
     _do_tool_purchase = _shared._do_tool_purchase
     _do_tool_scrap = _shared._do_tool_scrap
     _rental_form_access_allowed = _shared._rental_form_access_allowed
+    _page_args = _shared._page_args
+    _page_context = _shared._page_context
 
     @app.route('/hdc/tool-rental/inventory', methods=['GET','POST'])
     @login_required
@@ -903,7 +905,26 @@ def register(app):
                 seen_search_opts.add(key)
                 inventory_search_options.append(h_label)
 
-        stock_stats = tool_stock_aggregates([int(r['tool_id']) for r in tools])
+        # Paginate the visible list (one row per tool type, plus an Edit and
+        # an Archive dialog per row below the table).  The footer totals are
+        # taken over the whole *filtered* set before slicing, so they keep
+        # describing the filtered book rather than just this page;
+        # ``all_tool_models`` above stays complete for the Purchase/Scrap
+        # modal pickers.
+        filtered_totals = {
+            'owned_qty': sum(float(r['owned_qty'] or 0) for r in tools),
+            'in_store_qty': sum(float(r['in_store_qty'] or 0) for r in tools),
+            'out_qty': sum(float(r['out_qty'] or 0) for r in tools),
+            'purchased_qty': sum(float(r['purchased_qty'] or 0) for r in tools),
+            'scrapped_qty': sum(float(r['scrapped_qty'] or 0) for r in tools),
+        }
+        filtered_total = len(tools)
+        page, per_page, pages = _page_args(filtered_total, default_per_page=50)
+        start = (page - 1) * per_page
+        tools = tools[start:start + per_page]
+        page_tool_ids = [int(r['tool_id']) for r in tools]
+
+        stock_stats = tool_stock_aggregates(page_tool_ids)
         categories = (ToolCategory.query
                       .order_by(ToolCategory.name.asc()).all())
         category_tool_counts = dict(
@@ -925,10 +946,13 @@ def register(app):
         photo_names = stored_photo_names(app)
         piece_photos = {}
         for entry in serial_summary:
-            piece_photos[int(entry['tool_id'])] = photo_progress(
-                entry['serials'], names=photo_names)
+            if int(entry['tool_id']) in page_tool_ids:
+                piece_photos[int(entry['tool_id'])] = photo_progress(
+                    entry['serials'], names=photo_names)
         in_store_serials_by_tool = {}
-        for s in ToolSerial.query.filter_by(is_in_store=True).all():
+        for s in ToolSerial.query.filter(
+                ToolSerial.tool_id.in_(page_tool_ids),
+                ToolSerial.is_in_store == True).all():  # noqa: E712
             if getattr(s, 'is_scrapped', False) or s.status == 'scrapped':
                 continue
             in_store_serials_by_tool.setdefault(int(s.tool_id), []).append(s)
@@ -937,8 +961,15 @@ def register(app):
 
         return render_template('tool_rental/tool_inventory.html',
             tools=tools,
+            filtered_totals=filtered_totals,
             all_tool_models=all_tool_models,
             all_tools_count=len(all_tools),
+            **_page_context(page=page, per_page=per_page, pages=pages,
+                            total=filtered_total,
+                            endpoint='hdc_tool_rental_inventory',
+                            query={'q': q or '', 'category_id': category_id or '',
+                                   'view': view if view != 'all' else ''},
+                            label='tools'),
             inventory_search_options=inventory_search_options,
             stock_stats=stock_stats,
             categories=categories,

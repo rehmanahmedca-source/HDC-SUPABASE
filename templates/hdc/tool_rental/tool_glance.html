@@ -118,12 +118,13 @@
             </tbody>
         </table>
     </div>
+    {% set pg_ctx = pieces_pagination %}{% include 'shared/_pagination.html' %}
 </div>
 
 <div class="card hdc-card mt-3">
     <div class="card-header hdc-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
         <span><i class="fas fa-location-dot me-2"></i>All Sites &amp; Customers Where Tools Were Sent</span>
-        <small class="text-muted">{{ destinations|length }} destination(s) · {{ kpis.sites }} site(s) · {{ kpis.customers }} customer(s)</small>
+        <small class="text-muted">{{ destinations_total }} destination(s) · {{ kpis.sites }} site(s) · {{ kpis.customers }} customer(s)</small>
     </div>
     <div class="table-responsive">
         <table class="table hdc-table table-sm mb-0 tool-glance-destinations-table">
@@ -163,6 +164,6 @@
             </tbody>
         </table>
     </div>
-    {% include 'shared/_pagination.html' %}
+    {% set pg_ctx = dest_pagination %}{% include 'shared/_pagination.html' %}
 </div>
 {% endblock %}

@@ -191,7 +191,7 @@
                     <div class="small fw-semibold text-success mb-1">
                         <i class="fas fa-warehouse me-1"></i>In Store — Available for New Rental ({{ in_store_serials|length if in_store_serials is defined else 0 }})
                     </div>
-                    <div class="d-flex flex-wrap gap-1">
+                    <div class="d-flex flex-wrap gap-1" style="max-height: 240px; overflow-y: auto;">
                         {% for s in in_store_serials %}
                         <span class="d-inline-flex align-items-center gap-1">
                             {{ serial_photo_thumb(s, s.serial_number, row.code, piece_photo_meta, size=26, can_edit=can_write_tools) }}
@@ -206,7 +206,7 @@
                     <div class="small fw-semibold text-warning-emphasis mb-1">
                         <i class="fas fa-truck-ramp-box me-1"></i>Out of Store — Available for Transfer ({{ out_serials|length if out_serials is defined else 0 }})
                     </div>
-                    <div class="d-flex flex-wrap gap-1">
+                    <div class="d-flex flex-wrap gap-1" style="max-height: 240px; overflow-y: auto;">
                         {% for s in out_serials %}
                         <span class="d-inline-flex align-items-center gap-1">
                             {{ serial_photo_thumb(s, s.serial_number, row.code, piece_photo_meta, size=26, can_edit=can_write_tools) }}
@@ -234,7 +234,7 @@
                 <span><i class="fas fa-cart-plus me-2"></i>Purchases — stock in</span>
                         <span class="badge bg-secondary">{{ purchases|length }}</span>
                     </div>
-                    <div class="table-responsive">
+                    <div class="table-responsive" style="max-height: 420px; overflow-y: auto;">
                         <table class="table hdc-table table-sm mb-0">
                             <thead><tr><th>Date</th><th>Ref</th><th class="text-center">Qty</th><th class="text-end">Unit Cost</th><th class="text-end">Total</th><th>Supplier</th></tr></thead>
                             <tbody>
@@ -264,7 +264,7 @@
                 <span><i class="fas fa-trash-can me-2"></i>Scrap — discarded / lost</span>
                         <span class="badge bg-secondary">{{ scraps|length }}</span>
                     </div>
-                    <div class="table-responsive">
+                    <div class="table-responsive" style="max-height: 420px; overflow-y: auto;">
                         <table class="table hdc-table table-sm mb-0">
                             <thead><tr><th>Date</th><th>Ref</th><th class="text-center">Qty</th><th>Reason</th><th class="text-end">Written off</th><th>Notes</th></tr></thead>
                             <tbody>
