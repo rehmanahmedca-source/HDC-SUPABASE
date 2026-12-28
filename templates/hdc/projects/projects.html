@@ -4,6 +4,7 @@
 
 {% block content %}
 {% from "shared/_section_nav.html" import section_nav with context %}
+{% from "shared/_combo_field.html" import combo_field %}
 {{ section_nav('projects', 'projects') }}
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-2 mb-3">
     <h5 class="mb-0"><i class="fas fa-project-diagram me-2 text-mint"></i>All Projects ({{ pg_total_items }})</h5>
@@ -20,20 +21,16 @@
     <span><i class="fas {{ icon }} me-2"></i>{{ title }}</span>
     <div class="d-flex align-items-center gap-2">
         {% if box_projects %}
-        <div class="input-group input-group-sm" style="width: 240px; max-width: 100%;">
-            <span class="input-group-text bg-white border-end-0 text-muted"><i class="fas fa-search"></i></span>
-            <input type="search"
-                   class="form-control border-start-0 js-project-box-search"
-                   list="dl-{{ box_id }}"
-                   placeholder="Search name, code, client..."
-                   aria-label="Search {{ title }}"
-                   data-box-id="{{ box_id }}"
-                   autocomplete="off">
-            <datalist id="dl-{{ box_id }}">
-                {% for p in box_projects %}
-                <option value="{{ p.name }}">{{ p.project_code }}{% if p.client %} · {{ p.client }}{% endif %}</option>
-                {% endfor %}
-            </datalist>
+        {% set box_options = [] %}
+        {% for p in box_projects %}
+            {% set _ = box_options.append(p.name) %}
+        {% endfor %}
+        <div style="width: 240px; max-width: 100%;" data-box-id="{{ box_id }}">
+            {{ combo_field('', 'projBoxSearch_' ~ box_id, box_options,
+                           placeholder='Search project...',
+                           input_class='form-control form-control-sm js-project-box-search',
+                           toggle=true,
+                           empty_text='No matching projects') }}
         </div>
         {% endif %}
         <span class="badge {{ badge_cls }} js-project-box-count" data-total="{{ box_projects|length }}">{{ box_projects|length }}</span>
@@ -133,9 +130,10 @@
 </div>
 <script>
 document.querySelectorAll('.js-project-box-search').forEach(function (input) {
-    input.addEventListener('input', function () {
-        var boxId = input.getAttribute('data-box-id');
-        var card = document.querySelector('[data-project-box="' + boxId + '"]');
+    function filterBox() {
+        var wrapper = input.closest('[data-box-id]');
+        var boxId = wrapper ? wrapper.getAttribute('data-box-id') : null;
+        var card = boxId ? document.querySelector('[data-project-box="' + boxId + '"]') : null;
         if (!card) return;
         var q = (input.value || '').trim().toLowerCase();
         var rows = card.querySelectorAll('tbody tr[data-search]');
@@ -150,7 +148,9 @@ document.querySelectorAll('.js-project-box-search').forEach(function (input) {
             var total = badge.getAttribute('data-total') || rows.length;
             badge.textContent = q ? (visible + ' / ' + total) : total;
         }
-    });
+    }
+    input.addEventListener('input', filterBox);
+    input.addEventListener('change', filterBox);
 });
 </script>
 {% endblock %}
