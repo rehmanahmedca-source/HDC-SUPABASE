@@ -175,15 +175,22 @@ def _bootstrap_process_lock():
     """Serialize schema healing and seeds across all application workers."""
     if db.engine.dialect.name != 'postgresql':
         raise RuntimeError('Bootstrap requires Supabase Postgres.')
+    lock_key = 0x4844435f424f4f54
     with db.engine.connect() as connection:
         connection.execute(text('SELECT pg_advisory_lock(:lock_key)'),
-                           {'lock_key': 0x4844435f424f4f54})
+                           {'lock_key': lock_key})
         try:
             yield
         finally:
-            connection.execute(text('SELECT pg_advisory_unlock(:lock_key)'),
-                               {'lock_key': 0x4844435f424f4f54})
-            connection.commit()
+            try:
+                connection.execute(text('SELECT pg_advisory_unlock(:lock_key)'),
+                                   {'lock_key': lock_key})
+                connection.commit()
+            except Exception:
+                # In serverless/pooled environments the connection may already
+                # be closed or terminated; Postgres releases session advisory
+                # locks automatically on disconnect.
+                pass
 
 
 def _ensure_bootstrap_once(app=None, force=False):
