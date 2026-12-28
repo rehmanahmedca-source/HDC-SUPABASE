@@ -25,11 +25,11 @@
                 {% if p.client_phone %} · {{ p.client_phone }}{% endif %}{% if p.location %} · {{ p.location }}{% endif %}
             </div>
             {% if client_party %}
-            <div class="small mt-1 d-flex flex-wrap gap-1 align-items-center">
-                <a href="{{ url_for('hdc_party_ledger', party_id=client_party.id) }}" class="btn btn-xs btn-outline-primary btn-sm">
+            <div class="small mt-2 d-flex flex-wrap gap-2 align-items-center">
+                <a href="{{ url_for('hdc_party_ledger', party_id=client_party.id) }}" class="btn btn-sm btn-primary">
                     <i class="fas fa-book-open me-1"></i>Open Party Ledger ({{ client_party.name }})
                 </a>
-                <a href="{{ url_for('hdc_parties', category='client', party_id=client_party.id) }}" class="btn btn-xs btn-outline-secondary btn-sm">
+                <a href="{{ url_for('hdc_parties', category='client', party_id=client_party.id) }}" class="btn btn-sm btn-dark">
                     <i class="fas fa-address-book me-1"></i>View in Parties Directory
                 </a>
                 {% if client_statement %}
@@ -51,42 +51,46 @@
             {% endif %}
         </div>
         <div class="d-flex align-items-center gap-2 flex-wrap justify-content-end">
-            <span class="badge bg-secondary">{{ p.status }}</span>
+            {% set st_low = (p.status or 'Active')|lower %}
+            {% set st_cls = 'bg-success' if st_low in ['active', 'running'] else ('bg-warning text-dark' if st_low in ['stopped', 'on hold', 'hold', 'paused', 'planned'] else 'bg-secondary') %}
+            <span class="badge {{ st_cls }} px-3 py-2 text-capitalize">{{ p.status }}</span>
             {% if client_party and hdc_page_allowed('project_create', 'write') and hdc_record_allowed('hdc_project', none, 'create') %}
-            <a class="btn btn-sm btn-outline-success" href="{{ url_for('hdc_add_project', party_id=client_party.id) }}"
+            <a class="btn btn-sm btn-success" href="{{ url_for('hdc_add_project', party_id=client_party.id) }}"
                title="Open the Add Project form with {{ client_party.name }} already linked">
                 <i class="fas fa-folder-plus me-1"></i>Another project for this client
             </a>
             {% endif %}
-            {% if hdc_page_allowed('project_detail', 'write') and hdc_record_allowed('hdc_project', p.id, 'write') %}<a class="btn btn-sm btn-outline-primary" href="{{ url_for('hdc_edit_project', pid=p.id) }}">Edit project</a>{% endif %}
+            {% if hdc_page_allowed('project_detail', 'write') and hdc_record_allowed('hdc_project', p.id, 'write') %}<a class="btn btn-sm btn-primary" href="{{ url_for('hdc_edit_project', pid=p.id) }}"><i class="fas fa-pen me-1"></i>Edit project</a>{% endif %}
         </div>
     </div>
 </div>
 
 <!-- Quick Section Jump Bar -->
-<nav class="hdc-subnav mt-2 mb-1" aria-label="Project sections">
-    <a class="hdc-subnav-link" href="{{ url_for('hdc_projects') }}"><i class="fas fa-arrow-left"></i><span>All Projects</span></a>
-    {% if hdc_page_allowed('stages') %}
-    <a class="hdc-subnav-link" href="#projStages"><i class="fas fa-layer-group"></i><span>Stages ({{ stages|length }})</span></a>
-    {% endif %}
-    {% if hdc_page_allowed('project_financials') or hdc_page_allowed('owner_payments') %}
-    <a class="hdc-subnav-link" href="#projPayments"><i class="fas fa-hand-holding-dollar"></i><span>Financials &amp; Receipts</span></a>
-    {% endif %}
-    {% if hdc_page_allowed('subcontractors') %}
-    <a class="hdc-subnav-link" href="#projSubcontractors"><i class="fas fa-hard-hat"></i><span>Subcontractors</span></a>
-    {% endif %}
-    {% if hdc_page_allowed('timekeeping') or hdc_page_allowed('expenses') %}
-    <a class="hdc-subnav-link" href="#projActivity"><i class="fas fa-calendar-check"></i><span>Time &amp; Expenses</span></a>
-    {% endif %}
-    {% if hdc_page_allowed('purchases') or hdc_page_allowed('purchase_orders') %}
-    <a class="hdc-subnav-link" href="#projSuppliers"><i class="fas fa-truck-loading"></i><span>Site Suppliers</span></a>
-    {% endif %}
-    {% if hdc_page_allowed('estimation') %}
-    <a class="hdc-subnav-link" href="{{ url_for('hdc_project_estimation', pid=p.id) }}"><i class="fas fa-calculator"></i><span>Estimation</span></a>
-    {% endif %}
-    {% if hdc_page_allowed('project_detail') %}
-    <a class="hdc-subnav-link" href="{{ url_for('hdc_project_costs', pid=p.id) }}"><i class="fas fa-coins"></i><span>Costs</span></a>
-    {% endif %}
+<nav class="card hdc-card mt-3 mb-2" aria-label="Project sections">
+    <div class="card-body py-2 px-3 d-flex flex-wrap gap-2 align-items-center">
+        <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('hdc_projects') }}"><i class="fas fa-arrow-left me-1"></i>All Projects</a>
+        {% if hdc_page_allowed('stages') %}
+        <a class="btn btn-sm btn-primary" href="#projStages"><i class="fas fa-layer-group me-1"></i>Stages ({{ stages|length }})</a>
+        {% endif %}
+        {% if hdc_page_allowed('project_financials') or hdc_page_allowed('owner_payments') %}
+        <a class="btn btn-sm btn-success" href="#projPayments"><i class="fas fa-hand-holding-dollar me-1"></i>Financials &amp; Receipts</a>
+        {% endif %}
+        {% if hdc_page_allowed('subcontractors') %}
+        <a class="btn btn-sm btn-warning text-dark" href="#projSubcontractors"><i class="fas fa-hard-hat me-1"></i>Subcontractors</a>
+        {% endif %}
+        {% if hdc_page_allowed('timekeeping') or hdc_page_allowed('expenses') %}
+        <a class="btn btn-sm btn-info text-dark" href="#projActivity"><i class="fas fa-calendar-check me-1"></i>Time &amp; Expenses</a>
+        {% endif %}
+        {% if hdc_page_allowed('purchases') or hdc_page_allowed('purchase_orders') %}
+        <a class="btn btn-sm btn-dark" href="#projSuppliers"><i class="fas fa-truck-loading me-1"></i>Site Suppliers</a>
+        {% endif %}
+        {% if hdc_page_allowed('estimation') %}
+        <a class="btn btn-sm btn-secondary" href="{{ url_for('hdc_project_estimation', pid=p.id) }}"><i class="fas fa-calculator me-1"></i>Estimation</a>
+        {% endif %}
+        {% if hdc_page_allowed('project_detail') %}
+        <a class="btn btn-sm btn-danger" href="{{ url_for('hdc_project_costs', pid=p.id) }}"><i class="fas fa-coins me-1"></i>Costs</a>
+        {% endif %}
+    </div>
 </nav>
 {% if hdc_page_allowed('project_financials') %}
 <!-- FINANCIAL SUMMARY CARDS -->
