@@ -1,7 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
-    { "source": "/hdc_static/(.*)", "destination": "/static/hdc/$1" },
     { "source": "/(.*)", "destination": "/api/index.py?__path=/$1" }
   ],
   "functions": {
