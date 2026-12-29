@@ -155,6 +155,10 @@ def _install_auth_doubles():
             if route == '/auth/v1/logout' and method == 'POST':
                 self._identity(token)
                 return None
+            if route == '/auth/v1/admin/users' and method == 'GET':
+                return {'users': [{'id': identity, 'email': email}
+                                  for identity, (email, _pw)
+                                  in _AUTH_CREDENTIALS.items()]}
             if route == '/auth/v1/admin/users' and method == 'POST':
                 email = str(body.get('email') or '').strip().lower()
                 password = body.get('password')

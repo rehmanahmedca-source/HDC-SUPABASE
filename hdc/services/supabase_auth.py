@@ -135,6 +135,62 @@ def provision_user(user, raw_password):
     return str(supabase_id)
 
 
+def find_auth_user_by_email(email):
+    """Return the Auth identity payload for ``email`` or None (admin API list)."""
+    email = str(email or '').strip().lower()
+    if not email:
+        return None
+    page = 1
+    while page <= 50:  # 50 x 100 = far beyond any HDC deployment's user count
+        payload = _api().request(
+            'GET', f'/auth/v1/admin/users?page={page}&per_page=100', service=True)
+        users = payload.get('users') if isinstance(payload, dict) else None
+        if not users:
+            return None
+        for entry in users:
+            if isinstance(entry, dict) and str(entry.get('email') or '').strip().lower() == email:
+                return entry
+        if len(users) < 100:
+            return None
+        page += 1
+    return None
+
+
+def provision_or_adopt_user(user, raw_password):
+    """Provision a user, adopting the pre-existing Auth identity when present.
+
+    A data wipe deletes ``hdc_user`` rows but cannot delete Supabase Auth
+    identities from here, so recreating the bootstrap admin afterwards would
+    fail with "email already exists".  Adoption re-links that identity and
+    resets its password (and clears any suspension) so the operator can
+    always sign in with the bootstrap credentials again.  Reserved for the
+    bootstrap path — ordinary user creation stays strict.
+    """
+    email = auth_email_for(getattr(user, 'username', ''), user=user)
+    try:
+        return provision_user(user, raw_password)
+    except SupabaseAuthError as create_exc:
+        try:
+            existing = find_auth_user_by_email(email)
+        except Exception:
+            raise create_exc
+        supabase_id = _auth_user_id(existing) if existing else None
+        if not supabase_id:
+            raise create_exc
+        try:
+            admin_update_user(
+                supabase_id, password=raw_password, ban_duration='0s',
+                email_confirm=True,
+                user_metadata={'username': getattr(user, 'username', ''),
+                               'hdc_username': getattr(user, 'username', '')})
+        except SupabaseAPIError as exc:
+            raise SupabaseAuthError(
+                f'Supabase could not re-link the existing identity: {exc}') from exc
+        user.supabase_id = str(supabase_id)
+        user.auth_email = email
+        return str(supabase_id)
+
+
 def reset_user_password(user, raw_password):
     """Reset the Supabase Auth identity for an HDC user."""
     if not getattr(user, 'supabase_id', None):

@@ -67,7 +67,7 @@ def _bootstrap_hdc():
         # local password authentication is not a fallback.
         migration_pwd, _generated = _bootstrap_admin_password(admin_username)
         try:
-            supabase_auth.provision_user(bootstrap_admin, migration_pwd)
+            supabase_auth.provision_or_adopt_user(bootstrap_admin, migration_pwd)
             bootstrap_admin.auth_version = int(bootstrap_admin.auth_version or 0) + 1
             db.session.commit()
             print(f'[HDC ERP] Linked bootstrap admin to Supabase Auth: {admin_username}')
@@ -81,7 +81,7 @@ def _bootstrap_hdc():
             raise RuntimeError(f'Invalid bootstrap admin password: {pwd_msg}')
         first_admin = HDCUser(username=admin_username, role='admin')
         try:
-            supabase_auth.provision_user(first_admin, admin_pwd)
+            supabase_auth.provision_or_adopt_user(first_admin, admin_pwd)
         except Exception as exc:
             db.session.rollback()
             raise RuntimeError(f'Could not create Supabase bootstrap admin: {exc}') from exc

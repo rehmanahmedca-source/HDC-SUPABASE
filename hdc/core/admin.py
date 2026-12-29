@@ -7,7 +7,7 @@ import os
 import shutil
 import tempfile
 
-from flask import current_app
+from flask import current_app, g, has_request_context
 from sqlalchemy import text
 
 from hdc.config import get_runtime_settings
@@ -116,6 +116,8 @@ _WIPE_TARGETS = {
             'hdc_supplier_ledger',
             'hdc_purchase_v2',
             'hdc_material_v2',
+            'hdc_material_classification',
+            'hdc_material_subcategory',
             'hdc_material_category',
             'hdc_supplier',
             'hdc_material_usage',
@@ -151,6 +153,7 @@ _WIPE_TARGETS = {
     'subcontract': {
         'label': 'Subcontractors, Events, Payments, Labour',
         'tables': [
+            'hdc_subcontract_team_attendance',
             'hdc_subcontract_labour_payment',
             'hdc_subcontract_labour_worker',
             'hdc_subcontract_event',
@@ -184,10 +187,27 @@ _WIPE_TARGETS = {
         ],
     },
     'accounts': {
-        'label': 'Accounts and Ledger',
+        'label': 'Accounts and Ledger, Cash Flow Register, Loans, Shared Expenses',
         'tables': [
+            'hdc_cash_flow_entry_audit',
+            'hdc_cash_flow_entry_item',
+            'hdc_cash_flow_entry',
+            'hdc_loan_movement',
+            'hdc_loan',
+            'hdc_shared_settlement',
+            'hdc_shared_share',
+            'hdc_shared_expense',
+            'hdc_cash_day_position',
+            'hdc_cash_day_lock',
+            'hdc_account_reconciliation',
+            'hdc_account_intent_rule',
             'hdc_account_txn',
             'hdc_account',
+            'hdc_cash_flow_party',
+            'hdc_cash_flow_subcategory',
+            'hdc_cash_flow_category',
+            'hdc_party_category',
+            'hdc_shared_party',
             'hdc_runtime_flag',
         ],
     },
@@ -324,6 +344,21 @@ def _wipe_selected_targets(target_keys):
         raise
     if wipe_accounts and not wipe_tools:
         _drop_dead_tool_rental_account_links()
+    # The deletes above bypassed the ORM, so already-loaded instances of the
+    # wiped tables (notably the signed-in admin when Users were wiped) are
+    # stale.  Detach just those before bootstrap re-seeds, or SQLAlchemy
+    # raises ObjectDeletedError trying to refresh the vanished rows.  Other
+    # instances (e.g. the current user on a non-user wipe) stay bound.
+    for _obj in list(db.session.identity_map.values()):
+        if getattr(type(_obj), '__tablename__', None) in tables:
+            db.session.expunge(_obj)
+    if 'users' in keys and has_request_context() and '_login_user' in g:
+        # Flask-Login caches the (now deleted) signed-in user on ``g`` and the
+        # permission query-scope interceptor reads its attributes during the
+        # bootstrap seeds below.  Swap in an anonymous user so those reads
+        # stay inert; the settings handler logs the session out right after.
+        from flask_login import AnonymousUserMixin
+        g._login_user = AnonymousUserMixin()
     with _audit_paused():
         _bootstrap_hdc()
     try:
