@@ -74,6 +74,23 @@ def normalize_database_url(raw_url):
     return value
 
 
+def engine_connect_args(database_uri):
+    """DBAPI connect args that are safe behind Supabase's pooler.
+
+    psycopg3 turns repeated statements into server-side prepared statements
+    by default.  Behind Supavisor/PgBouncer transaction pooling the backend
+    serving a connection can change between transactions (and shared
+    backends collide on names), which surfaces as ``prepared statement
+    "_pg3_0" does not exist`` / ``already exists``.  Disabling prepared
+    statements (``prepare_threshold=None``) removes that whole failure
+    class at a negligible cost for this app's query volume.  Only the
+    psycopg3 dialect accepts the argument, so it is scoped to it.
+    """
+    if str(database_uri or '').startswith('postgresql+psycopg://'):
+        return {'prepare_threshold': None}
+    return {}
+
+
 def _resolve_scratch_path(raw_path):
     value = (raw_path or '').strip()
     if not value:
@@ -263,15 +280,19 @@ def get_flask_config(settings=None):
     if not _is_postgres_uri(settings.database_uri):
         raise RuntimeError('The active database URI must be Supabase Postgres.')
     secure_cookie = environment in ('prod', 'production')
+    engine_options = {'pool_pre_ping': True}
+    if _is_vercel():
+        # Serverless: never pool across invocations — each checkout gets a
+        # fresh connection (use Supabase's session-mode pooler or direct).
+        engine_options['poolclass'] = __import__(
+            'sqlalchemy.pool', fromlist=['NullPool']).NullPool
+    connect_args = engine_connect_args(settings.database_uri)
+    if connect_args:
+        engine_options['connect_args'] = connect_args
     return {
         'SECRET_KEY': secret,
         'SQLALCHEMY_DATABASE_URI': settings.database_uri,
-        # Serverless: never pool across invocations — each checkout gets a
-        # fresh connection (use Supabase's session-mode pooler or direct).
-        'SQLALCHEMY_ENGINE_OPTIONS': (
-            {'pool_pre_ping': True,
-             'poolclass': __import__('sqlalchemy.pool', fromlist=['NullPool']).NullPool}
-            if _is_vercel() else {'pool_pre_ping': True}),
+        'SQLALCHEMY_ENGINE_OPTIONS': engine_options,
         'SQLALCHEMY_TRACK_MODIFICATIONS': False,
         'HDC_SUPABASE_MODE': True,
         'HDC_SUPABASE_AUTH_ENABLED': True,

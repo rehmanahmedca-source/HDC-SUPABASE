@@ -34,9 +34,12 @@ class VercelFilesTest(unittest.TestCase):
     def test_vercel_json_rewrites_and_bundling(self):
         config = json.loads((ROOT / 'vercel.json').read_text(encoding='utf-8'))
         rewrites = config['rewrites']
-        self.assertEqual(rewrites[0]['source'], '/hdc_static/(.*)')
-        self.assertEqual(rewrites[0]['destination'], '/static/hdc/$1')
-        self.assertEqual(rewrites[-1]['destination'], '/api/index.py')
+        # Every path (including /hdc_static/...) is served by the app through
+        # the single catch-all rewrite into the Python entrypoint.
+        self.assertTrue(any(
+            r.get('source') == '/(.*)' and '__path=/$1' in r.get('destination', '')
+            for r in rewrites))
+        self.assertEqual(rewrites[-1]['destination'], '/api/index.py?__path=/$1')
         fn = config['functions']['api/index.py']
         self.assertIn('templates/**', fn['includeFiles'])
         self.assertIn('static/**', fn['includeFiles'])
@@ -82,6 +85,25 @@ class VercelConfigTest(unittest.TestCase):
             config = get_flask_config()
         from sqlalchemy.pool import NullPool
         self.assertIs(config['SQLALCHEMY_ENGINE_OPTIONS']['poolclass'], NullPool)
+
+    def test_engine_options_disable_psycopg_prepared_statements(self):
+        # Server-side prepared statements break behind Supabase's
+        # transaction pooler ("prepared statement _pg3_0 does not exist"),
+        # which aborted cold-start bootstrap.  They must stay disabled for
+        # the psycopg3 dialect (and only there — psycopg2 rejects the arg).
+        from hdc.config import engine_connect_args, get_flask_config
+        env = {'VERCEL': '1', 'HDC_SECRET_KEY': 'test-secret',
+               'SUPABASE_DB_URL': 'postgresql://u:p@db.example.co:5432/postgres'}
+        with patch.dict(os.environ, env):
+            config = get_flask_config()
+        options = config['SQLALCHEMY_ENGINE_OPTIONS']
+        if config['SQLALCHEMY_DATABASE_URI'].startswith('postgresql+psycopg://'):
+            self.assertEqual(options['connect_args'], {'prepare_threshold': None})
+        self.assertEqual(engine_connect_args('postgresql+psycopg://u:p@h/db'),
+                         {'prepare_threshold': None})
+        self.assertEqual(engine_connect_args('postgresql+psycopg2://u:p@h/db'), {})
+        self.assertEqual(engine_connect_args('postgresql://u:p@h/db'), {})
+        self.assertEqual(engine_connect_args(None), {})
 
 
 if __name__ == '__main__':

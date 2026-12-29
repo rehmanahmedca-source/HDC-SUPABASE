@@ -115,8 +115,10 @@ def main():
         parser.error('--database-url is required (or set SUPABASE_DB_URL)')
     engine = None
     try:
-        from hdc.config import normalize_database_url
-        engine = create_engine(normalize_database_url(args.database_url), pool_pre_ping=True)
+        from hdc.config import engine_connect_args, normalize_database_url
+        _uri = normalize_database_url(args.database_url)
+        engine = create_engine(_uri, pool_pre_ping=True,
+                               connect_args=engine_connect_args(_uri))
         with engine.connect() as connection:
             connection = connection.execution_options(postgresql_readonly=True)
             report = audit(connection)
