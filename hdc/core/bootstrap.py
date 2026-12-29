@@ -216,27 +216,33 @@ def _bootstrap_state(app_obj):
     )
 
 
+# Fresh key for the transaction-scoped bootstrap lock.  The previous key was
+# used with session-level locks that leaked behind the transaction pooler
+# (the unlock could land on a different backend than the lock), so this key
+# deliberately avoids the possibly-still-held leaked locks.
+_BOOTSTRAP_LOCK_KEY = 0x4844435f424f4f55
+
+
 @contextmanager
 def _bootstrap_process_lock():
-    """Serialize schema healing and seeds across all application workers."""
+    """Serialize schema healing and seeds across all application workers.
+
+    Transaction-scoped advisory lock: held for the duration of the lock
+    connection's transaction and released automatically at commit or
+    rollback.  Session-level ``pg_advisory_lock`` is unsafe behind
+    Supabase's transaction pooler — lock and unlock can run on different
+    backends, leaking the lock and making every later bootstrap wait until
+    statement timeout.
+    """
     if db.engine.dialect.name != 'postgresql':
         raise RuntimeError('Bootstrap requires Supabase Postgres.')
-    lock_key = 0x4844435f424f4f54
-    with db.engine.connect() as connection:
-        connection.execute(text('SELECT pg_advisory_lock(:lock_key)'),
-                           {'lock_key': lock_key})
-        try:
-            yield
-        finally:
-            try:
-                connection.execute(text('SELECT pg_advisory_unlock(:lock_key)'),
-                                   {'lock_key': lock_key})
-                connection.commit()
-            except Exception:
-                # In serverless/pooled environments the connection may already
-                # be closed or terminated; Postgres releases session advisory
-                # locks automatically on disconnect.
-                pass
+    with db.engine.begin() as connection:
+        # Waiting for a peer worker's bootstrap must not die on the
+        # database's statement_timeout; the platform timeout still bounds us.
+        connection.execute(text("SET LOCAL statement_timeout = '0'"))
+        connection.execute(text('SELECT pg_advisory_xact_lock(:lock_key)'),
+                           {'lock_key': _BOOTSTRAP_LOCK_KEY})
+        yield
 
 
 def _ensure_bootstrap_once(app=None, force=False):
