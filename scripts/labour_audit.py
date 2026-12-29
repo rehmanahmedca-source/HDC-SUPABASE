@@ -60,13 +60,14 @@ PAYROLL_RUN_RE = re.compile(r'Payroll run #(\d+)\s')
 # --------------------------------------------------------------------------
 def open_db(database_url=None):
     """Open the configured Supabase Postgres database without bootstrapping."""
-    from hdc.config import normalize_database_url, supabase_database_url
+    from hdc.config import engine_connect_args, normalize_database_url, supabase_database_url
 
     raw_url = (database_url or supabase_database_url() or '').strip()
     if not raw_url:
         raise SystemExit('Set SUPABASE_DB_URL or pass --database-url.')
     uri = normalize_database_url(raw_url)
-    engine = create_engine(uri, pool_pre_ping=True)
+    engine = create_engine(uri, pool_pre_ping=True,
+                           connect_args=engine_connect_args(uri))
     # The audit issues SELECT statements only and closes the connection on
     # completion.  The engine is disposed by run_audit after the connection.
     connection = engine.connect()
