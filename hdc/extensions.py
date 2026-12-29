@@ -3,7 +3,10 @@
 See MODULARIZATION_PLAN.md for the module map.
 """
 
+import base64
+import json
 import secrets
+import time
 from functools import wraps
 
 from flask import abort, current_app, flash, jsonify, redirect, request, session, url_for
@@ -16,6 +19,10 @@ from flask_sqlalchemy import SQLAlchemy
 
 db = SQLAlchemy()
 login_manager = LoginManager()
+# 'basic' binds the session to the user agent only.  The default 'strong'
+# also fingerprints the client IP, which is unstable behind Vercel's edge
+# and rotating ISP addresses — it logged users out between page clicks.
+login_manager.session_protection = 'basic'
 login_manager.login_view = "hdc_login"
 login_manager.login_message_category = "warning"
 
@@ -249,6 +256,41 @@ def _role_may_read(path):
 
 
 # --- Login Manager ---------------------------------------------------------
+def _access_token_expiry(token):
+    """JWT ``exp`` claim of a Supabase access token, or None if undecodable.
+
+    Only a freshness hint: the token entered the session through a validated
+    sign-in/refresh and the signed session cookie prevents substitution.
+    Suspension and password resets still invalidate sessions immediately via
+    the database checks in ``load_user``.
+    """
+    try:
+        payload = str(token).split('.')[1]
+        payload += '=' * (-len(payload) % 4)
+        return int(json.loads(base64.urlsafe_b64decode(payload.encode('utf-8')))['exp'])
+    except Exception:
+        return None
+
+
+def _is_transient_provider_error(exc):
+    """True when a Supabase call failed for a non-credential reason.
+
+    Network failures surface with status 0, rate limiting with 429, and
+    provider outages with 5xx (``validate_identity`` chains the original
+    ``SupabaseAPIError``).  Those must never log a user out; genuine
+    credential failures (401/403, identity mismatch) still do.
+    """
+    from hdc.services.supabase_client import SupabaseAPIError
+    seen = set()
+    current = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, SupabaseAPIError):
+            return current.status == 0 or current.status == 429 or current.status >= 500
+        current = current.__cause__
+    return False
+
+
 def load_user(uid):
     from hdc.models.auth import HDCUser
     from hdc.services import supabase_auth
@@ -273,9 +315,18 @@ def load_user(uid):
     access_token = session.get('_supabase_access_token')
     if not access_token:
         return None
+    # A still-fresh access token needs no network round-trip.  Validating on
+    # every request made any GoTrue blip (timeout, rate limit, 5xx) an
+    # instant logout and raced refresh-token rotation when parallel browser
+    # requests all tried to refresh at expiry.
+    expires_at = _access_token_expiry(access_token)
+    if expires_at is not None and expires_at > int(time.time()) + 60:
+        return user
     try:
         supabase_auth.validate_identity(access_token, user.supabase_id)
-    except Exception:
+    except Exception as exc:
+        if _is_transient_provider_error(exc):
+            return user
         refresh_token = session.get('_supabase_refresh_token')
         if not refresh_token:
             return None
@@ -285,7 +336,9 @@ def load_user(uid):
             if not new_access or str(supabase_id) != str(user.supabase_id):
                 return None
             supabase_auth.validate_identity(new_access, user.supabase_id)
-        except Exception:
+        except Exception as refresh_exc:
+            if _is_transient_provider_error(refresh_exc):
+                return user
             return None
         session['_supabase_access_token'] = new_access
         session['_supabase_refresh_token'] = new_refresh
