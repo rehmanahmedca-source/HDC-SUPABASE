@@ -9,6 +9,7 @@ restore processing.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -16,9 +17,10 @@ import re
 import shutil
 import tempfile
 import zipfile
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import openpyxl
 from sqlalchemy import inspect as sa_inspect, text
@@ -30,6 +32,9 @@ from hdc.utils.dates import PKT_ZONE, _pkt_now_naive
 from hdc.utils.format import _quote_ident, _safe_sheet_name
 
 BACKUP_PG_ARCNAME = 'hdc_erp.dump'
+BACKUP_JSON_ARCNAME = 'hdc_data_export.json'
+BACKUP_EXPORT_FORMAT = 'hdc-portable-export'
+BACKUP_EXPORT_VERSION = 1
 BACKUP_XLSX_ARCNAME = 'hdc_data_export.xlsx'
 BACKUP_MANIFEST_ARCNAME = 'backup_manifest.json'
 BACKUP_FILES_PREFIX = 'files/'
@@ -169,7 +174,8 @@ def _safe_join(root, relpath):
 def _safe_extract_zip(zip_path, dest):
     """Extract only the documented dump/export/manifest/Storage-file layout."""
     allowed_members = {
-        BACKUP_PG_ARCNAME, BACKUP_XLSX_ARCNAME, BACKUP_MANIFEST_ARCNAME,
+        BACKUP_PG_ARCNAME, BACKUP_JSON_ARCNAME, BACKUP_XLSX_ARCNAME,
+        BACKUP_MANIFEST_ARCNAME,
     }
     with zipfile.ZipFile(zip_path, 'r') as zf:
         for member in zf.infolist():
@@ -193,6 +199,177 @@ def _check_backup_database(path):
         return [], len(names)
     except Exception as exc:
         return [f'Backup database dump is invalid or unreadable ({exc}).'], 0
+
+
+
+def _encode_value(value):
+    """Encode one database value for the portable JSON export."""
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if isinstance(value, Decimal):
+        return {'__type__': 'decimal', 'value': str(value)}
+    if isinstance(value, datetime):
+        return {'__type__': 'datetime', 'value': value.isoformat()}
+    if isinstance(value, date):
+        return {'__type__': 'date', 'value': value.isoformat()}
+    if isinstance(value, (bytes, bytearray)):
+        return {'__type__': 'bytes',
+                'value': base64.b64encode(bytes(value)).decode('ascii')}
+    if isinstance(value, UUID):
+        return {'__type__': 'uuid', 'value': str(value)}
+    if isinstance(value, (dict, list)):
+        return value
+    return {'__type__': 'text', 'value': str(value)}
+
+
+def _decode_value(value):
+    """Inverse of :func:`_encode_value` for portable-export restore."""
+    if isinstance(value, dict) and '__type__' in value:
+        kind = value.get('__type__')
+        raw = value.get('value')
+        if kind == 'decimal':
+            return Decimal(str(raw))
+        if kind == 'datetime':
+            return datetime.fromisoformat(str(raw))
+        if kind == 'date':
+            return date.fromisoformat(str(raw))
+        if kind == 'bytes':
+            return base64.b64decode(str(raw).encode('ascii'))
+        if kind == 'uuid':
+            return UUID(str(raw))
+        if kind == 'text':
+            return str(raw)
+    return value
+
+
+def _create_portable_export(dst_path):
+    """Write every public table's rows as portable JSON (no pg_dump needed).
+
+    This is the Vercel-safe full-data export: it streams rows table by table
+    through SQLAlchemy, so it works in serverless functions where external
+    PostgreSQL client tools are unavailable.  Returns table/row counts.
+    """
+    inspector = sa_inspect(db.engine)
+    table_names = sorted(inspector.get_table_names(schema='public'))
+    counts = {'tables': 0, 'rows': 0}
+    with db.engine.connect() as connection, open(dst_path, 'w', encoding='utf-8') as handle:
+        handle.write(
+            '{"format": ' + json.dumps(BACKUP_EXPORT_FORMAT)
+            + ', "version": ' + str(BACKUP_EXPORT_VERSION)
+            + ', "generated_at_pkt": ' + json.dumps(_pkt_now_naive().strftime('%Y-%m-%d %H:%M:%S'))
+            + ', "database": "Supabase Postgres", "tables": {')
+        first_table = True
+        for table_name in table_names:
+            columns = [c['name'] for c in inspector.get_columns(table_name, schema='public')]
+            if not columns:
+                continue
+            if not first_table:
+                handle.write(',')
+            first_table = False
+            handle.write(json.dumps(table_name) + ': {"columns": ' + json.dumps(columns)
+                         + ', "rows": [')
+            column_sql = ', '.join(_quote_ident(c) for c in columns)
+            first_row = True
+            for row in connection.execute(
+                    text(f'SELECT {column_sql} FROM {_quote_ident(table_name)}')):
+                if not first_row:
+                    handle.write(',')
+                first_row = False
+                handle.write(json.dumps(
+                    [_encode_value(v) for v in row],
+                    ensure_ascii=False, separators=(',', ':')))
+                counts['rows'] += 1
+            handle.write(']}')
+            counts['tables'] += 1
+        handle.write('}}')
+    return counts
+
+
+def _load_portable_export(path):
+    """Parse and structurally validate a portable JSON export file."""
+    with open(path, encoding='utf-8') as handle:
+        data = json.load(handle)
+    if not isinstance(data, dict) or data.get('format') != BACKUP_EXPORT_FORMAT:
+        raise ValueError('File is not an HDC portable data export.')
+    if int(data.get('version') or 0) != BACKUP_EXPORT_VERSION:
+        raise ValueError('Unsupported portable data export version.')
+    tables = data.get('tables')
+    if not isinstance(tables, dict) or not tables:
+        raise ValueError('Portable data export contains no tables.')
+    missing = [t for t in BACKUP_REQUIRED_TABLES if t not in tables]
+    if missing:
+        raise ValueError(
+            'Portable data export is missing required HDC tables: ' + ', '.join(missing))
+    return data
+
+
+def _check_portable_export(path):
+    """Validate a portable JSON export without touching live data."""
+    if not os.path.isfile(path):
+        return ['Portable data export is missing.'], 0
+    try:
+        data = _load_portable_export(path)
+        return [], len(data['tables'])
+    except Exception as exc:
+        return [f'Portable data export is invalid or unreadable ({exc}).'], 0
+
+
+def _import_portable_export(path):
+    """Replace the exported tables' contents from a portable JSON export.
+
+    Runs in one transaction with foreign keys temporarily dropped (restored
+    before commit, so referential integrity is still validated), then resets
+    serial sequences past the restored ids.
+    """
+    data = _load_portable_export(path)
+    exported = data['tables']
+    inspector = sa_inspect(db.engine)
+    db_tables = set(inspector.get_table_names(schema='public'))
+    unknown = sorted(set(exported) - db_tables)
+    if unknown:
+        raise ValueError('Portable data export tables not in this database: '
+                         + ', '.join(unknown))
+    from hdc.core.postgres import drop_foreign_keys, restore_foreign_keys
+    table_names = sorted(exported)
+    total_rows = 0
+    with db.engine.begin() as connection:
+        dropped = drop_foreign_keys(connection, table_names)
+        for table_name in table_names:
+            connection.execute(text(f'DELETE FROM {_quote_ident(table_name)}'))
+        for table_name in table_names:
+            columns = list(exported[table_name].get('columns') or [])
+            rows = exported[table_name].get('rows') or []
+            if not columns:
+                continue
+            placeholders = ', '.join(f':p{i}' for i in range(len(columns)))
+            column_sql = ', '.join(_quote_ident(c) for c in columns)
+            insert_sql = text(
+                f'INSERT INTO {_quote_ident(table_name)} ({column_sql}) VALUES ({placeholders})')
+            bound = [
+                {f'p{i}': _decode_value(v) for i, v in enumerate(row)}
+                for row in rows
+            ]
+            if bound:
+                connection.execute(insert_sql, bound)
+            total_rows += len(bound)
+        for table_name in table_names:
+            for column in exported[table_name].get('columns') or []:
+                sequence = connection.execute(
+                    text('SELECT pg_get_serial_sequence(:t, :c)'),
+                    {'t': table_name, 'c': column}).scalar()
+                if not sequence:
+                    continue
+                max_id = connection.execute(text(
+                    f'SELECT COALESCE(MAX({_quote_ident(column)}), 0) '
+                    f'FROM {_quote_ident(table_name)}')).scalar()
+                count = connection.execute(text(
+                    f'SELECT COUNT(*) FROM {_quote_ident(table_name)}')).scalar()
+                connection.execute(
+                    text('SELECT setval(:seq, :val, :called)'),
+                    {'seq': sequence, 'val': int(max_id or 1), 'called': bool(count)})
+        restore_foreign_keys(connection, dropped)
+    db.session.remove()
+    return {'tables': len(table_names), 'rows': total_rows}
 
 
 def _create_backup_xlsx_postgres(dst_path, settings=None):
@@ -242,8 +419,8 @@ def _build_backup_zip(local_path, *, settings=None, include_xlsx=True, include_f
     """Build a ZIP in scratch space; callers upload it to Storage."""
     st = _settings(settings)
     os.makedirs(st.instance_dir, exist_ok=True)
-    fd, dump_path = tempfile.mkstemp(prefix='hdc_db_snapshot_', suffix='.dump', dir=st.instance_dir)
-    os.close(fd)
+    dump_path = None
+    json_path = None
     xlsx_path = None
     manifest = {
         'schema': BACKUP_MANIFEST_SCHEMA,
@@ -252,20 +429,37 @@ def _build_backup_zip(local_path, *, settings=None, include_xlsx=True, include_f
         'generator': 'hdc.services.backups',
         'source_database': 'Supabase Postgres',
         'entries': {},
-        'counts': {'files': 0, 'tables': 0},
+        'counts': {'files': 0, 'tables': 0, 'rows': 0},
         'notes': [str(n) for n in (notes or [])],
     }
     try:
-        from hdc.services.postgres_backup import create_dump, postgres_table_count
-        create_dump(dump_path)
-        manifest['counts']['tables'] = postgres_table_count()
+        if shutil.which('pg_dump'):
+            from hdc.services.postgres_backup import create_dump, postgres_table_count
+            fd, dump_path = tempfile.mkstemp(prefix='hdc_db_snapshot_', suffix='.dump', dir=st.instance_dir)
+            os.close(fd)
+            create_dump(dump_path)
+            manifest['counts']['tables'] = postgres_table_count()
+            manifest['database_format'] = 'pg_dump_custom'
+            database_path, database_arcname = dump_path, BACKUP_PG_ARCNAME
+        else:
+            # Serverless hosts (Vercel) have no pg_dump: fall back to the
+            # portable JSON export so Settings backups still produce a
+            # complete, downloadable, restorable archive.
+            fd, json_path = tempfile.mkstemp(prefix='hdc_portable_export_', suffix='.json', dir=st.instance_dir)
+            os.close(fd)
+            export_counts = _create_portable_export(json_path)
+            manifest['counts']['tables'] = export_counts['tables']
+            manifest['counts']['rows'] = export_counts['rows']
+            manifest['database_format'] = 'portable_json'
+            database_path, database_arcname = json_path, BACKUP_JSON_ARCNAME
+        manifest['database_member'] = database_arcname
         if include_xlsx:
             fd, xlsx_path = tempfile.mkstemp(prefix='hdc_data_export_', suffix='.xlsx', dir=st.instance_dir)
             os.close(fd)
             _create_backup_xlsx(xlsx_path)
         with zipfile.ZipFile(local_path, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
-            archive.write(dump_path, arcname=BACKUP_PG_ARCNAME)
-            manifest['entries'][BACKUP_PG_ARCNAME] = _digest(dump_path)
+            archive.write(database_path, arcname=database_arcname)
+            manifest['entries'][database_arcname] = _digest(database_path)
             if include_xlsx and xlsx_path:
                 archive.write(xlsx_path, arcname=BACKUP_XLSX_ARCNAME)
                 manifest['entries'][BACKUP_XLSX_ARCNAME] = _digest(xlsx_path)
@@ -286,7 +480,7 @@ def _build_backup_zip(local_path, *, settings=None, include_xlsx=True, include_f
             archive.writestr(BACKUP_MANIFEST_ARCNAME,
                              json.dumps(manifest, indent=2, sort_keys=True))
     finally:
-        for stale in (dump_path, xlsx_path):
+        for stale in (dump_path, json_path, xlsx_path):
             try:
                 if stale and os.path.exists(stale):
                     os.remove(stale)
@@ -366,8 +560,10 @@ def _blank_report(path):
 def _verify_extracted_backup(extract_dir, report=None):
     report = report if report is not None else _blank_report(extract_dir)
     dump_file = os.path.join(extract_dir, BACKUP_PG_ARCNAME)
-    if not os.path.exists(dump_file):
-        report['errors'].append('Archive does not contain hdc_erp.dump.')
+    json_file = os.path.join(extract_dir, BACKUP_JSON_ARCNAME)
+    if not os.path.exists(dump_file) and not os.path.exists(json_file):
+        report['errors'].append(
+            'Archive does not contain hdc_erp.dump or hdc_data_export.json.')
         return report
     manifest_path = os.path.join(extract_dir, BACKUP_MANIFEST_ARCNAME)
     manifest = None
@@ -396,7 +592,10 @@ def _verify_extracted_backup(extract_dir, report=None):
                 report['errors'].append(f'Checksum mismatch for {arcname}')
             else:
                 report['entries'][arcname] = meta
-    errors, table_count = _check_backup_database(dump_file)
+    if os.path.exists(dump_file):
+        errors, table_count = _check_backup_database(dump_file)
+    else:
+        errors, table_count = _check_portable_export(json_file)
     report['errors'].extend(errors)
     report['table_count'] = table_count
     report['ok'] = not report['errors']
@@ -586,6 +785,7 @@ def _cleanup_backup_temp_artifacts(settings=None):
             if os.path.isfile(path) and (
                 (name.startswith('hdc_db_snapshot_') and name.endswith('.dump')) or
                 (name.startswith('hdc_remote_backup_') and name.endswith('.zip')) or
+                (name.startswith('hdc_portable_export_') and name.endswith('.json')) or
                 (name.startswith('hdc_data_export_') and name.endswith('.xlsx'))):
                 try:
                     os.remove(path)

@@ -20,6 +20,7 @@ from hdc.core.admin import _restore_from_backup_zip
 from hdc.extensions import db
 from hdc.services import backups, supabase_storage
 from hdc.services.backups import (
+    BACKUP_JSON_ARCNAME,
     BACKUP_MANIFEST_ARCNAME,
     BACKUP_PG_ARCNAME,
     BACKUP_STAGE_DRAWINGS_ARC,
@@ -279,3 +280,70 @@ class BackupCliTest(IsolatedAppTest):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PortableBackupTest(IsolatedAppTest):
+    """Serverless fallback: portable JSON export when pg_dump is unavailable."""
+
+    def _create_portable(self, name='portable.zip', **kwargs):
+        destination = backup_location(name)
+        with patch('shutil.which', return_value=None):
+            with self.app.app_context():
+                _create_backup_zip(destination, **kwargs)
+        return destination
+
+    def _members(self, destination):
+        data = supabase_storage.download_remote_uri(destination)
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            return {name: archive.read(name) for name in archive.namelist()}
+
+    def test_portable_backup_created_and_verified_without_pg_dump(self):
+        destination = self._create_portable(include_files=False)
+        members = self._members(destination)
+        self.assertIn(BACKUP_JSON_ARCNAME, members)
+        self.assertNotIn(BACKUP_PG_ARCNAME, members)
+        self.assertIn('hdc_data_export.xlsx', members)
+        self.assertIn(BACKUP_MANIFEST_ARCNAME, members)
+        export = json.loads(members[BACKUP_JSON_ARCNAME])
+        self.assertEqual(export['format'], 'hdc-portable-export')
+        self.assertIn('hdc_project', export['tables'])
+        self.assertIn('id', export['tables']['hdc_project']['columns'])
+        report = _verify_backup_zip(destination)
+        self.assertTrue(report['ok'], report['errors'])
+        self.assertGreater(report['table_count'], 10)
+
+    def test_portable_roundtrip_restores_deleted_row_and_sequence(self):
+        from hdc.models.projects import Project
+        with self.app.app_context():
+            marker = Project(project_code='PORTABLE-RT', name='Roundtrip House')
+            db.session.add(marker)
+            db.session.commit()
+            marker_id = marker.id
+        destination = self._create_portable(include_xlsx=False, include_files=False)
+        with self.app.app_context():
+            db.session.delete(db.session.get(Project, marker_id))
+            db.session.commit()
+            self.assertIsNone(db.session.get(Project, marker_id))
+        with self.app.app_context():
+            report = _restore_from_backup_zip(destination)
+        self.assertEqual(report['errors'], [])
+        with self.app.app_context():
+            restored = db.session.get(Project, marker_id)
+            self.assertIsNotNone(restored)
+            self.assertEqual(restored.name, 'Roundtrip House')
+            follower = Project(project_code='PORTABLE-NEW', name='After Restore')
+            db.session.add(follower)
+            db.session.commit()
+            self.assertNotEqual(follower.id, marker_id)
+
+    def test_portable_export_missing_required_tables_fails_verification(self):
+        bad = Path(self.tmp.name) / 'bad-portable.zip'
+        payload = ('{"format": "hdc-portable-export", "version": 1, "tables": '
+                   '{"hdc_project": {"columns": [], "rows": []}}}')
+        with zipfile.ZipFile(bad, 'w') as archive:
+            archive.writestr(BACKUP_JSON_ARCNAME, payload)
+        report = _verify_backup_zip(str(bad))
+        self.assertFalse(report['ok'])
+        self.assertTrue(
+            any('missing required HDC tables' in e for e in report['errors']),
+            report['errors'])

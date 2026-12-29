@@ -17,8 +17,10 @@ from hdc.models.workforce import TimeEntry
 from hdc.services import supabase_storage
 from hdc.services.audit import _audit_paused
 from hdc.services.backups import (
+    BACKUP_JSON_ARCNAME,
     BACKUP_PG_ARCNAME,
     materialize_backup,
+    _import_portable_export,
     _restore_backup_files,
     _safe_extract_zip,
     _verify_extracted_backup,
@@ -63,12 +65,20 @@ def _restore_from_backup_zip(zip_path):
     try:
         _safe_extract_zip(zip_path, tmpdir)
         dump_file = os.path.join(tmpdir, BACKUP_PG_ARCNAME)
-        if not os.path.exists(dump_file):
-            raise ValueError('Backup ZIP must contain hdc_erp.dump')
+        json_file = os.path.join(tmpdir, BACKUP_JSON_ARCNAME)
+        if not os.path.exists(dump_file) and not os.path.exists(json_file):
+            raise ValueError('Backup ZIP must contain hdc_erp.dump or hdc_data_export.json')
         report = _verify_extracted_backup(tmpdir)
         if not report['ok']:
             raise ValueError('Backup verification failed: ' + '; '.join(report['errors']))
-        _restore_from_paths(dump_file)
+        if os.path.exists(dump_file):
+            _restore_from_paths(dump_file)
+        else:
+            _import_portable_export(json_file)
+            if has_request_context() and '_login_user' in g:
+                from flask_login import AnonymousUserMixin
+                g._login_user = AnonymousUserMixin()
+            _ensure_bootstrap_once(force=True)
         try:
             return _restore_backup_files(tmpdir)
         except Exception as exc:  # pragma: no cover - defensive provider boundary

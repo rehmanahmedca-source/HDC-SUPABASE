@@ -76,7 +76,8 @@ def register(app):
                     dst = backup_location(name)
                     _create_backup_zip(dst)
                     _cleanup_backup_temp_artifacts()
-                    flash(f'Backup created: {name} (contains DB + XLSX export).', 'success')
+                    flash(f'Backup created: {name} (full database export + XLSX when available). '
+                          'Use Download below to save it on your PC.', 'success')
                     return redirect(url_for('hdc_settings'))
 
                 if action == 'prune_backups':

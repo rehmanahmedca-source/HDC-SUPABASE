@@ -47,7 +47,7 @@
         <div class="card hdc-card">
             <div class="card-header hdc-card-header"><i class="fas fa-database me-2"></i>Backup</div>
             <div class="card-body">
-                <p class="text-muted small mb-3">Create a full backup ZIP of current Supabase data (includes a PostgreSQL dump, <strong>hdc_data_export.xlsx</strong> when available, tool photos and stage drawings).</p>
+                <p class="text-muted small mb-3">Create a full backup ZIP of current Supabase data (full database export &mdash; PostgreSQL dump, or portable JSON export on Vercel &mdash; <strong>hdc_data_export.xlsx</strong> when available, tool photos and stage drawings). Download it from the list below to keep a copy on your PC.</p>
                 <form method="POST" data-hdc-dialog>
                     <input type="hidden" name="action" value="create_backup">
                     <button type="submit" class="btn btn-mint w-100">
