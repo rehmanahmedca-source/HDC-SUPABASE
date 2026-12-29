@@ -30,12 +30,18 @@ export default {
     }
 
     const apiUrl = `${env.ERP_ORIGIN.replace(/\/+$/, '')}/hdc/api/public/project/${encodeURIComponent(token)}`;
-    let apiRes;
-    try {
-      apiRes = await fetch(apiUrl, {
-        headers: { 'X-Portal-Key': env.PORTAL_API_KEY, 'Accept': 'application/json' },
-      });
-    } catch (e) {
+    const doFetch = () => fetch(apiUrl, {
+      headers: { 'X-Portal-Key': env.PORTAL_API_KEY, 'Accept': 'application/json' },
+    });
+    let apiRes = null;
+    try { apiRes = await doFetch(); } catch (e) { apiRes = null; }
+    // One retry: the first hit on a cold-starting ERP function can fail or
+    // return 5xx while it boots; a QR scan should not pay for that.
+    if (!apiRes || apiRes.status >= 500) {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      try { apiRes = await doFetch(); } catch (e) { apiRes = null; }
+    }
+    if (!apiRes) {
       return new Response('Unable to reach project server. Please try again shortly.', { status: 502 });
     }
 
@@ -43,7 +49,7 @@ export default {
       return htmlResponse(renderError('Link Unavailable', 'This project status link is disabled or invalid.'), 404);
     }
     if (!apiRes.ok) {
-      return htmlResponse(renderError('Temporarily Unavailable', 'Could not load project status right now.'), 502);
+      return htmlResponse(renderError('Temporarily Unavailable', `Could not load project status right now. (Server status ${apiRes.status})`), 502);
     }
 
     const data = await apiRes.json();
