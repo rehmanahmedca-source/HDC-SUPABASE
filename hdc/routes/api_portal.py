@@ -51,7 +51,7 @@ def _build_materials_payload(project_id):
             'date': log.date.isoformat() if log.date else None,
             'name': mat.name if mat else 'Material',
             'unit': mat.unit if mat else '',
-            'qty': round(float(log.qty or 0.0), 2),
+            'qty': round(float(log.quantity or 0.0), 2),
         })
     legacy_rows = (
         MaterialUsage.query
@@ -89,7 +89,9 @@ def _build_workforce_payload(project_id):
     for t in time_entries:
         if t.attendance_id:
             migrated_att_ids.add(int(t.attendance_id))
-        day = t.date.isoformat() if getattr(t, 'date', None) else None
+        # TimeEntry has no date column — the work day comes from check_in.
+        check_in = getattr(t, 'check_in', None)
+        day = check_in.date().isoformat() if check_in else None
         if day:
             role = worker_roles.get(t.worker_id, 'Worker')
             by_day[day][role] += 1
