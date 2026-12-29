@@ -194,6 +194,60 @@ class CrossModuleDeletionSafetyTest(IsolatedAppTest):
             self.assertEqual(recreated.role, 'admin')
         self.assertTrue(self._fresh_login_ok('Release-Test-Only-123'))
 
+    def _settings_status(self, **kw):
+        return self.client.get('/hdc/settings', **kw).status_code
+
+    def test_session_survives_client_ip_change(self):
+        # Flask-Login 'strong' protection fingerprints the client IP and
+        # logged users out between clicks behind Vercel/rotating ISP IPs.
+        # 'basic' protection (user agent only) must keep the session.
+        self.assertEqual(self._settings_status(), 200)
+        self.assertEqual(
+            self._settings_status(environ_base={'REMOTE_ADDR': '203.0.113.9'}), 200)
+
+    def test_transient_supabase_outage_does_not_log_out(self):
+        # load_user re-validates against GoTrue; a network blip or 5xx/429
+        # there must not destroy an otherwise valid local session.
+        from unittest.mock import patch
+        from hdc.services.supabase_client import SupabaseAPIError
+        for status in (0, 429, 503):
+            with self.subTest(status=status), patch(
+                    'hdc.services.supabase_auth.validate_identity',
+                    side_effect=SupabaseAPIError('provider unavailable', status=status)):
+                self.assertEqual(self._settings_status(), 200)
+
+    def test_genuinely_invalid_token_still_logs_out(self):
+        # Fail-closed is preserved for real credential failures: invalid
+        # access token + rejected refresh -> back to the login page.
+        from unittest.mock import patch
+        from hdc.services import supabase_auth
+        from hdc.services.supabase_client import SupabaseAPIError
+        with patch('hdc.services.supabase_auth.validate_identity',
+                   side_effect=supabase_auth.SupabaseAuthError('invalid session')), \
+             patch('hdc.services.supabase_auth.refresh_session',
+                   side_effect=SupabaseAPIError('Invalid Refresh Token', status=401)):
+            response = self.client.get('/hdc/settings')
+        self.assertEqual(response.status_code, 302)
+        self.assertIn('/hdc/login', response.headers.get('Location', ''))
+
+    def test_fresh_access_token_skips_network_validation(self):
+        # While the JWT is comfortably unexpired, per-request validation is
+        # skipped entirely (no GoTrue call, no rotation race, no blip logout).
+        import base64
+        import json as _json
+        import time as _time
+        from unittest.mock import patch
+        def _jwt(exp):
+            enc = lambda b: base64.urlsafe_b64encode(b).rstrip(b'=').decode()
+            header = enc(b'{"alg":"HS256","typ":"JWT"}')
+            payload = enc(_json.dumps({'exp': exp}).encode())
+            return f'{header}.{payload}.signature'
+        with self.client.session_transaction() as session:
+            session['_supabase_access_token'] = _jwt(int(_time.time()) + 3600)
+        with patch('hdc.services.supabase_auth.validate_identity',
+                   side_effect=AssertionError('network validation must be skipped')):
+            self.assertEqual(self._settings_status(), 200)
+
     def test_accounts_wipe_also_clears_cashflow_register(self):
         # The Cash Flow Register, Loans and Shared Expenses live in the
         # Accounts group (they post the same ledger), so wiping Accounts
