@@ -55,25 +55,28 @@ def _bootstrap_admin_password(admin_username):
     return generated, True
 
 
-def _bootstrap_hdc():
-    _run_migrations()
-    _migrate_attendance_to_time_entries()
-    _reconcile_all_time_entries_once()
-    _ensure_timeentry_unique_indexes()
-    admin_username = (os.environ.get('HDC_BOOTSTRAP_ADMIN_USERNAME') or 'admin').strip() or 'admin'
+def _bootstrap_admin_username():
+    return (os.environ.get('HDC_BOOTSTRAP_ADMIN_USERNAME') or 'admin').strip() or 'admin'
+
+
+def _ensure_bootstrap_admin():
+    """Guarantee the break-glass bootstrap admin can always sign in.
+
+    - Row missing (fresh DB, or a data wipe removed it): recreate it,
+      adopting the surviving Supabase Auth identity when one exists.
+    - Row present but unlinked: link it to Supabase Auth.
+    - Row present and linked, and ``HDC_BOOTSTRAP_ADMIN_PASSWORD`` is set in
+      the environment: that value is the declared source of truth for this
+      account, so re-sync the Auth password (and clear any suspension) to
+      it.  This is the recovery path after a wipe — the generated-password
+      fallback is random and unstored, so without an env-managed password
+      nobody knows the recreated admin's password.  Re-sync failures are
+      logged, never fatal: an Auth outage must not take the app down.
+
+    Returns True when an admin row was found (created or pre-existing).
+    """
+    admin_username = _bootstrap_admin_username()
     bootstrap_admin = HDCUser.query.filter_by(username=admin_username).first()
-    if bootstrap_admin is not None and not bootstrap_admin.supabase_id:
-        # Existing authorization rows must be linked to a provider identity;
-        # local password authentication is not a fallback.
-        migration_pwd, _generated = _bootstrap_admin_password(admin_username)
-        try:
-            supabase_auth.provision_or_adopt_user(bootstrap_admin, migration_pwd)
-            bootstrap_admin.auth_version = int(bootstrap_admin.auth_version or 0) + 1
-            db.session.commit()
-            print(f'[HDC ERP] Linked bootstrap admin to Supabase Auth: {admin_username}')
-        except Exception as exc:
-            db.session.rollback()
-            raise RuntimeError(f'Could not link bootstrap admin to Supabase Auth: {exc}') from exc
     if bootstrap_admin is None:
         admin_pwd, _generated = _bootstrap_admin_password(admin_username)
         ok_pwd, pwd_msg = _is_strong_password(admin_pwd)
@@ -86,8 +89,51 @@ def _bootstrap_hdc():
             db.session.rollback()
             raise RuntimeError(f'Could not create Supabase bootstrap admin: {exc}') from exc
         db.session.add(first_admin)
-        db.session.commit()
+        try:
+            db.session.commit()
+        except Exception:
+            # A concurrent cold start may have created the row first.
+            db.session.rollback()
+            if HDCUser.query.filter_by(username=admin_username).first() is None:
+                raise
+            return True
         print(f"[HDC ERP] Initial admin created: {admin_username}")
+        return True
+    if not bootstrap_admin.supabase_id:
+        # Existing authorization rows must be linked to a provider identity;
+        # local password authentication is not a fallback.
+        migration_pwd, _generated = _bootstrap_admin_password(admin_username)
+        try:
+            supabase_auth.provision_or_adopt_user(bootstrap_admin, migration_pwd)
+            bootstrap_admin.auth_version = int(bootstrap_admin.auth_version or 0) + 1
+            db.session.commit()
+            print(f'[HDC ERP] Linked bootstrap admin to Supabase Auth: {admin_username}')
+        except Exception as exc:
+            db.session.rollback()
+            raise RuntimeError(f'Could not link bootstrap admin to Supabase Auth: {exc}') from exc
+        return True
+    configured_pwd = os.environ.get('HDC_BOOTSTRAP_ADMIN_PASSWORD', '').strip()
+    if configured_pwd:
+        ok_pwd, pwd_msg = _is_strong_password(configured_pwd)
+        if not ok_pwd:
+            print(f'[HDC ERP] HDC_BOOTSTRAP_ADMIN_PASSWORD is weak ({pwd_msg}); '
+                  'skipping bootstrap password sync.')
+        else:
+            try:
+                supabase_auth.admin_update_user(
+                    bootstrap_admin.supabase_id, password=configured_pwd,
+                    ban_duration='0s')
+            except Exception as exc:
+                db.session.rollback()
+                print(f'[HDC ERP] Bootstrap admin password sync skipped: {exc}')
+    return True
+
+def _bootstrap_hdc():
+    _run_migrations()
+    _migrate_attendance_to_time_entries()
+    _reconcile_all_time_entries_once()
+    _ensure_timeentry_unique_indexes()
+    _ensure_bootstrap_admin()
     if not WorkerTrade.query.filter_by(active_status=True).first():
         default_trades = [
             'Mason', 'Labor', 'Carpenter', 'Steel Fixer',
@@ -229,6 +275,26 @@ def _ensure_bootstrap_once(app=None, force=False):
                             ))
                     except Exception:
                         pass
+                    # Break-glass admin guarantee on the lightweight path:
+                    # a data wipe (or any other loss of the row) must never
+                    # lock everyone out.  Missing row -> full bootstrap under
+                    # the process lock (recreates + adopts the surviving
+                    # Auth identity, re-seeds).  Present row -> link/resync
+                    # only.  Failures here are logged, not fatal: the next
+                    # cold start retries.
+                    try:
+                        if HDCUser.query.filter_by(
+                                username=_bootstrap_admin_username()).first() is None:
+                            with _bootstrap_process_lock():
+                                _bootstrap_hdc()
+                        else:
+                            _ensure_bootstrap_admin()
+                    except Exception as exc:
+                        print(f'[HDC ERP] Bootstrap admin assurance skipped: {exc}')
+                        try:
+                            db.session.rollback()
+                        except Exception:
+                            pass
                     state['done'] = True
                     _HDC_BOOTSTRAP_DONE = True
                     return

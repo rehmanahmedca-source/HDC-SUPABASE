@@ -128,6 +128,54 @@ class CrossModuleDeletionSafetyTest(IsolatedAppTest):
             self.assertEqual(db.session.execute(_text(
                 "SELECT COUNT(*) FROM hdc_user WHERE username = 'admin'")).scalar(), 1)
 
+    def _fresh_login_ok(self, password):
+        client = self.app.test_client()
+        client.get('/hdc/login')
+        with client.session_transaction() as session:
+            token = session.get('_csrf_token')
+        client.post('/hdc/login', data={
+            'username': 'admin', 'password': password, '_csrf_token': token})
+        with client.session_transaction() as session:
+            return '_user_id' in session
+
+    def test_bootstrap_password_resyncs_to_env_after_auth_change(self):
+        # Break-glass recovery (post-wipe lockout): when
+        # HDC_BOOTSTRAP_ADMIN_PASSWORD is set it is authoritative, so a cold
+        # start must restore the Auth password to the env value after it has
+        # drifted (here simulated by an Auth-side password change).
+        from hdc.core.bootstrap import _ensure_bootstrap_once, reset_bootstrap_for_tests
+        from hdc.models.auth import HDCUser
+        from hdc.services import supabase_auth
+        with self.app.app_context():
+            admin = HDCUser.query.filter_by(username='admin').one()
+            supabase_auth.reset_user_password(admin, 'Changed-Pass-456')
+        self.assertFalse(self._fresh_login_ok('Release-Test-Only-123'))
+        reset_bootstrap_for_tests(self.app)
+        _ensure_bootstrap_once(self.app)
+        self.assertTrue(self._fresh_login_ok('Release-Test-Only-123'))
+        self.assertFalse(self._fresh_login_ok('Changed-Pass-456'))
+
+    def test_missing_bootstrap_admin_row_recreated_by_bootstrap(self):
+        # If the bootstrap admin row itself is gone (e.g. a wipe under old
+        # code), the lightweight startup path must recreate it, re-linking
+        # the surviving Supabase Auth identity, instead of locking out.
+        from hdc.core.bootstrap import _ensure_bootstrap_once, reset_bootstrap_for_tests
+        from hdc.models.auth import HDCUser
+        with self.app.app_context():
+            admin = HDCUser.query.filter_by(username='admin').one()
+            identity = admin.supabase_id
+            admin.username = 'admin-orphaned'
+            admin.supabase_id = None
+            admin.auth_email = None
+            db.session.commit()
+        reset_bootstrap_for_tests(self.app)
+        _ensure_bootstrap_once(self.app)
+        with self.app.app_context():
+            recreated = HDCUser.query.filter_by(username='admin').one()
+            self.assertEqual(recreated.supabase_id, identity)
+            self.assertEqual(recreated.role, 'admin')
+        self.assertTrue(self._fresh_login_ok('Release-Test-Only-123'))
+
     def test_accounts_wipe_also_clears_cashflow_register(self):
         # The Cash Flow Register, Loans and Shared Expenses live in the
         # Accounts group (they post the same ledger), so wiping Accounts
