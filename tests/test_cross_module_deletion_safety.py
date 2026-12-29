@@ -155,6 +155,24 @@ class CrossModuleDeletionSafetyTest(IsolatedAppTest):
         self.assertTrue(self._fresh_login_ok('Release-Test-Only-123'))
         self.assertFalse(self._fresh_login_ok('Changed-Pass-456'))
 
+    def test_bootstrap_process_lock_is_transaction_scoped(self):
+        # Session advisory locks leak behind transaction pooling (the unlock
+        # can land on a different backend than the lock).  The bootstrap
+        # lock must be transaction-scoped: held inside the context, free
+        # again immediately after, with no explicit unlock.
+        from hdc.core.bootstrap import _BOOTSTRAP_LOCK_KEY, _bootstrap_process_lock
+        from sqlalchemy import text as _text
+        with self.app.app_context():
+            def _try_xact():
+                with db.engine.begin() as conn:
+                    return bool(conn.execute(_text(
+                        'SELECT pg_try_advisory_xact_lock(:k)'),
+                        {'k': _BOOTSTRAP_LOCK_KEY}).scalar())
+            self.assertTrue(_try_xact())
+            with _bootstrap_process_lock():
+                self.assertFalse(_try_xact())
+            self.assertTrue(_try_xact())
+
     def test_missing_bootstrap_admin_row_recreated_by_bootstrap(self):
         # If the bootstrap admin row itself is gone (e.g. a wipe under old
         # code), the lightweight startup path must recreate it, re-linking
