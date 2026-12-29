@@ -253,7 +253,14 @@ def install_permission_query_scope():
         if not has_request_context() or '_login_user' not in g:
             return
         user = g.get('_login_user')
-        if not user or not getattr(user, 'is_authenticated', False):
+        try:
+            authenticated = bool(user and getattr(user, 'is_authenticated', False))
+        except Exception:
+            # The cached user row vanished mid-request (e.g. a data wipe just
+            # deleted every hdc_user row and bootstrap is re-seeding).  Treat
+            # it as anonymous for scoping instead of crashing the query.
+            return
+        if not authenticated:
             return
         mode = 'read' if request.method in ('GET', 'HEAD', 'OPTIONS') else 'write'
         scoped = _cached_scope(mode)

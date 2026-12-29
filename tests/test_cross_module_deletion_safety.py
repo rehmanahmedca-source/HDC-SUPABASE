@@ -79,6 +79,72 @@ class CrossModuleDeletionSafetyTest(IsolatedAppTest):
         response = self._wipe('expenses')
         self.assertIn(b'Wipe completed', response.data)
 
+    def test_wipe_targets_cover_every_model_table(self):
+        # A "Select All" wipe must reach every hdc_* table, or data survives
+        # in modules the operator believes are empty (Cash Flow Register,
+        # Loans, Shared Expenses …).  Pin that invariant here.
+        from hdc.core.admin import _WIPE_TARGETS
+        wiped = {t for v in _WIPE_TARGETS.values() for t in v['tables']}
+        with self.app.app_context():
+            model_tables = {t.name for t in db.metadata.tables.values()}
+        self.assertEqual(model_tables - wiped, set())
+        self.assertEqual(wiped - model_tables, set())
+
+    def test_full_wipe_all_clears_every_module(self):
+        # Exercise the whole wipe-all path: expense/account history AND a
+        # cash-flow register entry must not block it, and afterwards only
+        # the bootstrap admin + default seed vocabulary may remain.
+        from sqlalchemy import text as _text
+        eid, tid = self._expense()
+        with self.app.app_context():
+            db.session.execute(_text(
+                "INSERT INTO hdc_cash_flow_party (name) VALUES ('Wipe Party')"))
+            db.session.execute(_text(
+                "INSERT INTO hdc_cash_flow_entry (direction, party_name) "
+                "VALUES ('out', 'Wipe Party')"))
+            db.session.commit()
+        response = self.client.post('/hdc/settings', data={
+            '_csrf_token': self.token, 'action': 'wipe_data',
+            'wipe_targets': 'all', 'wipe_confirm_text': 'WIPE',
+            'wipe_confirm_check': '1'}, follow_redirects=True)
+        self.assertIn(b'Wipe completed', response.data)
+        with self.app.app_context():
+            leftovers = {}
+            for tbl in db.metadata.tables.values():
+                n = db.session.execute(_text(
+                    f'SELECT COUNT(*) FROM "{tbl.name}"')).scalar()
+                if n:
+                    leftovers[tbl.name] = n
+            seed_prefixes = ('hdc_worker_trade', 'hdc_expense_category',
+                             'hdc_material_category', 'hdc_cash_flow_categor',
+                             'hdc_cash_flow_subcategor',
+                             'hdc_party_category', 'hdc_shared_party',
+                             'hdc_account', 'hdc_runtime_flag', 'hdc_user')
+            unexpected = {t: n for t, n in leftovers.items()
+                          if not t.startswith(seed_prefixes)}
+            self.assertEqual(unexpected, {})
+            self.assertEqual(db.session.execute(_text(
+                "SELECT COUNT(*) FROM hdc_cash_flow_entry")).scalar(), 0)
+            self.assertEqual(db.session.execute(_text(
+                "SELECT COUNT(*) FROM hdc_user WHERE username = 'admin'")).scalar(), 1)
+
+    def test_accounts_wipe_also_clears_cashflow_register(self):
+        # The Cash Flow Register, Loans and Shared Expenses live in the
+        # Accounts group (they post the same ledger), so wiping Accounts
+        # alone clears them too instead of failing on their references.
+        from sqlalchemy import text as _text
+        with self.app.app_context():
+            db.session.execute(_text(
+                "INSERT INTO hdc_cash_flow_entry (direction, party_name) "
+                "VALUES ('out', 'Grouped Party')"))
+            db.session.commit()
+        response = self._wipe('accounts')
+        self.assertIn(b'Wipe completed', response.data)
+        with self.app.app_context():
+            self.assertEqual(db.session.execute(_text(
+                "SELECT COUNT(*) FROM hdc_cash_flow_entry "
+                "WHERE party_name = 'Grouped Party'")).scalar(), 0)
+
     def test_empty_project_and_stages_can_be_wiped(self):
         response = self._wipe('projects')
         self.assertIn(b'Wipe completed', response.data)
