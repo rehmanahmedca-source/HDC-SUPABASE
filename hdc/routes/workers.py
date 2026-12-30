@@ -16,7 +16,8 @@ from hdc.extensions import _money_write_required, db
 from hdc.models.accounts import Expense
 from hdc.models.projects import Project, Stage
 from hdc.models.workforce import LabourLedger, LabourRateHistory, TimeEntry, Worker, WorkerRate, WorkerTrade
-from hdc.services.accounts import _accounts_post_labour_ledger_row, _accounts_set_void_by_source, _accounts_upsert_labour_ledger_txn
+from hdc.services.accounts import _accounts_default_company_cash, _accounts_post_labour_ledger_row, _accounts_set_void_by_source, _accounts_upsert_labour_ledger_txn
+from hdc.services.transaction_entry import money_accounts
 from hdc.services.ledger import (
     WORKER_LEDGER_ENTRY_TYPES, _linked_expense_for_labour_ledger,
     _worker_payable_snapshot, _worker_payable_snapshots, worker_statement, worker_type_summary,
@@ -46,6 +47,38 @@ def _sync_worker_party(worker):
             db.session.rollback()
         except Exception:
             pass
+
+
+def _pay_account_picker():
+    """(active money accounts, id to preselect) for the pay-from picker.
+
+    The preselected account is the default company cash — the account
+    every worker payment used to be booked against silently.
+    """
+    accounts = money_accounts()
+    company = _accounts_default_company_cash()
+    default_id = int(company.id) if company else (int(accounts[0].id) if accounts else 0)
+    return accounts, default_id
+
+
+def _resolve_pay_from_account(raw_value):
+    """Validate the 'paid from' picker choice on worker money screens.
+
+    Returns ``(account_or_None, error_or_None)``: an empty choice means
+    omitted (posting falls back to the default company cash, as before);
+    a posted id must be one of the active money accounts.
+    """
+    raw = str(raw_value or '').strip()
+    if not raw:
+        return None, None
+    try:
+        account_id = int(raw)
+    except (TypeError, ValueError):
+        return None, 'Choose a valid account to pay from.'
+    for account in money_accounts():
+        if int(account.id) == account_id:
+            return account, None
+    return None, 'Choose a valid account to pay from.'
 
 
 def register(app):
@@ -435,6 +468,10 @@ def register(app):
             project_id = request.form.get('project_id', type=int) or None
             stage_id = request.form.get('stage_id', type=int) or None
             notes = (request.form.get('notes','') or '').strip()
+            pay_account, pay_account_error = _resolve_pay_from_account(request.form.get('account_id'))
+            if pay_account_error:
+                flash(pay_account_error, 'danger')
+                return redirect(url_for('hdc_worker_advance', wid=wid))
             if _has_recent_duplicate(
                 LabourLedger,
                 worker_id=wid,
@@ -457,7 +494,7 @@ def register(app):
                 notes=notes)
             db.session.add(adv_row)
             db.session.flush()
-            ok_txn, msg_txn, _ = _accounts_post_labour_ledger_row(adv_row, worker_name=w.name, commit=False)
+            ok_txn, msg_txn, _ = _accounts_post_labour_ledger_row(adv_row, worker_name=w.name, commit=False, from_account_id=(pay_account.id if pay_account else None))
             if not ok_txn:
                 db.session.rollback()
                 flash(msg_txn or 'Unable to post advance in unified accounts.', 'danger')
@@ -468,7 +505,10 @@ def register(app):
             flash(f'Advance of {_flt(request.form.get("amount")):,.0f} recorded for {w.name}.', 'success')
             return redirect(url_for('hdc_worker_ledger', wid=wid))
         stages = Stage.query.all()
-        return render_template('workers/worker_advance.html', w=w, projects=projects, stages=stages, today=_pkt_today().isoformat())
+        pay_accounts, default_pay_account_id = _pay_account_picker()
+        return render_template('workers/worker_advance.html', w=w, projects=projects, stages=stages,
+                               pay_accounts=pay_accounts, default_pay_account_id=default_pay_account_id,
+                               today=_pkt_today().isoformat())
 
 
     @app.route('/hdc/workers/<int:wid>/payment', methods=['GET', 'POST'])
@@ -491,6 +531,10 @@ def register(app):
             overpay_as_tip = (request.form.get('overpay_as_tip') or '').strip().lower() in ('1', 'true', 'on', 'yes')
             overpay_as_advance = (request.form.get('overpay_as_advance') or '').strip().lower() in ('1', 'true', 'on', 'yes')
             notes = (request.form.get('notes','') or '').strip()
+            pay_account, pay_account_error = _resolve_pay_from_account(request.form.get('account_id'))
+            if pay_account_error:
+                flash(pay_account_error, 'danger')
+                return redirect(url_for('hdc_worker_payment', wid=wid))
             payment_row = None
             tip_row = None
             advance_row = None
@@ -693,7 +737,7 @@ def register(app):
             for row in [payment_row, tip_row, advance_row]:
                 if not row:
                     continue
-                ok_txn, msg_txn, _ = _accounts_post_labour_ledger_row(row, worker_name=w.name, commit=False)
+                ok_txn, msg_txn, _ = _accounts_post_labour_ledger_row(row, worker_name=w.name, commit=False, from_account_id=(pay_account.id if pay_account else None))
                 if not ok_txn:
                     db.session.rollback()
                     flash(msg_txn or 'Unable to post worker payment in unified accounts.', 'danger')
@@ -732,7 +776,10 @@ def register(app):
             if receipt_row and receipt_row.id:
                 return redirect(url_for('hdc_worker_payment_receipt', wid=wid, lid=receipt_row.id))
             return redirect(url_for('hdc_worker_ledger', wid=wid))
+        pay_accounts, default_pay_account_id = _pay_account_picker()
         return render_template('workers/worker_payment.html',
+            pay_accounts=pay_accounts,
+            default_pay_account_id=default_pay_account_id,
             w=w,
             projects=projects,
             stages=stages,

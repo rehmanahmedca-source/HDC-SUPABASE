@@ -13,12 +13,36 @@ from sqlalchemy import func
 
 from hdc.extensions import _money_write_required, db
 from hdc.models.workforce import LabourLedger, PayrollItem, PayrollRun, TimeEntry, Worker
-from hdc.services.accounts import _accounts_post_labour_ledger_row, _accounts_set_void_by_source
+from hdc.services.accounts import _accounts_default_company_cash, _accounts_post_labour_ledger_row, _accounts_set_void_by_source
+from hdc.services.transaction_entry import money_accounts
 from hdc.services.ledger import _payroll_payable_balance
 from hdc.services.timekeeping import _has_recent_duplicate
 from hdc.utils.dates import _pkt_now, _pkt_now_naive, _pkt_today
 from hdc.utils.format import _flt, _parse_date
 from hdc.utils.sql import sql_date
+
+def _pay_account_picker():
+    """(active money accounts, id to preselect) for the pay-from picker."""
+    accounts = money_accounts()
+    company = _accounts_default_company_cash()
+    default_id = int(company.id) if company else (int(accounts[0].id) if accounts else 0)
+    return accounts, default_id
+
+
+def _resolve_pay_from_account(raw_value):
+    """Validate the 'paid from' choice; empty means omitted (default cash)."""
+    raw = str(raw_value or '').strip()
+    if not raw:
+        return None, None
+    try:
+        account_id = int(raw)
+    except (TypeError, ValueError):
+        return None, 'Choose a valid account to pay from.'
+    for account in money_accounts():
+        if int(account.id) == account_id:
+            return account, None
+    return None, 'Choose a valid account to pay from.'
+
 
 def register(app):
     """Register Payroll runs, salary cards and history."""
@@ -37,6 +61,10 @@ def register(app):
             action = (request.form.get('action') or 'generate').strip().lower()
 
             if action == 'pay_worker':
+                pay_account, pay_account_error = _resolve_pay_from_account(request.form.get('account_id'))
+                if pay_account_error:
+                    flash(pay_account_error, 'danger')
+                    return redirect(url_for('hdc_payroll_generate', run_id=request.form.get('run_id', type=int)))
                 run_id = request.form.get('run_id', type=int)
                 worker_id = request.form.get('worker_id', type=int)
                 run = PayrollRun.query.get_or_404(run_id)
@@ -86,7 +114,7 @@ def register(app):
                 )
                 db.session.add(pay_row)
                 db.session.flush()
-                ok_txn, msg_txn, _ = _accounts_post_labour_ledger_row(pay_row, worker_name=(item.worker.name if item.worker else ''), commit=False)
+                ok_txn, msg_txn, _ = _accounts_post_labour_ledger_row(pay_row, worker_name=(item.worker.name if item.worker else ''), commit=False, from_account_id=(pay_account.id if pay_account else None))
                 if not ok_txn:
                     db.session.rollback()
                     flash(msg_txn or 'Unable to post payroll payment in unified accounts.', 'danger')
@@ -96,6 +124,10 @@ def register(app):
                 return redirect(url_for('hdc_payroll_generate', run_id=run.id))
 
             if action == 'pay_all':
+                pay_account, pay_account_error = _resolve_pay_from_account(request.form.get('account_id'))
+                if pay_account_error:
+                    flash(pay_account_error, 'danger')
+                    return redirect(url_for('hdc_payroll_generate', run_id=request.form.get('run_id', type=int)))
                 run_id = request.form.get('run_id', type=int)
                 run = PayrollRun.query.get_or_404(run_id)
                 items = PayrollItem.query.filter_by(run_id=run.id).all()
@@ -131,7 +163,7 @@ def register(app):
                     db.session.add(pay_row)
                     db.session.flush()
                     wrow = Worker.query.get(wid)
-                    ok_txn, msg_txn, _ = _accounts_post_labour_ledger_row(pay_row, worker_name=(wrow.name if wrow else ''), commit=False)
+                    ok_txn, msg_txn, _ = _accounts_post_labour_ledger_row(pay_row, worker_name=(wrow.name if wrow else ''), commit=False, from_account_id=(pay_account.id if pay_account else None))
                     if not ok_txn:
                         db.session.rollback()
                         flash(msg_txn or 'Unable to post payroll payment in unified accounts.', 'danger')
@@ -418,7 +450,10 @@ def register(app):
             payroll_summary_rows.sort(key=lambda r: (r['worker'].name or '').lower())
             worker_calendar_rows.sort(key=lambda r: (r['worker'].name or '').lower())
 
+        pay_accounts, default_pay_account_id = _pay_account_picker()
         return render_template('payroll/payroll_generate.html',
+            pay_accounts=pay_accounts,
+            default_pay_account_id=default_pay_account_id,
             runs=runs,
             selected_run=selected_run,
             items=items,
