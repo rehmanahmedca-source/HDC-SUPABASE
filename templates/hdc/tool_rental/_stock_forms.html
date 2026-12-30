@@ -280,7 +280,7 @@
 </div>
 {% endmacro %}
 
-{% macro scrap_modal(modal_id, tools, tool=None, today='', reasons=[]) %}
+{% macro scrap_modal(modal_id, tools, tool=None, today='', reasons=[], tool_availability=None) %}
 <div class="modal fade" id="{{ modal_id }}" tabindex="-1">
   <div class="modal-dialog">
     <div class="modal-content hdc-modal">
@@ -306,7 +306,8 @@
             <div class="col-12">
               {% set tool_options = [] %}
               {% for t in tools %}
-                {% set _ = tool_options.append((t.id, t.name ~ ' (' ~ t.tool_code ~ ') — in store ' ~ ("%g"|format(t.available_qty)) ~ ' ' ~ t.unit)) %}
+                {% set _av = (tool_availability or {}).get(t.id, {}) %}
+                {% set _ = tool_options.append((t.id, t.name ~ ' (' ~ t.tool_code ~ ') — in store ' ~ ("%g"|format(_av.available if 'available' in _av else t.available_qty)) ~ ' ' ~ t.unit)) %}
               {% endfor %}
               {{ combo_select('tool_id', modal_id ~ 'Tool', tool_options,
                  label='Tool *', placeholder='Search or click arrow for tool…',

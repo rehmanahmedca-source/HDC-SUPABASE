@@ -35,6 +35,7 @@ import json
 from datetime import date
 
 from sqlalchemy import func
+from sqlalchemy.orm import joinedload, selectinload
 
 from hdc.extensions import db
 from hdc.models.accounts import Expense
@@ -114,6 +115,7 @@ def _stage_name_map(project_id):
 def _labour_entries(pid, sid_filter, stage_names):
     rows = []
     tq = (TimeEntry.query
+          .options(joinedload(TimeEntry.worker))
           .filter(TimeEntry.project_id == pid, TimeEntry.is_void == False))
     if sid_filter:
         tq = tq.filter(TimeEntry.stage_id == sid_filter)
@@ -137,6 +139,7 @@ def _labour_entries(pid, sid_filter, stage_names):
 
     # legacy attendance that has no time entry (same rule as aggregation)
     aq = (Attendance.query
+          .options(joinedload(Attendance.worker))
           .outerjoin(TimeEntry, TimeEntry.attendance_id == Attendance.id)
           .filter(Attendance.project_id == pid, TimeEntry.id.is_(None)))
     if sid_filter:
@@ -162,7 +165,9 @@ def _labour_entries(pid, sid_filter, stage_names):
 
 def _material_entries(pid, sid_filter, stage_names):
     rows = []
-    pq = Purchase.query.filter(Purchase.project_id == pid)
+    pq = (Purchase.query
+          .options(joinedload(Purchase.material))
+          .filter(Purchase.project_id == pid))
     if sid_filter:
         pq = pq.filter(Purchase.stage_id == sid_filter)
     for p in pq.all():
@@ -185,6 +190,7 @@ def _material_entries(pid, sid_filter, stage_names):
         ))
 
     uq = (UsageLogV2.query
+          .options(joinedload(UsageLogV2.material))
           .filter(UsageLogV2.project_id == pid, UsageLogV2.is_void == False))
     if sid_filter:
         uq = uq.filter(UsageLogV2.stage_id == sid_filter)
@@ -210,7 +216,9 @@ def _material_entries(pid, sid_filter, stage_names):
 
 def _expense_entries(pid, sid_filter, stage_names):
     rows = []
-    eq = Expense.query.filter(Expense.project_id == pid, Expense.is_void == False)
+    eq = (Expense.query
+          .options(selectinload(Expense.expense_category))
+          .filter(Expense.project_id == pid, Expense.is_void == False))
     if sid_filter:
         eq = eq.filter(Expense.stage_id == sid_filter)
     for e in eq.all():
@@ -339,7 +347,24 @@ def project_items(project_id, *, stage_id=None, head=None, date_from=None,
     """
     data = project_entries(project_id, stage_id=stage_id, head=head,
                            date_from=date_from, date_to=date_to)
+    return _items_from_entry_data(data)
 
+
+def _entry_data_from_rows(rows):
+    """``project_entries``-shaped dict over an already-built row subset."""
+    head_totals = OrderedDict((h, 0.0) for h in COST_HEADS)
+    for r in rows:
+        if r['head'] in head_totals:
+            head_totals[r['head']] += r['impact']
+    return {
+        'rows': rows,
+        'head_totals': head_totals,
+        'grand_total': sum(head_totals.values()),
+        'entry_count': len(rows),
+    }
+
+
+def _items_from_entry_data(data):
     bucket = OrderedDict()
     for r in data['rows']:
         key = item_group(r)
@@ -416,12 +441,17 @@ def project_stages(project_id, *, stage_id=None, head=None, date_from=None, date
     if stage_id is not None:
         stages = [s for s in stages if int(s.id) == int(stage_id)]
 
+    # One full build for the project; each stage panel is a Python slice of
+    # it.  (This used to rebuild every entry twice per stage, and the costs
+    # page then rebuilt the whole thing twice more for its summary/dropdown.)
+    all_rows = project_entries(pid, head=head, date_from=date_from,
+                               date_to=date_to)['rows']
+
     out = []
     for s in stages:
-        items = project_items(pid, stage_id=s.id, head=head, date_from=date_from, date_to=date_to)
-        # entries for this stage, without re-querying the whole project
-        entries = project_entries(pid, stage_id=s.id, head=head,
-                                  date_from=date_from, date_to=date_to)
+        rows_s = [r for r in all_rows
+                  if r['stage_id'] is not None and int(r['stage_id']) == int(s.id)]
+        items = _items_from_entry_data(_entry_data_from_rows(rows_s))
         out.append({
             'id': int(s.id),
             'name': s.name or f'Stage #{s.id}',
@@ -431,14 +461,13 @@ def project_stages(project_id, *, stage_id=None, head=None, date_from=None, date
             'estimated_cost': float(s.estimated_cost or 0.0),
             'rows': items['rows'],
             'item_count': items['item_count'],
-            'entry_count': entries['entry_count'],
+            'entry_count': len(rows_s),
             'head_totals': items['head_totals'],
             'total': items['grand_total'],
         })
 
     # a stage can accrue cost with no stage link (project-level expenses)
-    unassigned = project_entries(pid, head=head, date_from=date_from, date_to=date_to)
-    un_rows = [r for r in unassigned['rows'] if not r['stage_id']] if stage_id is None else []
+    un_rows = [r for r in all_rows if not r['stage_id']] if stage_id is None else []
     unassigned_total = sum(r['impact'] for r in un_rows)
     un_totals = OrderedDict((h, 0.0) for h in COST_HEADS)
     for r in un_rows:

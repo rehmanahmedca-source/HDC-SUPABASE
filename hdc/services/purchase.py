@@ -199,6 +199,58 @@ def _material_v2_used(material_id, project_id=None, stage_id=None, *, integrity=
     return float((integrity_query(q) if integrity else q).scalar() or 0.0)
 
 
+def material_v2_qty_maps(material_ids=None, *, project_id=None, stage_id=None):
+    """``({material_id: delivered}, {material_id: used})`` in two grouped
+    queries — the batched form of :func:`_material_v2_delivered` /
+    :func:`_material_v2_used` for list screens (was 2 queries per material).
+    """
+    ids = [int(i) for i in (material_ids or []) if i]
+
+    def _grouped(model):
+        q = (db.session.query(model.material_id,
+                              func.coalesce(func.sum(model.quantity), 0.0))
+             .filter(model.is_void == False))  # noqa: E712
+        if ids:
+            q = q.filter(model.material_id.in_(ids))
+        if project_id:
+            q = q.filter(model.project_id == project_id)
+        if stage_id:
+            q = q.filter(model.stage_id == stage_id)
+        return {int(k): float(v or 0.0) for k, v in q.group_by(model.material_id).all()}
+
+    return _grouped(Delivery), _grouped(UsageLogV2)
+
+
+def purchase_v2_delivered_map(purchase_ids=None):
+    """``{purchase_id: delivered_qty}`` in one grouped query."""
+    ids = [int(i) for i in (purchase_ids or []) if i]
+    q = (db.session.query(Delivery.purchase_id,
+                          func.coalesce(func.sum(Delivery.quantity), 0.0))
+         .filter(Delivery.is_void == False))  # noqa: E712
+    if ids:
+        q = q.filter(Delivery.purchase_id.in_(ids))
+    return {int(k): float(v or 0.0) for k, v in q.group_by(Delivery.purchase_id).all()}
+
+
+def supplier_balance_map(supplier_ids=None):
+    """``{supplier_id: balance}`` — batched :func:`_supplier_balance`."""
+    ids = [int(i) for i in (supplier_ids or []) if i]
+    q = (db.session.query(SupplierLedger.supplier_id, SupplierLedger.entry_type,
+                          func.coalesce(func.sum(SupplierLedger.amount), 0.0))
+         .filter(SupplierLedger.is_void == False,
+                 SupplierLedger.entry_type.in_(('debit', 'credit'))))
+    if ids:
+        q = q.filter(SupplierLedger.supplier_id.in_(ids))
+    debit, credit = {}, {}
+    for sid, etype, amount in q.group_by(SupplierLedger.supplier_id, SupplierLedger.entry_type).all():
+        if (etype or '').strip().lower() == 'debit':
+            debit[int(sid)] = float(amount or 0.0)
+        elif (etype or '').strip().lower() == 'credit':
+            credit[int(sid)] = float(amount or 0.0)
+    return {sid: max(0.0, debit.get(sid, 0.0) - credit.get(sid, 0.0))
+            for sid in set(debit) | set(credit)}
+
+
 def _material_v2_available(material_id, project_id=None, stage_id=None, *, integrity=False):
     return max(0.0, _material_v2_delivered(material_id, project_id, stage_id, integrity=integrity) -
                _material_v2_used(material_id, project_id, stage_id, integrity=integrity))
@@ -275,9 +327,11 @@ def _purchase_v2_integrity_report():
 
 def _material_v2_scope_stock_rows(project_id, stage_id=None):
     materials = MaterialV2.query.filter(MaterialV2.is_void == False).order_by(MaterialV2.name.asc(), MaterialV2.id.asc()).all()
+    _delivered_map, _used_map = material_v2_qty_maps(
+        [m.id for m in materials], project_id=project_id, stage_id=stage_id)
     rows = []
     for m in materials:
-        available = _material_v2_available(m.id, project_id, stage_id)
+        available = max(0.0, _delivered_map.get(int(m.id), 0.0) - _used_map.get(int(m.id), 0.0))
         if available <= 1e-9:
             continue
         rows.append({

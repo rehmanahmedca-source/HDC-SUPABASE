@@ -43,7 +43,7 @@ from hdc.services.accounts import (
     _list_accounts_with_balances,
 )
 from hdc.services.cashflow_register import day_positions, day_totals
-from hdc.services.ledger import _worker_payable_snapshots, _office_staff_ledger_snapshot, _worker_payable_snapshot
+from hdc.services.ledger import _worker_payable_snapshots, _office_staff_ledger_snapshot, _office_staff_ledger_snapshots, _worker_payable_snapshot
 from hdc.services.subcontract import _subcontract_stage_snapshot
 from hdc.utils.dates import _pkt_today
 from hdc.utils.money import from_minor, to_minor
@@ -693,8 +693,9 @@ def get_pending_payables_detailed(worker_snapshots=None):
     office_pending = []
     try:
         staff_list = OfficeStaff.query.filter(OfficeStaff.is_void == False).order_by(OfficeStaff.name.asc()).all()
+        _staff_snaps = _office_staff_ledger_snapshots([st.id for st in staff_list])
         for st in staff_list:
-            snap = _office_staff_ledger_snapshot(st.id)
+            snap = _staff_snaps.get(int(st.id)) or _office_staff_ledger_snapshot(st.id)
             pending = max(0.0, float(snap.get("balance") or 0.0))
             if pending > 0.01:
                 office_pending.append({

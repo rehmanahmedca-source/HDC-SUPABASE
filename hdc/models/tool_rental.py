@@ -316,6 +316,9 @@ class ToolRental(db.Model):
     @property
     def tracking_chain(self):
         """List of labels in order: initial -> transfers."""
+        cached = self.__dict__.get('_tracking_chain_cache')
+        if cached is not None:
+            return cached
         chain = []
         # initial location
         if self.renter_type == 'internal' and self.project:

@@ -64,20 +64,15 @@ def _personal_expense_month():
     )
 
 
-def _office_staff_ledger_snapshot(staff_id):
+def _office_staff_snapshot_from(staff_row, allowance_rows, all_att_rows, ledger_sums):
+    """Pure snapshot arithmetic over prefetched rows (see the batch wrapper)."""
     today = _pkt_today()
     month_start = date(today.year, today.month, 1)
     month_days = float(pycal.monthrange(today.year, today.month)[1] or 30)
     month_end = date(today.year, today.month, int(month_days))
 
-    staff_row = OfficeStaff.query.get(staff_id)
     monthly_basic_pay = float(getattr(staff_row, 'monthly_salary', 0.0) or 0.0)
-    allowance_rows = (StaffAllowance.query
-                      .filter(
-                          StaffAllowance.staff_id == staff_id,
-                          StaffAllowance.is_active == True
-                      )
-                      .all())
+    allowance_rows = allowance_rows or []
     monthly_allowances = float(sum(
         float(a.amount or 0.0)
         for a in allowance_rows
@@ -98,9 +93,7 @@ def _office_staff_ledger_snapshot(staff_id):
     # Attendance rows fetched once: they serve both this month's display
     # units below and the all-time earned loop further down (previously two
     # separate full scans of the staff member's attendance).
-    all_att_rows = (OfficeStaffAttendance.query
-                    .filter(OfficeStaffAttendance.staff_id == staff_id)
-                    .all())
+    all_att_rows = all_att_rows or []
     this_month_rows = [r for r in all_att_rows
                        if getattr(r, 'date', None) is not None
                        and month_start <= r.date <= month_end]
@@ -126,20 +119,13 @@ def _office_staff_ledger_snapshot(staff_id):
             row_allowance = (allowance_for_row / row_month_days)
             total_earned += (row_basic + row_allowance) * units
 
+    ledger_sums = ledger_sums or {}
     # All-time cumulative advances, payments, tips and settlements (not
     # month-locked) -- one grouped query instead of four separate SUM scans.
-    _ledger_sums = {}
-    for _etype, _amt in (db.session.query(OfficeStaffLedger.entry_type,
-                                          func.coalesce(func.sum(OfficeStaffLedger.amount), 0.0))
-                         .filter(OfficeStaffLedger.staff_id == staff_id,
-                                 OfficeStaffLedger.is_void == False,
-                                 OfficeStaffLedger.entry_type.in_(('advance', 'payment', 'tip', 'settlement')))
-                         .group_by(OfficeStaffLedger.entry_type).all()):
-        _ledger_sums[(_etype or '').strip().lower()] = float(_amt or 0.0)
-    advanced = _ledger_sums.get('advance', 0.0)
-    paid = _ledger_sums.get('payment', 0.0)
-    tip = _ledger_sums.get('tip', 0.0)
-    settled = _ledger_sums.get('settlement', 0.0)
+    advanced = ledger_sums.get('advance', 0.0)
+    paid = ledger_sums.get('payment', 0.0)
+    tip = ledger_sums.get('tip', 0.0)
+    settled = ledger_sums.get('settlement', 0.0)
     # Balance based on all-time earned vs all-time advances, payments, and write-offs.
     # Tip is gratis (above what was earned) and is tracked separately as a cash
     # expense — it does NOT reduce what the staff member is owed.
@@ -166,6 +152,66 @@ def _office_staff_ledger_snapshot(staff_id):
         'settled': settled,
         'balance': balance
     }
+
+
+def _office_staff_ledger_snapshot(staff_id):
+    staff_row = OfficeStaff.query.get(staff_id)
+    allowance_rows = (StaffAllowance.query
+                      .filter(
+                          StaffAllowance.staff_id == staff_id,
+                          StaffAllowance.is_active == True
+                      )
+                      .all())
+    all_att_rows = (OfficeStaffAttendance.query
+                    .filter(OfficeStaffAttendance.staff_id == staff_id)
+                    .all())
+    ledger_sums = {}
+    for _etype, _amt in (db.session.query(OfficeStaffLedger.entry_type,
+                                          func.coalesce(func.sum(OfficeStaffLedger.amount), 0.0))
+                         .filter(OfficeStaffLedger.staff_id == staff_id,
+                                 OfficeStaffLedger.is_void == False,
+                                 OfficeStaffLedger.entry_type.in_(('advance', 'payment', 'tip', 'settlement')))
+                         .group_by(OfficeStaffLedger.entry_type).all()):
+        ledger_sums[(_etype or '').strip().lower()] = float(_amt or 0.0)
+    return _office_staff_snapshot_from(staff_row, allowance_rows, all_att_rows, ledger_sums)
+
+
+def _office_staff_ledger_snapshots(staff_ids):
+    """Batched snapshots for many staff: four queries total.
+
+    The per-staff version above costs ~4 queries per person, which list
+    pages (Accounts hub, staff ledger list, money pending) paid once per
+    staff member on every load.
+    """
+    ids = [int(i) for i in (staff_ids or []) if i]
+    if not ids:
+        return {}
+    staff_map = {int(s.id): s for s in
+                 OfficeStaff.query.filter(OfficeStaff.id.in_(ids)).all()}
+    allowances_by = {}
+    for a in (StaffAllowance.query
+              .filter(StaffAllowance.staff_id.in_(ids),
+                      StaffAllowance.is_active == True)  # noqa: E712
+              .all()):
+        allowances_by.setdefault(int(a.staff_id), []).append(a)
+    att_by = {}
+    for r in (OfficeStaffAttendance.query
+              .filter(OfficeStaffAttendance.staff_id.in_(ids)).all()):
+        att_by.setdefault(int(r.staff_id), []).append(r)
+    sums_by = {}
+    for _sid, _etype, _amt in (
+            db.session.query(OfficeStaffLedger.staff_id, OfficeStaffLedger.entry_type,
+                             func.coalesce(func.sum(OfficeStaffLedger.amount), 0.0))
+            .filter(OfficeStaffLedger.staff_id.in_(ids),
+                    OfficeStaffLedger.is_void == False,
+                    OfficeStaffLedger.entry_type.in_(('advance', 'payment', 'tip', 'settlement')))
+            .group_by(OfficeStaffLedger.staff_id, OfficeStaffLedger.entry_type).all()):
+        sums_by.setdefault(int(_sid), {})[(_etype or '').strip().lower()] = float(_amt or 0.0)
+    return {sid: _office_staff_snapshot_from(staff_map.get(sid),
+                                             allowances_by.get(sid, []),
+                                             att_by.get(sid, []),
+                                             sums_by.get(sid, {}))
+            for sid in ids}
 
 
 def _sync_office_staff_expense_from_ledger(staff_row, ledger_row):

@@ -21,7 +21,7 @@ from hdc.models.workforce import Worker
 from hdc.services.accounts import _ACCOUNT_LOAN_INTENTS, _ACCOUNT_TXN_CATEGORIES, _ACCOUNT_TXN_FORM_OPTIONS, _ACCOUNT_TXN_TYPES, _ACCOUNT_TYPES, _account_dashboard_kpis, _account_dashboard_subgroups, _account_entity_label, _account_group_mode_for_row, _account_intent_field_matrix, _account_kpi_detail_context, _account_ledger_rows, _account_reverse_transaction_group, _account_running_balance_rows, _account_transaction_history, _account_tx_direction_for_type, _account_txn_group_rows, _accounts_reconciliation_findings, _accounts_set_void_by_source, _accounts_toggle_transaction_void_state, _accounts_update_manual_transaction, _create_account, _create_accounts_transaction_with_sync, _list_accounts_with_balances, _resolve_account_type
 from hdc.services.accounts_manage import delete_account
 from hdc.services.aggregation import _running_projects_receivable_rows
-from hdc.services.ledger import _office_staff_ledger_snapshot, _personal_expense_month, _personal_expense_total
+from hdc.services.ledger import _office_staff_ledger_snapshot, _office_staff_ledger_snapshots, _personal_expense_month, _personal_expense_total
 from hdc.services.receipts import _account_receipt_recent_entries, _receipt_company_profile, cash_flow_receipt_details
 from hdc.utils.dates import _pkt_now_naive, _pkt_today
 from hdc.utils.format import _amount_to_words, _flt, _parse_date
@@ -346,8 +346,9 @@ def register(app):
                 'stage_id': (stage_id_for_option or None),
             })
         office_staff_option_rows = []
+        _staff_snaps = _office_staff_ledger_snapshots([s.id for s in office_staff_list])
         for s in office_staff_list:
-            snap = _office_staff_ledger_snapshot(s.id)
+            snap = _staff_snaps.get(int(s.id)) or _office_staff_ledger_snapshot(s.id)
             pending_amt = max(0.0, float(snap.get('balance') or 0.0))
             office_staff_option_rows.append({
                 'id': int(s.id),
@@ -830,8 +831,9 @@ def register(app):
                 'stage_id': (stage_id_for_option or None),
             })
         office_staff_option_rows = []
+        _staff_snaps = _office_staff_ledger_snapshots([s.id for s in office_staff_list])
         for s in office_staff_list:
-            snap = _office_staff_ledger_snapshot(s.id)
+            snap = _staff_snaps.get(int(s.id)) or _office_staff_ledger_snapshot(s.id)
             pending_amt = max(0.0, float(snap.get('balance') or 0.0))
             office_staff_option_rows.append({
                 'id': int(s.id),

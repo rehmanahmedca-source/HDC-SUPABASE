@@ -41,7 +41,7 @@ from hdc.services.tool_rental import (
     post_tool_rental_payment_to_accounts, recalc_rental_totals,
     record_tool_purchase, record_tool_purchase_batch, record_tool_scrap,
     record_tool_rental_discount, rental_discount_rows, rental_transfer_chain,
-    rental_outcome_filter, rental_outcomes, search_rentals, tool_available_for_integrity, tool_kpis, tool_purchases,
+    rental_outcome_filter, rental_outcomes, search_rentals, tool_available_for_integrity, tool_availability_map, tool_kpis, tool_purchases,
     tool_scraps, tool_stock_aggregates, void_discounts_for_payment,
     void_tool_rental_discount, void_tool_rental_payment_in_accounts,
     # Serial management functions
@@ -703,16 +703,18 @@ def register(app):
     @login_required
     def hdc_api_tools_available():
         tools = Tool.query.filter(Tool.is_void==False, Tool.status=='active').order_by(Tool.name.asc()).all()
+        _avail = tool_availability_map(tools)
         data = []
         for t in tools:
+            _a = _avail.get(int(t.id), {})
             data.append({
                 'id': t.id,
                 'code': t.tool_code,
                 'name': t.name,
                 'unit': t.unit,
                 'total_qty': float(t.total_quantity or 0),
-                'available_qty': float(t.available_qty),
-                'rented_out': float(t.rented_out_qty),
+                'available_qty': float(_a.get('available', 0.0)),
+                'rented_out': float(_a.get('rented_out', 0.0)),
                 'rate': float(t.rental_rate_per_day or 0)
             })
         return jsonify(data)

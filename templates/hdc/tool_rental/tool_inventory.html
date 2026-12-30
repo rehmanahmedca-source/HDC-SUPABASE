@@ -516,7 +516,7 @@
 
 {# ------------------------------------------------ shared stock modals -- #}
 {{ purchase_modal('purchaseModal', all_tool_models|default(tools|map(attribute='tool')|list), None, today, known_suppliers, categories) }}
-{{ scrap_modal('scrapModal', all_tool_models|default(tools|map(attribute='tool')|list), None, today, scrap_reasons) }}
+{{ scrap_modal('scrapModal', all_tool_models|default(tools|map(attribute='tool')|list), None, today, scrap_reasons, tool_availability=tool_availability) }}
 
 {# ---------------------------------------------- tool photo viewer + saver -- #}
 {% set tool_photo_can_edit = can_write_tools %}

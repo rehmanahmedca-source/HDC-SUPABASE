@@ -162,6 +162,11 @@ def create_app(config_overrides=None):
 
     db.init_app(app)
     login_manager.init_app(app)
+
+    # Gzip HTML/JSON responses (several pages render 0.5-2 MB of markup;
+    # compression cuts that transfer roughly 5-8x).
+    from flask_compress import Compress
+    Compress(app)
     login_manager.user_loader(load_user)
 
     # A trailing slash should never 404: ``/hdc/workers/`` is matched by the

@@ -57,7 +57,7 @@ from hdc.services.tool_rental import (
     ensure_all_tools_serials, ensure_tool_serials, get_receiving_accounts,
     known_tool_customers, recalc_rental_totals, record_tool_rental_discount,
     record_tool_scrap, post_tool_rental_payment_to_accounts,
-    return_serials_from_rental, tool_available_for_integrity, get_out_of_store_serials,
+    return_serials_from_rental, tool_available_for_integrity, tool_availability_map, get_out_of_store_serials,
 )
 from hdc.services.tool_tracking import (
     LOC_CUSTOMER, LOC_OWN_PROJECT, holding_key, holdings_by_item,
@@ -181,13 +181,18 @@ def in_store_tool_rows():
     in-store serials) so the searchable tool combo and its serial picker behave
     identically on both pages.
     """
+    from sqlalchemy.orm import selectinload
     tools = (Tool.query
+             .options(selectinload(Tool.serials), selectinload(Tool.category))
              .filter(Tool.is_void == False)  # noqa: E712
              .order_by(Tool.name.asc())
              .all())
+    # Batched availability (was integrity fn = 2 queries + serials/category
+    # lazy loads per tool, ~180 queries on the transaction page).
+    _avail = tool_availability_map(tools)
     rows = []
     for tool in tools:
-        available = tool_available_for_integrity(tool)
+        available = _avail.get(int(tool.id), {}).get('available', 0.0)
         serials = [s for s in tool.issuable_serials
                    if (s.status or '') != 'maintenance']
         if available <= 0.001 and not serials:
@@ -263,6 +268,17 @@ def transfer_source_rows(limit=TRANSFER_SOURCE_LIMIT):
 
     sources = {}
     positions = tool_ledger()
+    # One candidate-serial fetch for the whole picker (was one query per
+    # holding inside serials_at_holding).
+    from sqlalchemy import or_ as _or
+    _candidate_serials = []
+    if active_ids:
+        _candidate_serials = (ToolSerial.query
+                              .filter(ToolSerial.current_rental_id.in_(active_ids),
+                                      ToolSerial.is_in_store == False,  # noqa: E712
+                                      _or(ToolSerial.is_scrapped == False, ToolSerial.is_scrapped.is_(None)),  # noqa: E712
+                                      ToolSerial.status != 'scrapped')
+                              .all())
     for tool_row in positions['tools']:
         for holding in tool_row['holdings']:
             rental = holding['rental']
@@ -320,7 +336,7 @@ def transfer_source_rows(limit=TRANSFER_SOURCE_LIMIT):
             line['qty'] += qty
             for serial in serials_at_holding(
                     item, location_key=holding_key(loc_type, project_id, stage_id, customer_name),
-                    ledger=positions):
+                    ledger=positions, serial_rows=_candidate_serials):
                 if any(s['id'] == int(serial.id) for s in line['serials']):
                     continue
                 line['serials'].append({
@@ -395,6 +411,15 @@ def return_sheet(limit=RENTAL_PICKER_LIMIT):
     by_rental = {int(r.id): r for r in rentals}
     order = {int(r.id): index for index, r in enumerate(rentals)}
     positions = tool_ledger()
+    # One candidate-serial fetch for the whole sheet (was one query per
+    # return row inside serials_at_holding).
+    from sqlalchemy import or_ as _or
+    _candidate_serials = (ToolSerial.query
+                          .filter(ToolSerial.current_rental_id.in_(set(by_rental)),
+                                  ToolSerial.is_in_store == False,  # noqa: E712
+                                  _or(ToolSerial.is_scrapped == False, ToolSerial.is_scrapped.is_(None)),  # noqa: E712
+                                  ToolSerial.status != 'scrapped')
+                          .all()) if by_rental else []
     buckets = {}
     for row in positions['tools']:
         for holding in row['holdings']:
@@ -431,7 +456,7 @@ def return_sheet(limit=RENTAL_PICKER_LIMIT):
             'serials': [{'id': int(s.id), 'serialNumber': s.serial_number,
                          'condition': s.condition or 'good'}
                         for s in serials_at_holding(item, location_key=holding['location_key'],
-                                                    ledger=positions)],
+                                                    ledger=positions, serial_rows=_candidate_serials)],
         })
     rows.sort(key=lambda r: (order.get(r['rentalId'], 0), r['toolName'].lower(),
                              r['toolCode'], r['locationKey']))

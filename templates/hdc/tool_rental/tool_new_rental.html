@@ -237,7 +237,7 @@
                                             data-hdc-combo-source>
                                         <option value=""></option>
                                         {% for t in tools %}
-                                        <option value="{{ t.id }}" data-category-id="{{ t.category_id or '' }}" data-rate="{{ t.rental_rate_per_day }}" data-avail="{{ t.available_qty }}" {% if t.id == line.tool_id %}selected{% endif %}>{{ t.name }} ({{ t.tool_code }}) — {{ "%.0f"|format(t.available_qty) }} in store</option>
+                                        <option value="{{ t.id }}" data-category-id="{{ t.category_id or '' }}" data-rate="{{ t.rental_rate_per_day }}" data-avail="{{ (((tool_availability or {}).get(t.id, {}).get('available')) if ((tool_availability or {}).get(t.id, {}).get('available') is not none) else t.available_qty) }}" {% if t.id == line.tool_id %}selected{% endif %}>{{ t.name }} ({{ t.tool_code }}) — {{ "%.0f"|format((((tool_availability or {}).get(t.id, {}).get('available')) if ((tool_availability or {}).get(t.id, {}).get('available') is not none) else t.available_qty)) }} in store</option>
                                         {% endfor %}
                                     </select>
                                 </div>
@@ -277,7 +277,7 @@
                                             data-hdc-combo-source>
                                         <option value=""></option>
                                         {% for t in tools %}
-                                        <option value="{{ t.id }}" data-category-id="{{ t.category_id or '' }}" data-rate="{{ t.rental_rate_per_day }}" data-avail="{{ t.available_qty }}">{{ t.name }} ({{ t.tool_code }}) — {{ "%.0f"|format(t.available_qty) }} available</option>
+                                        <option value="{{ t.id }}" data-category-id="{{ t.category_id or '' }}" data-rate="{{ t.rental_rate_per_day }}" data-avail="{{ (((tool_availability or {}).get(t.id, {}).get('available')) if ((tool_availability or {}).get(t.id, {}).get('available') is not none) else t.available_qty) }}">{{ t.name }} ({{ t.tool_code }}) — {{ "%.0f"|format((((tool_availability or {}).get(t.id, {}).get('available')) if ((tool_availability or {}).get(t.id, {}).get('available') is not none) else t.available_qty)) }} available</option>
                                         {% endfor %}
                                     </select>
                                 </div>
@@ -337,7 +337,7 @@
                                             <select id="serialToolCategorySelect" class="form-select" onchange="onSerialCategorySelectChange(this.value)">
                                                 <option value="">All In-Store Tool Categories</option>
                                                 {% for t in tools %}
-                                                <option value="{{ t.id }}">{{ t.name }} ({{ t.tool_code }}) — {{ "%.0f"|format(t.available_qty) }} in store</option>
+                                                <option value="{{ t.id }}">{{ t.name }} ({{ t.tool_code }}) — {{ "%.0f"|format((((tool_availability or {}).get(t.id, {}).get('available')) if ((tool_availability or {}).get(t.id, {}).get('available') is not none) else t.available_qty)) }} in store</option>
                                                 {% endfor %}
                                             </select>
                                         </div>
@@ -1900,7 +1900,7 @@ function addToolRow(){
                     data-hdc-combo-source>
                 <option value=""></option>
                 {% for t in tools %}
-                <option value="{{ t.id }}" data-category-id="{{ t.category_id or '' }}" data-rate="{{ t.rental_rate_per_day }}" data-avail="{{ t.available_qty }}">{{ t.name }} ({{ t.tool_code }}) — {{ "%.0f"|format(t.available_qty) }} available</option>
+                <option value="{{ t.id }}" data-category-id="{{ t.category_id or '' }}" data-rate="{{ t.rental_rate_per_day }}" data-avail="{{ (((tool_availability or {}).get(t.id, {}).get('available')) if ((tool_availability or {}).get(t.id, {}).get('available') is not none) else t.available_qty) }}">{{ t.name }} ({{ t.tool_code }}) — {{ "%.0f"|format((((tool_availability or {}).get(t.id, {}).get('available')) if ((tool_availability or {}).get(t.id, {}).get('available') is not none) else t.available_qty)) }} available</option>
                 {% endfor %}
             </select>
         </div>

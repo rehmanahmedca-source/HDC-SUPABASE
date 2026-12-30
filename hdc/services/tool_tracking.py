@@ -406,7 +406,7 @@ def holdings_by_item(ledger=None):
 
 
 def serials_at_holding(item, location_key=None, location_label=None,
-                       ledger=None, exclude_ids=()):
+                       ledger=None, exclude_ids=(), serial_rows=None):
     """Read the exact pieces at one rental-line holding, without writing.
 
     An explicitly assigned piece is authoritative.  Legacy pieces with a
@@ -426,13 +426,21 @@ def serials_at_holding(item, location_key=None, location_label=None,
     if location_label is not None:
         labels = {str(location_label).strip().casefold()}
     excluded = {int(sid) for sid in exclude_ids}
-    rows = ToolSerial.query.filter(
-        ToolSerial.tool_id == int(item.tool_id),
-        ToolSerial.current_rental_id == int(item.rental_id),
-        ToolSerial.is_in_store == False,  # noqa: E712
-        or_(ToolSerial.is_scrapped == False, ToolSerial.is_scrapped.is_(None)),  # noqa: E712
-        ToolSerial.status != 'scrapped',
-    ).all()
+    if serial_rows is None:
+        rows = ToolSerial.query.filter(
+            ToolSerial.tool_id == int(item.tool_id),
+            ToolSerial.current_rental_id == int(item.rental_id),
+            ToolSerial.is_in_store == False,  # noqa: E712
+            or_(ToolSerial.is_scrapped == False, ToolSerial.is_scrapped.is_(None)),  # noqa: E712
+            ToolSerial.status != 'scrapped',
+        ).all()
+    else:
+        # Caller prefetched every candidate serial in one query; still apply
+        # the exact per-line filters so results are identical.
+        rows = [s for s in serial_rows
+                if int(s.tool_id) == int(item.tool_id)
+                and int(s.current_rental_id or 0) == int(item.rental_id)
+                and s.is_in_store == False]  # noqa: E712
     chosen = []
     for serial in rows:
         label = (serial.current_location_label or '').strip().casefold()

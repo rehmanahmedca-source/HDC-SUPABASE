@@ -2,7 +2,7 @@
 
 from datetime import date, datetime
 from sqlalchemy import func, or_
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import joinedload, selectinload
 
 from hdc.extensions import db
 from hdc.models.accounts import Account
@@ -137,6 +137,43 @@ def tool_stock_aggregates(tool_ids=None):
         slot['scrapped_value'] = _round2(value)
         slot['scraps'] = int(count or 0)
     return stats
+
+
+def tool_availability_map(tools):
+    """``{tool_id: {'rented_out': x, 'available': y}}`` for Tool instances.
+
+    Batched form of the ``rented_out_qty`` / ``available_qty`` properties:
+    two grouped queries for any number of tools instead of 2+ queries per
+    tool (the rental form / transaction page alone cost ~280 queries).
+    Semantics mirror the properties exactly.
+    """
+    tools = list(tools or [])
+    ids = [int(t.id) for t in tools if getattr(t, 'id', None)]
+    rented, workshop = {}, {}
+    if ids:
+        for tid, val in (db.session.query(ToolRentalItem.tool_id,
+                                          func.coalesce(func.sum(ToolRentalItem.qty_pending), 0.0))
+                         .filter(ToolRentalItem.tool_id.in_(ids))
+                         .group_by(ToolRentalItem.tool_id).all()):
+            rented[int(tid)] = float(val or 0.0)
+        for tid, val in (db.session.query(ToolSerial.tool_id, func.count(ToolSerial.id))
+                         .filter(ToolSerial.tool_id.in_(ids),
+                                 ToolSerial.is_in_store == True,  # noqa: E712
+                                 ToolSerial.is_scrapped == False,  # noqa: E712
+                                 ToolSerial.status != 'scrapped',
+                                 or_(ToolSerial.status == 'maintenance',
+                                     ToolSerial.condition == 'maintenance'))
+                         .group_by(ToolSerial.tool_id).all()):
+            workshop[int(tid)] = int(val or 0)
+    out = {}
+    for t in tools:
+        tid = int(t.id)
+        r = rented.get(tid, 0.0)
+        out[tid] = {
+            'rented_out': r,
+            'available': max(0.0, float(t.total_quantity or 0.0) - r - workshop.get(tid, 0)),
+        }
+    return out
 
 
 def stock_stats_for(stats, tool_id):
@@ -746,6 +783,40 @@ def create_movement_log(tool_id, rental_id, movement_type, from_label, to_label,
     db.session.flush()
     return log
 
+def attach_rental_tracking_chains(rentals):
+    """Prefetch ``tracking_chain`` labels for many rentals in ONE query.
+
+    The property otherwise issues one ToolRentalTransfer query per rental
+    (40+ queries on the reports page).  Each rental's chain is cached in
+    ``_tracking_chain_cache``; the property returns it verbatim, so labels
+    are identical to computing it per rental.
+    """
+    rentals = list(rentals or [])
+    if not rentals:
+        return rentals
+    ids = [int(r.id) for r in rentals]
+    rows = (ToolRentalTransfer.query
+            .filter(ToolRentalTransfer.rental_id.in_(ids))
+            .order_by(ToolRentalTransfer.transfer_date.asc(),
+                      ToolRentalTransfer.id.asc())
+            .all())
+    labels_by_rental = {}
+    for transfer in rows:
+        labels_by_rental.setdefault(int(transfer.rental_id), []).append(
+            transfer.to_location_label)
+    for rental in rentals:
+        if rental.renter_type == 'internal' and rental.project:
+            if rental.stage:
+                initial = f"{rental.project.name} ({rental.stage.name})"
+            else:
+                initial = rental.project.name
+        else:
+            initial = rental.customer_name or "External Customer"
+        rental.__dict__['_tracking_chain_cache'] = (
+            [initial] + labels_by_rental.get(int(rental.id), []))
+    return rentals
+
+
 def get_tool_tracking_chain(tool_id):
     logs = (ToolMovementLog.query
             .filter_by(tool_id=tool_id)
@@ -960,7 +1031,13 @@ def search_rentals(filters):
         ))
     if filters.get('tool_id'):
         q = q.join(ToolRentalItem, ToolRentalItem.rental_id == ToolRental.id).filter(ToolRentalItem.tool_id == filters['tool_id'])
-    q = q.order_by(ToolRental.rental_date.desc(), ToolRental.id.desc())
+    from sqlalchemy.orm import joinedload as _jl, selectinload as _sl
+    q = (q.options(_sl(ToolRental.items).joinedload(ToolRentalItem.tool),
+                   _sl(ToolRental.transfers),
+                   _sl(ToolRental.returns),
+                   _sl(ToolRental.payments),
+                   _jl(ToolRental.project))
+         .order_by(ToolRental.rental_date.desc(), ToolRental.id.desc()))
     return q.all()
 
 
@@ -1080,20 +1157,28 @@ def global_tool_locations(search_tool_id=None, search_project_id=None, search_te
             func.lower(Tool.tool_code).like(txt),
         ))
     tools = tq.order_by(Tool.name.asc()).all()
+    # Batched movement history + availability (was 2 log queries + 2 property
+    # queries per tool).  Chain order is (timestamp, id) ascending, so the
+    # last entry is the same row the old per-tool DESC-first query returned.
+    _logs_by_tool = {}
+    _tool_ids = [int(t.id) for t in tools]
+    if _tool_ids:
+        for _log in (ToolMovementLog.query
+                     .filter(ToolMovementLog.tool_id.in_(_tool_ids))
+                     .order_by(ToolMovementLog.tool_id.asc(),
+                               ToolMovementLog.timestamp.asc(),
+                               ToolMovementLog.id.asc())
+                     .all()):
+            _logs_by_tool.setdefault(int(_log.tool_id), []).append(_log)
+    _avail = tool_availability_map(tools)
     result = []
     for tool in tools:
         # The position ledger is the single source of truth for "where is it
         # now": a tool can sit on two sites at once, which no single "last
         # movement" label can express.
         ledger_row = rows_by_tool.get(int(tool.id))
-        last_log = (ToolMovementLog.query
-                    .filter_by(tool_id=tool.id)
-                    .order_by(ToolMovementLog.timestamp.desc(), ToolMovementLog.id.desc())
-                    .first())
-        chain_logs = (ToolMovementLog.query
-                      .filter_by(tool_id=tool.id)
-                      .order_by(ToolMovementLog.timestamp.asc(), ToolMovementLog.id.asc())
-                      .all())
+        chain_logs = _logs_by_tool.get(int(tool.id), [])
+        last_log = chain_logs[-1] if chain_logs else None
         if search_project_id:
             # The current position ledger is authoritative. Looking only at a
             # rental's origin or the tool's last movement misses partial
@@ -1116,10 +1201,10 @@ def global_tool_locations(search_tool_id=None, search_project_id=None, search_te
             'current_label': current_label,
             'last_log': last_log,
             'chain': chain_logs,
-            'rented_out_qty': tool.rented_out_qty,
-            'available_qty': tool.available_qty,
+            'rented_out_qty': _avail.get(int(tool.id), {}).get('rented_out', 0.0),
+            'available_qty': _avail.get(int(tool.id), {}).get('available', 0.0),
             'owned_qty': ledger_row['owned_qty'] if ledger_row else float(tool.total_quantity or 0),
-            'in_store_qty': ledger_row['in_store_qty'] if ledger_row else float(tool.available_qty or 0),
+            'in_store_qty': ledger_row['in_store_qty'] if ledger_row else _avail.get(int(tool.id), {}).get('available', 0.0),
             'holdings': holdings,
         })
     return result
@@ -2361,7 +2446,8 @@ def get_all_tool_serials_summary(tool_id=None):
     q = Tool.query.filter(Tool.is_void == False)  # noqa: E712
     if tool_id:
         q = q.filter(Tool.id == int(tool_id))
-    tools = q.order_by(Tool.name.asc()).all()
+    tools = (q.options(selectinload(Tool.serials), selectinload(Tool.category))
+             .order_by(Tool.name.asc()).all())
     # Read-only: see all_tool_serials_tracking -- no backfill on a GET.
     result = []
 
@@ -2538,7 +2624,8 @@ def get_serials_in_store_summary(category_id=None, tool_id=None):
         q = q.filter(Tool.category_id == int(category_id))
     if tool_id:
         q = q.filter(Tool.id == int(tool_id))
-    tools = q.order_by(Tool.name.asc()).all()
+    tools = (q.options(selectinload(Tool.serials), selectinload(Tool.category))
+             .order_by(Tool.name.asc()).all())
     # Read-only: see all_tool_serials_tracking -- no backfill on a GET.
 
     result = []
@@ -2569,7 +2656,9 @@ def get_serials_out_of_store_summary(category_id=None, tool_id=None, rental_id=N
         q = q.filter(Tool.category_id == int(category_id))
     if tool_id:
         q = q.filter(Tool.id == int(tool_id))
-    tools = q.order_by(Tool.name.asc()).all()
+    tools = (q.options(selectinload(Tool.serials).joinedload(ToolSerial.current_rental),
+                       selectinload(Tool.category))
+             .order_by(Tool.name.asc()).all())
     # Read-only: see all_tool_serials_tracking -- no backfill on a GET.
 
     result = []

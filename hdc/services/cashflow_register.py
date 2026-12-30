@@ -1722,7 +1722,14 @@ def register_rows(*, date_from=None, date_to=None, account_id=None, direction=No
     ``date_from`` / ``date_to`` are inclusive calendar dates; ``date_to`` is
     widened to the end of that day so a same-day entry is never cut off.
     """
-    q = CashFlowEntry.query.options(selectinload(CashFlowEntry.items))
+    q = CashFlowEntry.query.options(
+        selectinload(CashFlowEntry.items),
+        selectinload(CashFlowEntry.account),
+        selectinload(CashFlowEntry.destination_account),
+        selectinload(CashFlowEntry.category),
+        selectinload(CashFlowEntry.subcategory),
+        selectinload(CashFlowEntry.project),
+        selectinload(CashFlowEntry.stage))
     if not include_void:
         q = q.filter(CashFlowEntry.is_void == False)  # noqa: E712
     if date_from is not None:
@@ -2056,6 +2063,68 @@ def ensure_party(name, party_type='other', phone=None, note=None, *, reactivate=
     return row, True
 
 
+def _ensure_parties_bulk(specs, *, reactivate=True):
+    """Batched :func:`ensure_party` for directory sync passes.
+
+    ``specs`` is a list of ``{name, party_type, phone, note}`` dicts.  Returns
+    ``[(row, created, was_hidden), ...]`` aligned with ``specs``, with the
+    exact ensure/revive/retype/category semantics of :func:`ensure_party` —
+    but one name-map query + one category query for the whole batch instead
+    of 2-3 queries per name.  The Parties page syncs on every load, so the
+    per-name version added ~220 queries to a plain GET.
+    """
+    from hdc.services.parties import party_category
+    from hdc.services.party_categories import category_maps
+
+    by_name = {}
+    for row in CashFlowParty.query.all():
+        by_name.setdefault((row.name or '').strip().lower(), row)
+    _by_id, by_key = category_maps()
+
+    def _cat_for(ptype):
+        key = (party_category(ptype) or '').strip().lower()
+        return by_key.get(key) if key else None
+
+    out = []
+    for spec in specs or []:
+        nm = (spec.get('name') or '').strip()
+        if not nm:
+            out.append((None, False, False))
+            continue
+        ptype = (spec.get('party_type') or 'other').strip().lower() or 'other'
+        if ptype not in PARTY_TYPE_VALUES:
+            ptype = 'other'
+        row = by_name.get(nm.lower())
+        was_hidden = bool(row and not row.is_active)
+        if row is not None:
+            if reactivate and not row.is_active:
+                row.is_active = True
+            current = (row.party_type or 'other').strip().lower() or 'other'
+            if current == 'other' and ptype != 'other':
+                row.party_type = ptype
+            cat = _cat_for(row.party_type)
+            if cat is not None:
+                if row.category_id is None:
+                    row.category_id = int(cat.id)
+                    row.category_auto = True
+                elif row.category_auto is not False:
+                    row.category_id = int(cat.id)
+            out.append((row, False, was_hidden))
+            continue
+        cat = _cat_for(ptype)
+        row = CashFlowParty(name=nm[:160], party_type=ptype,
+                            phone=(spec.get('phone') or '').strip() or None,
+                            note=(spec.get('note') or '').strip() or None,
+                            is_active=True,
+                            category_id=(int(cat.id) if cat is not None else None),
+                            category_auto=True)
+        db.session.add(row)
+        by_name[nm.lower()] = row
+        out.append((row, True, False))
+    db.session.flush()
+    return out
+
+
 def sync_workers_as_parties(worker_ids=None, *, only_active=False, reactivate=False):
     """File every Worker in the Parties directory as a ``worker`` party.
 
@@ -2088,21 +2157,19 @@ def sync_workers_as_parties(worker_ids=None, *, only_active=False, reactivate=Fa
         q = q.filter(Worker.active_status == True)  # noqa: E712
     workers = q.order_by(Worker.name.asc()).all()
 
-    created = 0
-    reactivated = 0
+    specs = []
     for w in workers:
         nm = (w.name or '').strip()
         if not nm:
             continue
-        row = (CashFlowParty.query
-               .filter(func.lower(func.trim(CashFlowParty.name)) == nm.lower())
-               .first())
-        was_hidden = bool(row and not row.is_active)
-        _party, is_new = ensure_party(
-            nm, party_type='worker',
-            note=(f"Worker {w.worker_code}" + (f" — {w.role_type}" if w.role_type else ""))[:300],
-            reactivate=reactivate,
-        )
+        specs.append({
+            'name': nm,
+            'party_type': 'worker',
+            'note': (f"Worker {w.worker_code}" + (f" — {w.role_type}" if w.role_type else ""))[:300],
+        })
+    created = 0
+    reactivated = 0
+    for _party, is_new, was_hidden in _ensure_parties_bulk(specs, reactivate=reactivate):
         if is_new:
             created += 1
         elif was_hidden and reactivate:
