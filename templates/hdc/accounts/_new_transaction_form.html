@@ -62,13 +62,11 @@
 </div>
 {% endmacro %}
 
-<form method="POST" id="hdcTxnForm" class="hdc-txn-form" data-hdc-txn-form
+<form method="POST" id="hdcTxnForm" class="hdc-txn-form" data-hdc-txn-form enctype="multipart/form-data"
       action="{{ form_action|default(url_for('hdc_new_transaction')) }}">
     <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="action" value="create_entry">
     <input type="hidden" name="_idempotency_key" value="{{ form_token }}">
-    {# Legacy/internal notes still round-trip if an older link submitted one. #}
-    <input type="hidden" name="note" id="txnNote" value="{{ v.get('note', '') }}">
 
     {% if err %}
     <div class="hdc-txn-alert" role="alert" id="txnServerError">
@@ -200,6 +198,17 @@
                     <div class="hdc-field-error" data-error-for="project_id" hidden></div>
                 </div>
 
+                <div class="hdc-field" id="txnStageField" data-field="stage" hidden>
+                    <label class="form-label" for="txnStage">Stage <span class="hdc-optional">optional</span></label>
+                    <select name="stage_id" id="txnStage" class="form-select">
+                        <option value="">No specific stage</option>
+                        {% for s in stages %}
+                        <option value="{{ s.id }}" data-project="{{ s.project_id }}"
+                                {% if sel.get('stage_id') == s.id %}selected{% endif %}>{{ s.label }}</option>
+                        {% endfor %}
+                    </select>
+                    <div class="hdc-field-error" data-error-for="stage_id" hidden></div>
+                </div>
                 <div class="hdc-field" id="txnPartyField" data-field="party" {% if worker_wage_active %}hidden{% endif %}>
                     <label class="form-label" for="txnPartyInput" id="txnPartyLabel">
                         <span id="txnPartyLabelText">Person / business</span>
@@ -328,6 +337,20 @@
                            maxlength="200" autocomplete="off" placeholder="What was it for?"
                            value="{{ v.get('description', '') }}">
                     <div class="hdc-field-error" data-error-for="description" hidden></div>
+                </div>
+                <div class="hdc-field">
+                    <label class="form-label" for="txnNote">Note <span class="hdc-optional">optional</span></label>
+                    <input type="text" name="note" id="txnNote" class="form-control"
+                           maxlength="500" autocomplete="off" placeholder="Anything else worth remembering"
+                           value="{{ v.get('note', '') }}">
+                    <div class="hdc-field-error" data-error-for="note" hidden></div>
+                </div>
+                <div class="hdc-field">
+                    <label class="form-label" for="txnAttachment">Document <span class="hdc-optional">optional</span></label>
+                    <input type="file" name="attachment" id="txnAttachment" class="form-control"
+                           accept=".pdf,.png,.jpg,.jpeg,.webp">
+                    <div class="hdc-field-hint">Invoice, bill or receipt — PDF or image, up to 8 MB.</div>
+                    <div class="hdc-field-error" data-error-for="attachment" hidden></div>
                 </div>
             </div>
             <div class="hdc-txn-help" id="txnRulesHelp" hidden></div>

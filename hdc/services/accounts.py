@@ -3531,6 +3531,8 @@ def _accounts_post_owner_receipt(owner_payment_row, project=None, commit=False):
 
 
 def _accounts_post_expense_row(expense_row, commit=False):
+    if _accounts_cf_mirrored(getattr(expense_row, 'remarks', None)):
+        return True, '', []
     company = _accounts_default_company_cash()
     ext = _accounts_default_external_parties()
     cat_name = (expense_row.expense_category.name if expense_row and expense_row.expense_category else '')
@@ -3706,7 +3708,27 @@ def _accounts_upsert_labour_ledger_txn(worker_row, ledger_row, commit=False):
     return _accounts_post_transaction(payload, source_type=st, source_id=ledger_row.id, commit=commit)
 
 
+def _accounts_cf_mirrored(note_text):
+    """True when a ledger note/remarks carries a Record Money ``CF_ENTRY_ID``
+    tag pointing at a live register entry.  That entry's own transaction
+    already moved the cash, so a source-ledger posting must never post the
+    same money a second time (the Labour & Wages guard, generalised)."""
+    text = note_text or ''
+    pos = text.find('CF_ENTRY_ID:')
+    if pos == -1:
+        return False
+    digits = ''
+    for _ch in text[pos + len('CF_ENTRY_ID:'):]:
+        if _ch.isdigit():
+            digits += _ch
+        else:
+            break
+    return bool(digits and db.session.get(CashFlowEntry, int(digits)) is not None)
+
+
 def _accounts_post_supplier_credit_row(supplier_ledger_row, supplier_name='', commit=False):
+    if _accounts_cf_mirrored(getattr(supplier_ledger_row, 'note', None)):
+        return True, '', []
     company = _accounts_default_company_cash()
     label = _normalize_name_ci(supplier_name) or f'Supplier #{supplier_ledger_row.supplier_id}'
     supplier_acc = _accounts_party_account(label, 'vendor')
@@ -3733,6 +3755,8 @@ def _accounts_post_subcontract_payment_row(payment_row, subcontractor_name='', c
         return True, '', []
     et = (payment_row.entry_type or '').strip().lower()
     if et != 'payment':
+        return True, '', []
+    if _accounts_cf_mirrored(getattr(payment_row, 'notes', None)):
         return True, '', []
     company = _accounts_default_company_cash()
     label = _normalize_name_ci(subcontractor_name) or f'Subcontractor #{payment_row.subcontractor_id}'
@@ -3787,6 +3811,8 @@ def _accounts_upsert_office_staff_ledger_txn(staff_row, ledger_row, commit=False
         return True, '', []
     et = (ledger_row.entry_type or '').strip().lower()
     if et not in ('advance', 'payment', 'tip'):
+        return True, '', []
+    if _accounts_cf_mirrored(getattr(ledger_row, 'notes', None)):
         return True, '', []
     st = f'office_staff_ledger_{et}'
     existing = (AccountTransaction.query

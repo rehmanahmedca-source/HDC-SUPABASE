@@ -255,7 +255,8 @@ def register(app):
                 flash('Unknown action — nothing was saved.', 'danger')
                 return redirect(url_for('hdc_money_center'))
             try:
-                entry, created = create_entry_from_form(request.form, actor=current_user)
+                entry, created = create_entry_from_form(request.form, actor=current_user,
+                                       attachment_file=request.files.get('attachment'))
                 db.session.commit()
             except ValueError as exc:
                 # Keep the submission so the re-rendered form is not empty.

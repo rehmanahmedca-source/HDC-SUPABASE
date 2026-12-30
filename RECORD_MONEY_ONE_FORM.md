@@ -123,6 +123,34 @@ rendered HTML with the real controller and comboboxes. The wider suite passed
 **1,100 tests**; a real Chromium desktop/mobile walkthrough also saved a two-item
 purchase and verified one ledger payment with the saved quantity/price details.
 
+## Settlement mirrors, stage, documents, party seed (2026-12-30)
+
+A requirements-and-data audit (`RECORD_MONEY_AUDIT.md`) found the form complete
+but production unused: zero register entries, an empty party directory, and
+spend that moved cash without settling the payee. The closes:
+
+* **Spend settles its payee.** A Spent entry to a known supplier records a
+  tagged (`CF_ENTRY_ID:<id>`) supplier-ledger credit; to a subcontractor, a
+  payment capped at the payable balance; to office staff, a salary payment;
+  any other project-linked spend becomes project cost (`Expense`). One cash
+  movement, mirrors in the same transaction (the Labour & Wages pattern), and
+  the Accounts post functions recognise the tag and never post the cash twice.
+  Material purchases stay cash-only for settlement (Purchase V2 owns stock and
+  cost); internal cash-only engine callers never settle.
+* **Stage picker.** The form now captures the project stage (project-dependent,
+  engine-validated) instead of always posting `stage_id = null`.
+* **Supporting document.** An optional PDF/image (≤ 8 MB) can be attached on
+  any of the three surfaces, stored in Supabase Storage, linked from the
+  register, and carried across amendments.
+* **Party directory seed.** `seed_cashflow_party_directory()` fills the empty
+  directory from workers/clients/suppliers/subcontractors/staff and existing
+  ledger party names; the form runs it once when the directory is empty
+  (`scripts/seed_cashflow_parties.py` does the same on demand).
+* **Guards:** future dates refused; `amount_minor` backfillable
+  (`scripts/backfill_amount_minor.py`); the Note field is visible again.
+
+Regression coverage: `tests/test_record_money_gaps.py` (15 tests).
+
 ## Tests
 
 * `tests/test_money_center.py` — rewritten around the new contract: the page

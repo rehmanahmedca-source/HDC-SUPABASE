@@ -20,16 +20,19 @@ DEFAULT_BUCKETS = {
     'drawings': 'hdc-stage-drawings',
     'tool_photos': 'hdc-tool-photos',
     'backups': 'hdc-backups',
+    'cashflow_docs': 'hdc-cashflow-docs',
 }
 _CONFIG_KEYS = {
     'drawings': 'SUPABASE_DRAWINGS_BUCKET',
     'tool_photos': 'SUPABASE_TOOL_PHOTOS_BUCKET',
     'backups': 'SUPABASE_BACKUPS_BUCKET',
+    'cashflow_docs': 'SUPABASE_CASHFLOW_DOCS_BUCKET',
 }
 _ENV_KEYS = {
     'drawings': ('SUPABASE_DRAWINGS_BUCKET', 'SUPABASE_STORAGE_BUCKET_DRAWINGS'),
     'tool_photos': ('SUPABASE_TOOL_PHOTOS_BUCKET', 'SUPABASE_STORAGE_BUCKET_TOOL_PHOTOS'),
     'backups': ('SUPABASE_BACKUPS_BUCKET', 'SUPABASE_STORAGE_BUCKET_BACKUPS'),
+    'cashflow_docs': ('SUPABASE_CASHFLOW_DOCS_BUCKET', 'SUPABASE_STORAGE_BUCKET_CASHFLOW_DOCS'),
 }
 
 

@@ -183,6 +183,8 @@
         var projectInput = byId('txnProjectInput');
         var projectReq = byId('txnProjectReq');
         var projectHint = byId('txnProjectHint');
+        var stageField = byId('txnStageField');
+        var stageSelect = byId('txnStage');
         var rulesHelp = byId('txnRulesHelp');
         var workerField = byId('txnWorkerField');
         var workerSelect = byId('txnWorker');
@@ -597,6 +599,8 @@
             if (currentDirection() === DIRECTION_TRANSFER || !currentDirection()) {
                 setFieldVisible('party', false);
                 setFieldVisible('project', false);
+                if (stageField) stageField.hidden = true;
+                if (stageSelect) stageSelect.disabled = true;
                 if (workerField) workerField.hidden = true;
                 if (workerSelect) workerSelect.disabled = true;
                 if (workerInput) { workerInput.disabled = true; workerInput.required = false; }
@@ -681,6 +685,7 @@
                 rulesHelp.hidden = false;
             }
             updateWorkerPanel();
+            filterStages();
         }
 
         function materialItemRows() {
@@ -813,6 +818,30 @@
             }
             setFieldError(form, 'subcategory_id', '');
             if (multiItems) setFieldError(form, 'subcategory_ids', '');
+        }
+
+        /* Stage belongs to the chosen project: only that project's stages
+           are offerable, and a stage of another project can never be sent
+           (the engine rejects it too).  Hidden until a project is picked. */
+        function filterStages() {
+            if (!stageSelect) return;
+            var projectId = projectSelect ? projectSelect.value : '';
+            var isTransfer = currentDirection() === DIRECTION_TRANSFER;
+            var visible = 0;
+            Array.prototype.forEach.call(stageSelect.options, function (option) {
+                if (!option.value) return;
+                var owns = !!projectId && option.getAttribute('data-project') === projectId;
+                option.hidden = !owns;
+                option.disabled = !owns;
+                if (owns) visible += 1;
+            });
+            var selected = stageSelect.options[stageSelect.selectedIndex];
+            if (selected && selected.value && (selected.hidden || selected.disabled)) {
+                stageSelect.value = '';
+            }
+            if (stageField) stageField.hidden = isTransfer || !visible;
+            stageSelect.disabled = isTransfer || !visible;
+            setFieldError(form, 'stage_id', '');
         }
 
         /* ── 3. account / party / project pickers ────────────────────────── */
@@ -1448,7 +1477,10 @@
         }
         if (projectSelect) {
             /* Changing the project on a receipt changes who is paying. */
-            projectSelect.addEventListener('change', syncOwnerFromProject);
+            projectSelect.addEventListener('change', function () {
+                syncOwnerFromProject();
+                filterStages();
+            });
         }
         if (workerSelect) {
             /* A different worker means a different payable — reprice the

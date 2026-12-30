@@ -115,7 +115,8 @@ def register(app):
                 if action == 'create_entry':
                     # Same engine, same validation as the New Transaction page;
                     # only the marshalling is shared (services.transaction_entry).
-                    entry, created = create_entry_from_form(request.form, actor=current_user)
+                    entry, created = create_entry_from_form(request.form, actor=current_user,
+                                       attachment_file=request.files.get('attachment'))
                     db.session.commit()
                     clear_entry_form()
                     if not created:
@@ -277,6 +278,23 @@ def register(app):
         fname = f"cashflow_register_{_pkt_today().isoformat()}.csv"
         return Response(buf.getvalue(), mimetype='text/csv',
                         headers={'Content-Disposition': f'attachment; filename={fname}'})
+
+    @app.route('/hdc/accounts/cashflow/register/entry/<int:entry_id>/attachment')
+    @login_required
+    def hdc_cashflow_entry_attachment(entry_id):
+        if _admin_only():
+            return redirect(url_for('hdc_dashboard'))
+        entry = CashFlowEntry.query.get_or_404(entry_id)
+        if not entry.attachment_uri:
+            flash('This entry has no attached document.', 'warning')
+            return redirect(url_for('hdc_cashflow_register'))
+        try:
+            from hdc.services import supabase_storage
+            return redirect(supabase_storage.signed_url_for_uri(entry.attachment_uri))
+        except Exception as ex:
+            current_app.logger.warning('Could not sign cash-flow attachment: %s', ex)
+            flash('Document is not available right now.', 'danger')
+            return redirect(url_for('hdc_cashflow_register'))
 
     @app.route('/hdc/accounts/cashflow/reconciliation', methods=['GET', 'POST'])
     @login_required

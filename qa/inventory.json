@@ -25,7 +25,7 @@
    "path": "hdc/css/money_center.css"
   },
   {
-   "bytes": 11548,
+   "bytes": 12095,
    "path": "hdc/css/new_transaction.css"
   },
   {
@@ -101,7 +101,7 @@
    "path": "hdc/js/pages/accounts_workspace.js"
   },
   {
-   "bytes": 65560,
+   "bytes": 78672,
    "path": "hdc/js/pages/new_transaction.js"
   },
   {
@@ -133,7 +133,7 @@
    "path": "hdc/js/pages/tool_txn.js"
   },
   {
-   "bytes": 28669,
+   "bytes": 25567,
    "path": "hdc/js/pages/user_access.js"
   },
   {
@@ -327,7 +327,6 @@
   "HDC_BACKUP_KEEP_RECENT",
   "HDC_BACKUP_KEEP_WEEKLY",
   "HDC_BACKUP_MAX_BYTES",
-  "HDC_BASELINE_COMMIT",
   "HDC_BOOTSTRAP_ADMIN_PASSWORD",
   "HDC_BOOTSTRAP_ADMIN_USERNAME",
   "HDC_COMPANY_ADDRESS",
@@ -338,8 +337,6 @@
   "HDC_COMPANY_PHONE_2",
   "HDC_COMPANY_TAGLINE",
   "HDC_DAY_CLOSE_DIFFERENCE_THRESHOLD",
-  "HDC_DB_PATH",
-  "HDC_DEFAULT_ADMIN_PASSWORD",
   "HDC_DEV_MODE",
   "HDC_ENV",
   "HDC_FRAME_ANCESTORS",
@@ -347,10 +344,14 @@
   "HDC_LOGIN_LOCKOUT_SECONDS",
   "HDC_LOGIN_MAX_ATTEMPTS",
   "HDC_LOGIN_WINDOW_SECONDS",
-  "HDC_PASSWORD_VAULT_KEY",
   "HDC_ROUTE_ACCESS_ENFORCE",
   "HDC_SECRET_KEY",
-  "HDC_VERSION"
+  "HDC_SUPABASE_AUTH_ENABLED",
+  "HDC_SUPABASE_MODE",
+  "HDC_SUPABASE_STORAGE_ENABLED",
+  "HDC_TEST_DATABASE_URL",
+  "HDC_VERSION",
+  "HDC_WRITE"
  ],
  "js": [
   {
@@ -406,7 +407,7 @@
    "path": "pages/accounts_workspace.js"
   },
   {
-   "lines": 1369,
+   "lines": 1610,
    "path": "pages/new_transaction.js"
   },
   {
@@ -438,7 +439,7 @@
    "path": "pages/tool_txn.js"
   },
   {
-   "lines": 555,
+   "lines": 479,
    "path": "pages/user_access.js"
   }
  ],
@@ -554,6 +555,11 @@
    "table": "hdc_party_category"
   },
   {
+   "class": "RuntimeFlag",
+   "module": "hdc.models.core",
+   "table": "hdc_runtime_flag"
+  },
+  {
    "class": "Loan",
    "module": "hdc.models.loans",
    "table": "hdc_loan"
@@ -577,6 +583,16 @@
    "class": "MaterialCategory",
    "module": "hdc.models.materials",
    "table": "hdc_material_category"
+  },
+  {
+   "class": "MaterialClassification",
+   "module": "hdc.models.materials",
+   "table": "hdc_material_classification"
+  },
+  {
+   "class": "MaterialSubcategory",
+   "module": "hdc.models.materials",
+   "table": "hdc_material_subcategory"
   },
   {
    "class": "MaterialUsage",
@@ -1372,6 +1388,16 @@
   {
    "access": "read",
    "declared": false,
+   "endpoint": "hdc_cashflow_entry_attachment",
+   "methods": [
+    "GET"
+   ],
+   "mutating": false,
+   "path": "/hdc/accounts/cashflow/register/entry/<int:entry_id>/attachment"
+  },
+  {
+   "access": "read",
+   "declared": false,
    "endpoint": "hdc_cashflow_register_export",
    "methods": [
     "GET"
@@ -2004,6 +2030,16 @@
   {
    "access": "read",
    "declared": false,
+   "endpoint": "hdc_api_public_project",
+   "methods": [
+    "GET"
+   ],
+   "mutating": false,
+   "path": "/hdc/api/public/project/<string:share_token>"
+  },
+  {
+   "access": "read",
+   "declared": false,
    "endpoint": "hdc_api_row_actors",
    "methods": [
     "GET"
@@ -2566,6 +2602,26 @@
   {
    "access": "read",
    "declared": false,
+   "endpoint": "hdc_party_ledger_export_xlsx",
+   "methods": [
+    "GET"
+   ],
+   "mutating": false,
+   "path": "/hdc/parties/<int:party_id>/export.xlsx"
+  },
+  {
+   "access": "read",
+   "declared": false,
+   "endpoint": "hdc_party_ledger_print",
+   "methods": [
+    "GET"
+   ],
+   "mutating": false,
+   "path": "/hdc/parties/<int:party_id>/print"
+  },
+  {
+   "access": "read",
+   "declared": false,
    "endpoint": "hdc_payroll",
    "methods": [
     "GET"
@@ -2809,6 +2865,16 @@
    "path": "/hdc/projects/<int:pid>/owner_payment/<int:oid>/restore"
   },
   {
+   "access": "read",
+   "declared": false,
+   "endpoint": "hdc_project_portal_update",
+   "methods": [
+    "POST"
+   ],
+   "mutating": true,
+   "path": "/hdc/projects/<int:pid>/portal"
+  },
+  {
    "access": "write",
    "declared": true,
    "endpoint": "hdc_add_stage",
@@ -2822,6 +2888,16 @@
   {
    "access": "write",
    "declared": true,
+   "endpoint": "hdc_project_set_status",
+   "methods": [
+    "POST"
+   ],
+   "mutating": true,
+   "path": "/hdc/projects/<int:pid>/status"
+  },
+  {
+   "access": "write",
+   "declared": true,
    "endpoint": "hdc_add_project",
    "methods": [
     "GET",
@@ -2829,6 +2905,26 @@
    ],
    "mutating": true,
    "path": "/hdc/projects/add"
+  },
+  {
+   "access": "read",
+   "declared": false,
+   "endpoint": "hdc_projects_export_xlsx",
+   "methods": [
+    "GET"
+   ],
+   "mutating": false,
+   "path": "/hdc/projects/export.xlsx"
+  },
+  {
+   "access": "read",
+   "declared": false,
+   "endpoint": "hdc_projects_print",
+   "methods": [
+    "GET"
+   ],
+   "mutating": false,
+   "path": "/hdc/projects/print"
   },
   {
    "access": "read",
@@ -2880,6 +2976,56 @@
    ],
    "mutating": true,
    "path": "/hdc/purchase-v2/categories/assign"
+  },
+  {
+   "access": "read",
+   "declared": false,
+   "endpoint": "hdc_material_hierarchy",
+   "methods": [
+    "GET"
+   ],
+   "mutating": false,
+   "path": "/hdc/purchase-v2/categories/hierarchy"
+  },
+  {
+   "access": "write",
+   "declared": true,
+   "endpoint": "hdc_material_hierarchy_assign",
+   "methods": [
+    "POST"
+   ],
+   "mutating": true,
+   "path": "/hdc/purchase-v2/categories/hierarchy/assign/<kind>/<int:material_id>"
+  },
+  {
+   "access": "write",
+   "declared": true,
+   "endpoint": "hdc_material_subcategory_create",
+   "methods": [
+    "POST"
+   ],
+   "mutating": true,
+   "path": "/hdc/purchase-v2/categories/hierarchy/subcategories"
+  },
+  {
+   "access": "write",
+   "declared": true,
+   "endpoint": "hdc_material_subcategory_delete",
+   "methods": [
+    "POST"
+   ],
+   "mutating": true,
+   "path": "/hdc/purchase-v2/categories/hierarchy/subcategories/<int:subcategory_id>/delete"
+  },
+  {
+   "access": "write",
+   "declared": true,
+   "endpoint": "hdc_material_subcategory_rename",
+   "methods": [
+    "POST"
+   ],
+   "mutating": true,
+   "path": "/hdc/purchase-v2/categories/hierarchy/subcategories/<int:subcategory_id>/rename"
   },
   {
    "access": "write",
@@ -3086,6 +3232,16 @@
    "path": "/hdc/purchase-v2/suppliers/<int:supplier_id>/edit"
   },
   {
+   "access": "read",
+   "declared": false,
+   "endpoint": "hdc_purchase_v2_supplier_export_xlsx",
+   "methods": [
+    "GET"
+   ],
+   "mutating": false,
+   "path": "/hdc/purchase-v2/suppliers/<int:supplier_id>/export.xlsx"
+  },
+  {
    "access": "write",
    "declared": true,
    "endpoint": "hdc_purchase_v2_supplier_payment",
@@ -3094,6 +3250,16 @@
    ],
    "mutating": true,
    "path": "/hdc/purchase-v2/suppliers/<int:supplier_id>/payment"
+  },
+  {
+   "access": "read",
+   "declared": false,
+   "endpoint": "hdc_purchase_v2_supplier_print",
+   "methods": [
+    "GET"
+   ],
+   "mutating": false,
+   "path": "/hdc/purchase-v2/suppliers/<int:supplier_id>/print"
   },
   {
    "access": "write",
@@ -3349,6 +3515,26 @@
    ],
    "mutating": false,
    "path": "/hdc/stage/<int:sid>/ledger"
+  },
+  {
+   "access": "read",
+   "declared": false,
+   "endpoint": "hdc_stage_ledger_export_xlsx",
+   "methods": [
+    "GET"
+   ],
+   "mutating": false,
+   "path": "/hdc/stage/<int:sid>/ledger/export.xlsx"
+  },
+  {
+   "access": "read",
+   "declared": false,
+   "endpoint": "hdc_stage_ledger_print",
+   "methods": [
+    "GET"
+   ],
+   "mutating": false,
+   "path": "/hdc/stage/<int:sid>/ledger/print"
   },
   {
    "access": "write",
@@ -3610,6 +3796,46 @@
    ],
    "mutating": true,
    "path": "/hdc/subcontractors"
+  },
+  {
+   "access": "write",
+   "declared": true,
+   "endpoint": "hdc_subcontractor_edit",
+   "methods": [
+    "POST"
+   ],
+   "mutating": true,
+   "path": "/hdc/subcontractors/<int:sid>/edit"
+  },
+  {
+   "access": "read",
+   "declared": false,
+   "endpoint": "hdc_subcontractor_ledger_export_xlsx",
+   "methods": [
+    "GET"
+   ],
+   "mutating": false,
+   "path": "/hdc/subcontractors/<int:sid>/ledger/export.xlsx"
+  },
+  {
+   "access": "read",
+   "declared": false,
+   "endpoint": "hdc_subcontractor_ledger_print",
+   "methods": [
+    "GET"
+   ],
+   "mutating": false,
+   "path": "/hdc/subcontractors/<int:sid>/ledger/print"
+  },
+  {
+   "access": "write",
+   "declared": true,
+   "endpoint": "hdc_subcontractor_toggle",
+   "methods": [
+    "POST"
+   ],
+   "mutating": true,
+   "path": "/hdc/subcontractors/<int:sid>/toggle"
   },
   {
    "access": "write",
@@ -4178,16 +4404,6 @@
    "path": "/hdc/users"
   },
   {
-   "access": "admin",
-   "declared": true,
-   "endpoint": "hdc_user_password_reveal",
-   "methods": [
-    "POST"
-   ],
-   "mutating": true,
-   "path": "/hdc/users/<int:user_id>/password"
-  },
-  {
    "access": "read",
    "declared": false,
    "endpoint": "hdc_user_access_data",
@@ -4269,6 +4485,26 @@
    ],
    "mutating": true,
    "path": "/hdc/workers/<int:wid>/ledger/<int:lid>/void"
+  },
+  {
+   "access": "read",
+   "declared": false,
+   "endpoint": "hdc_worker_ledger_export_xlsx",
+   "methods": [
+    "GET"
+   ],
+   "mutating": false,
+   "path": "/hdc/workers/<int:wid>/ledger/export.xlsx"
+  },
+  {
+   "access": "read",
+   "declared": false,
+   "endpoint": "hdc_worker_ledger_print",
+   "methods": [
+    "GET"
+   ],
+   "mutating": false,
+   "path": "/hdc/workers/<int:wid>/ledger/print"
   },
   {
    "access": "write",
@@ -4375,8 +4611,8 @@
  ],
  "templates": [
   {
-   "bytes": 20004,
-   "lines": 302,
+   "bytes": 25625,
+   "lines": 375,
    "name": "hdc/accounts/_new_transaction_form.html"
   },
   {
@@ -4440,8 +4676,8 @@
    "name": "hdc/accounts/cashflow_reconciliation.html"
   },
   {
-   "bytes": 20097,
-   "lines": 322,
+   "bytes": 20415,
+   "lines": 323,
    "name": "hdc/accounts/cashflow_register.html"
   },
   {
@@ -4515,8 +4751,8 @@
    "name": "hdc/dashboard/dashboard.html"
   },
   {
-   "bytes": 5508,
-   "lines": 133,
+   "bytes": 6016,
+   "lines": 139,
    "name": "hdc/dashboard/kpi_detail.html"
   },
   {
@@ -4650,9 +4886,14 @@
    "name": "hdc/parties/parties_directory.html"
   },
   {
-   "bytes": 21612,
-   "lines": 359,
+   "bytes": 22017,
+   "lines": 365,
    "name": "hdc/parties/party_ledger.html"
+  },
+  {
+   "bytes": 1683,
+   "lines": 43,
+   "name": "hdc/parties/party_ledger_print.html"
   },
   {
    "bytes": 1941,
@@ -4695,13 +4936,13 @@
    "name": "hdc/projects/edit_project.html"
   },
   {
-   "bytes": 21778,
-   "lines": 434,
+   "bytes": 28161,
+   "lines": 468,
    "name": "hdc/projects/project_costs.html"
   },
   {
-   "bytes": 63750,
-   "lines": 974,
+   "bytes": 72765,
+   "lines": 1106,
    "name": "hdc/projects/project_detail.html"
   },
   {
@@ -4710,9 +4951,14 @@
    "name": "hdc/projects/project_report_print.html"
   },
   {
-   "bytes": 4519,
-   "lines": 65,
+   "bytes": 9435,
+   "lines": 157,
    "name": "hdc/projects/projects.html"
+  },
+  {
+   "bytes": 1859,
+   "lines": 50,
+   "name": "hdc/projects/projects_print.html"
   },
   {
    "bytes": 11817,
@@ -4720,9 +4966,14 @@
    "name": "hdc/projects/stage_form.html"
   },
   {
-   "bytes": 9369,
-   "lines": 200,
+   "bytes": 9828,
+   "lines": 208,
    "name": "hdc/projects/stage_ledger.html"
+  },
+  {
+   "bytes": 1631,
+   "lines": 42,
+   "name": "hdc/projects/stage_ledger_print.html"
   },
   {
    "bytes": 5268,
@@ -4730,9 +4981,14 @@
    "name": "hdc/projects/stage_library.html"
   },
   {
-   "bytes": 2677,
-   "lines": 63,
+   "bytes": 4674,
+   "lines": 90,
    "name": "hdc/projects/stage_overview.html"
+  },
+  {
+   "bytes": 6441,
+   "lines": 54,
+   "name": "hdc/purchase/material_hierarchy.html"
   },
   {
    "bytes": 13364,
@@ -4740,13 +4996,13 @@
    "name": "hdc/purchase/purchase_v2.html"
   },
   {
-   "bytes": 15095,
-   "lines": 262,
+   "bytes": 15253,
+   "lines": 263,
    "name": "hdc/purchase/purchase_v2_categories.html"
   },
   {
-   "bytes": 58268,
-   "lines": 1026,
+   "bytes": 64643,
+   "lines": 1134,
    "name": "hdc/purchase/purchase_v2_delivered.html"
   },
   {
@@ -4760,8 +5016,8 @@
    "name": "hdc/purchase/purchase_v2_items.html"
   },
   {
-   "bytes": 12566,
-   "lines": 225,
+   "bytes": 13309,
+   "lines": 231,
    "name": "hdc/purchase/purchase_v2_materials.html"
   },
   {
@@ -4775,8 +5031,8 @@
    "name": "hdc/purchase/purchase_v2_stock.html"
   },
   {
-   "bytes": 28934,
-   "lines": 542,
+   "bytes": 29427,
+   "lines": 550,
    "name": "hdc/purchase/purchase_v2_supplier_detail.html"
   },
   {
@@ -4790,9 +5046,14 @@
    "name": "hdc/purchase/purchase_v2_suppliers_by_site.html"
   },
   {
-   "bytes": 31116,
-   "lines": 546,
+   "bytes": 37479,
+   "lines": 667,
    "name": "hdc/purchase/purchase_v2_usage.html"
+  },
+  {
+   "bytes": 1695,
+   "lines": 43,
+   "name": "hdc/purchase/supplier_ledger_print.html"
   },
   {
    "bytes": 14814,
@@ -4810,8 +5071,8 @@
    "name": "hdc/reports/reports_glance.html"
   },
   {
-   "bytes": 12585,
-   "lines": 227,
+   "bytes": 12526,
+   "lines": 223,
    "name": "hdc/settings/settings.html"
   },
   {
@@ -4820,13 +5081,18 @@
    "name": "hdc/shared/_combo_field.html"
   },
   {
+   "bytes": 1550,
+   "lines": 23,
+   "name": "hdc/shared/_cost_print_styles.html"
+  },
+  {
    "bytes": 2367,
    "lines": 49,
    "name": "hdc/shared/_page_head.html"
   },
   {
-   "bytes": 4185,
-   "lines": 70,
+   "bytes": 5159,
+   "lines": 84,
    "name": "hdc/shared/_pagination.html"
   },
   {
@@ -4845,8 +5111,8 @@
    "name": "hdc/shared/_ui.html"
   },
   {
-   "bytes": 22403,
-   "lines": 398,
+   "bytes": 22590,
+   "lines": 401,
    "name": "hdc/shared/base.html"
   },
   {
@@ -4900,9 +5166,14 @@
    "name": "hdc/subcontractors/subcontractor_attendance.html"
   },
   {
-   "bytes": 12874,
-   "lines": 245,
+   "bytes": 13331,
+   "lines": 253,
    "name": "hdc/subcontractors/subcontractor_ledger.html"
+  },
+  {
+   "bytes": 1497,
+   "lines": 41,
+   "name": "hdc/subcontractors/subcontractor_ledger_print.html"
   },
   {
    "bytes": 11923,
@@ -4915,8 +5186,8 @@
    "name": "hdc/subcontractors/subcontractor_worker_ledger.html"
   },
   {
-   "bytes": 8252,
-   "lines": 152,
+   "bytes": 12173,
+   "lines": 213,
    "name": "hdc/subcontractors/subcontractors.html"
   },
   {
@@ -4970,8 +5241,8 @@
    "name": "hdc/tool_rental/_tools_nav.html"
   },
   {
-   "bytes": 27639,
-   "lines": 471,
+   "bytes": 27686,
+   "lines": 472,
    "name": "hdc/tool_rental/tool_audit.html"
   },
   {
@@ -4980,18 +5251,18 @@
    "name": "hdc/tool_rental/tool_audit_sheet.html"
   },
   {
-   "bytes": 8926,
-   "lines": 172,
+   "bytes": 9820,
+   "lines": 182,
    "name": "hdc/tool_rental/tool_dashboard.html"
   },
   {
-   "bytes": 9950,
-   "lines": 169,
+   "bytes": 10063,
+   "lines": 170,
    "name": "hdc/tool_rental/tool_glance.html"
   },
   {
-   "bytes": 41219,
-   "lines": 528,
+   "bytes": 41282,
+   "lines": 530,
    "name": "hdc/tool_rental/tool_inventory.html"
   },
   {
@@ -5000,7 +5271,7 @@
    "name": "hdc/tool_rental/tool_new_rental.html"
   },
   {
-   "bytes": 21374,
+   "bytes": 21554,
    "lines": 338,
    "name": "hdc/tool_rental/tool_position.html"
   },
@@ -5015,8 +5286,8 @@
    "name": "hdc/tool_rental/tool_rental_detail.html"
   },
   {
-   "bytes": 31225,
-   "lines": 405,
+   "bytes": 31924,
+   "lines": 413,
    "name": "hdc/tool_rental/tool_reports.html"
   },
   {
@@ -5030,8 +5301,8 @@
    "name": "hdc/tool_rental/tool_serials_create.html"
   },
   {
-   "bytes": 14281,
-   "lines": 209,
+   "bytes": 14324,
+   "lines": 210,
    "name": "hdc/tool_rental/tool_tracking.html"
   },
   {
@@ -5055,8 +5326,8 @@
    "name": "hdc/users/event_recorder.html"
   },
   {
-   "bytes": 19820,
-   "lines": 210,
+   "bytes": 19559,
+   "lines": 228,
    "name": "hdc/users/users.html"
   },
   {
@@ -5075,14 +5346,19 @@
    "name": "hdc/workers/worker_advance.html"
   },
   {
-   "bytes": 18560,
-   "lines": 298,
+   "bytes": 18999,
+   "lines": 306,
    "name": "hdc/workers/worker_ledger.html"
   },
   {
    "bytes": 8043,
    "lines": 147,
    "name": "hdc/workers/worker_ledger_entry_edit.html"
+  },
+  {
+   "bytes": 1497,
+   "lines": 41,
+   "name": "hdc/workers/worker_ledger_print.html"
   },
   {
    "bytes": 7153,
@@ -5100,23 +5376,23 @@
    "name": "hdc/workers/worker_statement.html"
   },
   {
-   "bytes": 20177,
-   "lines": 406,
+   "bytes": 21521,
+   "lines": 425,
    "name": "hdc/workers/workers.html"
   }
  ],
  "totals": {
-  "asset_bytes": 2626577,
+  "asset_bytes": 2637134,
   "assets": 80,
-  "declared_routes": 204,
-  "env_vars": 29,
+  "declared_routes": 210,
+  "env_vars": 30,
   "js_files": 22,
-  "models": 92,
-  "mutating_routes": 200,
+  "models": 95,
+  "mutating_routes": 207,
   "oversized_functions": 27,
-  "routes": 339,
-  "template_lines": 36846,
-  "templates": 146,
-  "write_routes": 194
+  "routes": 361,
+  "template_lines": 37956,
+  "templates": 154,
+  "write_routes": 201
  }
 }
