@@ -9,6 +9,8 @@ from hdc.services.audit import log_action
 from hdc.services.purchase import (
     _purchase_v2_available_in_scope_qty,
     _purchase_v2_delivered_qty,
+    lock_material_for_stock,
+    validate_material_global_stock,
 )
 from hdc.services.record_permissions import integrity_message, integrity_query
 from hdc.utils.dates import _pkt_now_naive, _pkt_today
@@ -168,7 +170,13 @@ def record_usages_batch(form, current_user):
         return False
 
     multi = len(rows) > 1
+    # Serialize concurrent stock writers per material (id order = lock
+    # order), then validate under the lock so two simultaneous postings
+    # cannot both pass the availability checks and overdraw a material.
+    for _mid in sorted({int(r[1]) for r in rows if r[1].strip().isdigit()}):
+        lock_material_for_stock(_mid)
     pending_by_scope = defaultdict(float)
+    pending_by_material = defaultdict(float)
     validated = []
 
     for idx, (po_s, mat_s, proj_s, stg_s, qty_s, dt_s, notes_s) in enumerate(rows):
@@ -229,6 +237,20 @@ def record_usages_batch(form, current_user):
             )
             return False
 
+        # Global backstop: total used (all scopes, incl. legacy rows the
+        # scope map cannot see) must stay within total delivered.
+        try:
+            validate_material_global_stock(material.id, qty, pending=pending_by_material[material.id])
+        except ValueError as exc:
+            flash(
+                integrity_message(
+                    'Usage exceeds total delivered stock for this material.',
+                    f'{exc}{suffix}' if multi else str(exc),
+                ),
+                'danger',
+            )
+            return False
+        pending_by_material[material.id] += qty
         pending_by_scope[scope_key] += qty
         validated.append((
             purchase, material, project, stage, qty,
