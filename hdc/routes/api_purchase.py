@@ -23,7 +23,7 @@ from hdc.services.material_categories import (
     _material_category_for_write,
 )
 from hdc.services.record_permissions import integrity_message, integrity_query
-from hdc.services.purchase import material_v2_qty_maps, purchase_v2_delivered_map, supplier_balance_map, validate_material_unit_change, validate_delivery_reduction, lock_material_for_stock, validate_material_global_stock, _MATERIAL_V2_UNITS, _ensure_material_v2, _ensure_supplier_quick, _material_v2_available, _material_v2_scope_stock_rows, _purchase_v2_available_in_scope_qty, _purchase_v2_delivered_qty, _purchase_v2_delivered_to_scope_qty, _purchase_v2_scope_remaining_map, _purchase_v2_used_in_scope_qty, _supplier_balance, _sync_purchase_v2_ledger
+from hdc.services.purchase import material_v2_qty_maps, purchase_v2_delivered_map, supplier_balance_map, validate_material_unit_change, validate_delivery_reduction, lock_material_for_stock, validate_material_global_stock, _MATERIAL_V2_UNITS, _ensure_material_v2, _ensure_supplier_quick, _material_v2_available, _material_v2_scope_stock_rows, _purchase_v2_available_in_scope_qty, _purchase_v2_delivered_qty, _purchase_v2_delivered_to_scope_qty, _purchase_v2_scope_remaining_map, _purchase_v2_used_in_scope_qty, _supplier_balance, _sync_purchase_v2_ledger, sync_usage_costs_for_purchase
 from hdc.utils.dates import _pkt_now_naive
 from hdc.utils.format import _flt, _payload_int
 from hdc.utils.normalize import _normalize_name_ci
@@ -390,15 +390,23 @@ def register(app):
                     return jsonify(ok=False, message=(msg_txn or 'Unable to post paid purchase in unified accounts.')), 400
             elif old_payment_status == 'paid':
                 _accounts_set_void_by_source('purchase_v2_paid', row.id, True)
+            # A price change must match across all related rows: re-price
+            # every live usage booked against this PO at the new rate in
+            # the same transaction (see sync_usage_costs_for_purchase).
+            _synced_count, _synced_delta = sync_usage_costs_for_purchase(row)
+            _sync_note = (f'; price update synced {_synced_count} usage cost(s) ({_synced_delta:+,.2f} PKR)'
+                          if _synced_count else '')
             log_action(
                 current_user,
                 'update',
-                f'{current_user.username.title()} updated purchase #{row.id}: {supplier.name}, {material.name}, {quantity:.2f} x {unit_price:.2f} ({payment_status})',
+                f'{current_user.username.title()} updated purchase #{row.id}: {supplier.name}, {material.name}, {quantity:.2f} x {unit_price:.2f} ({payment_status}){_sync_note}',
                 'purchase_v2',
                 row.id
             )
             db.session.commit()
-            return jsonify(ok=True, id=row.id, total_amount=float(row.total_amount or 0.0))
+            return jsonify(ok=True, id=row.id, total_amount=float(row.total_amount or 0.0),
+                           usage_costs_updated=int(_synced_count),
+                           usage_cost_delta=float(round(_synced_delta or 0.0, 2)))
         delivered = _purchase_v2_delivered_qty(row.id, integrity=True)
         if delivered > 0:
             return jsonify(ok=False, message=integrity_message('Cannot delete purchase: deliveries already exist.', f'Cannot delete purchase #{row.id}; delivery exists ({delivered:.2f}).')), 400

@@ -37,7 +37,7 @@ from hdc.services.material_categories import (
     purchase_resolved_category_name,
 )
 from hdc.services.record_permissions import integrity_message, integrity_query
-from hdc.services.purchase import validate_material_unit_change, REGISTER_SORT_MODES, validate_delivery_reduction, lock_material_for_stock, validate_material_global_stock, _MATERIAL_V2_UNITS, _ensure_material_v2, _ensure_supplier_quick, _material_v2_available, _material_v2_delivered, _material_v2_used, material_v2_qty_maps, _material_v2_weighted_cost, _purchase_v2_available_in_scope_qty, _purchase_v2_delivered_qty, _purchase_v2_integrity_report, _purchase_v2_pending_rows, _repair_supplier_purchase_v2_ledger, _site_supplier_supplied_rows, _supplier_category_ids, _supplier_category_ids_map, _supplier_category_supplied_rows, _supplier_site_ids, _supplier_site_ids_map, _supplier_site_supplied_rows, _supplier_supplied_profile, _sync_purchase_category, _sync_purchase_v2_ledger, _sync_supplier_po_payment_status, _transfer_v2_material_between_scopes
+from hdc.services.purchase import validate_material_unit_change, REGISTER_SORT_MODES, validate_delivery_reduction, lock_material_for_stock, validate_material_global_stock, _MATERIAL_V2_UNITS, _ensure_material_v2, _ensure_supplier_quick, _material_v2_available, _material_v2_delivered, _material_v2_used, material_v2_qty_maps, _material_v2_weighted_cost, _purchase_v2_available_in_scope_qty, _purchase_v2_delivered_qty, _purchase_v2_integrity_report, _purchase_v2_pending_rows, _repair_supplier_purchase_v2_ledger, _site_supplier_supplied_rows, _supplier_category_ids, _supplier_category_ids_map, _supplier_category_supplied_rows, _supplier_site_ids, _supplier_site_ids_map, _supplier_site_supplied_rows, _supplier_supplied_profile, _sync_purchase_category, _sync_purchase_v2_ledger, _sync_supplier_po_payment_status, _transfer_v2_material_between_scopes, sync_usage_costs_for_purchase
 from hdc.services.timekeeping import _has_recent_duplicate
 from hdc.utils.dates import _pkt_now_naive, _pkt_today
 from hdc.utils.format import _flt, _parse_date
@@ -576,15 +576,22 @@ def register(app):
                 return redirect(url_for('hdc_purchase_v2_purchases'))
         elif old_payment_status == 'paid':
             _accounts_set_void_by_source('purchase_v2_paid', row.id, True)
+        # A price change must match across all related rows: re-price every
+        # live usage booked against this PO at the new rate in the same
+        # transaction, so usage totals, project/stage costs and reports
+        # agree with the purchase total everywhere.
+        _synced_count, _synced_delta = sync_usage_costs_for_purchase(row)
+        _sync_note = (f'; price update synced {_synced_count} usage cost(s) ({_synced_delta:+,.2f} PKR)'
+                      if _synced_count else '')
         log_action(
             current_user,
             'update',
-            f'{current_user.username.title()} updated purchase #{row.id}',
+            f'{current_user.username.title()} updated purchase #{row.id}{_sync_note}',
             'purchase_v2',
             row.id
         )
         db.session.commit()
-        flash(f'Purchase #{row.id} updated.', 'success')
+        flash(f'Purchase #{row.id} updated.' + (f' {_synced_count} usage cost(s) updated to the new rate.' if _synced_count else ''), 'success')
         return redirect(url_for('hdc_purchase_v2_purchases'))
 
 

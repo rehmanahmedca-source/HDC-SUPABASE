@@ -622,6 +622,42 @@ def lock_material_for_stock(material_id):
      .first())
 
 
+def sync_usage_costs_for_purchase(purchase):
+    """Re-price every live usage booked against a PO at the PO's current rate.
+
+    Usage rows store their cost at booking time (rate x quantity). When the
+    PO's unit price is later edited, those stored costs go stale and every
+    page/report that sums usage cost (Material Usage, Project Costs, stage
+    costs, profitability) disagrees with the purchase total. Call this from
+    every PO-edit path, inside the same transaction, right after the new
+    rate is saved, so a price change matches across all related rows and
+    sections at once. Void usages are left untouched (history), and usages
+    booked without this PO are not related rows.
+
+    Returns (updated_count, total_cost_delta).
+    """
+    if not purchase or not getattr(purchase, 'id', None):
+        return 0, 0.0
+    # Serialize with usage creation/edit (which lock the material) so a
+    # usage booked concurrently cannot snapshot the pre-edit rate.
+    lock_material_for_stock(purchase.material_id)
+    rate = float(purchase.unit_price or 0.0)
+    rows = (db.session.query(UsageLogV2)
+            .filter(UsageLogV2.purchase_id == purchase.id,
+                    UsageLogV2.is_void == False)  # noqa: E712
+            .all())
+    updated = 0
+    delta = 0.0
+    for row in rows:
+        new_cost = float(rate * float(row.quantity or 0.0))
+        old_cost = float(row.cost or 0.0)
+        if abs(new_cost - old_cost) > 1e-9:
+            row.cost = new_cost
+            updated += 1
+            delta += new_cost - old_cost
+    return updated, delta
+
+
 def material_global_available(material_id, *, exclude_usage_id=None):
     """Sent minus used for one material across ALL scopes (may be negative).
 
