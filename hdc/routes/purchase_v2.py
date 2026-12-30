@@ -1212,6 +1212,13 @@ def register(app):
                 Delivery.id == edit_delivery_id,
                 Delivery.is_void == False
             ).first()
+            # Stock-Shift legs move in pairs; editing one side alone would
+            # unbalance the pair, so they never open the edit form.
+            if prefill_edit_row is not None and (
+                    (prefill_edit_row.delivery_person or '') == 'Stock Transfer'
+                    or (prefill_edit_row.notes or '').startswith('Transfer ')):
+                flash('Transfer entries are created by Stock Shift and cannot be edited here.', 'warning')
+                prefill_edit_row = None
         total_qty = float(sum(float(r.quantity or 0.0) for r in rows))
         delivery_total_count = int(db.session.query(func.count(Delivery.id))
                                    .filter(Delivery.is_void == False).scalar() or 0)
@@ -1235,6 +1242,36 @@ def register(app):
         pending_total_value = float(sum(float(pr['pending_value'] or 0.0) for pr in pending_rows))
         all_materials = MaterialV2.query.filter_by(is_void=False).order_by(MaterialV2.name.asc()).all()
         material_ids_with_stock = {int(pr['material_id']) for pr in purchase_rows}
+        if prefill_edit_row is not None and prefill_edit_row.purchase_id:
+            # The create form lists only POs with stock still pending. When
+            # editing, the row's own PO (and material) must be listed too,
+            # with remaining quantity excluding the row being edited, so the
+            # prefilled form validates against the right ceiling.
+            _prefill_po_id = int(prefill_edit_row.purchase_id)
+            _entry = next((pr for pr in purchase_rows if pr['id'] == _prefill_po_id), None)
+            if _entry is None:
+                _po = PurchaseV2.query.get(_prefill_po_id)
+                if _po is not None:
+                    _delivered_excl = _purchase_v2_delivered_qty(
+                        _po.id, exclude_delivery_id=prefill_edit_row.id, integrity=True)
+                    purchase_rows.append({
+                        'id': _po.id,
+                        'supplier_name': _po.supplier.name if _po.supplier else '',
+                        'material_name': _po.material.name if _po.material else '',
+                        'material_id': _po.material_id,
+                        'unit': _po.material.unit if _po.material else '',
+                        'total_qty': float(_po.quantity or 0.0),
+                        'delivered_qty': _delivered_excl,
+                        'remaining_qty': max(0.0, float(_po.quantity or 0.0) - _delivered_excl),
+                    })
+                    _entry = purchase_rows[-1]
+            if _entry is not None:
+                _delivered_excl = _purchase_v2_delivered_qty(
+                    _prefill_po_id, exclude_delivery_id=prefill_edit_row.id, integrity=True)
+                _entry['remaining_qty'] = max(
+                    0.0, float(_entry['total_qty'] or 0.0) - _delivered_excl)
+            if prefill_edit_row.material_id:
+                material_ids_with_stock.add(int(prefill_edit_row.material_id))
         return render_template('purchase/purchase_v2_delivered.html',
             rows=rows,
             total_qty=total_qty,
@@ -1559,39 +1596,112 @@ def register(app):
     @login_required
     @_money_write_required()
     def hdc_purchase_v2_delivery_edit(delivery_id):
+        # The Edit button opens the exact Record Delivery form prefilled
+        # (see ?edit_delivery_id= on the register page), so this handler
+        # accepts the create form's fields (purchase order, project, stage,
+        # quantity, date, person, notes). The legacy mini-form fields
+        # (quantity/date/person/notes only) are still accepted.
         row = Delivery.query.get_or_404(delivery_id)
+        list_url = url_for('hdc_purchase_v2_delivered')
         if row.is_void:
             flash('Cannot edit a voided delivery.', 'danger')
-            return redirect(url_for('hdc_purchase_v2_delivered'))
+            return redirect(list_url)
+        if (row.delivery_person or '') == 'Stock Transfer' or (row.notes or '').startswith('Transfer '):
+            flash('Transfer entries are created by Stock Shift and cannot be edited here.', 'danger')
+            return redirect(list_url)
         _date_raw = (request.form.get('date') or '').strip()
         try:
             _date = datetime.strptime(_date_raw, '%Y-%m-%d').date() if _date_raw else (row.date or _pkt_today())
         except ValueError:
             _date = row.date or _pkt_today()
-        qty = max(0.0, _flt(request.form.get('quantity'), row.quantity))
-        if qty <= 0:
-            flash('Quantity must be > 0.', 'danger')
-            return redirect(url_for('hdc_purchase_v2_delivered'))
-        purchase = PurchaseV2.query.get(row.purchase_id)
-        if purchase:
+        _person = (request.form.get('delivery_person') or row.delivery_person or '').strip()
+        _notes = (request.form.get('notes') or '').strip() or None
+        _full_form = ('project_id' in request.form or 'item_purchase_id[]' in request.form
+                      or 'purchase_id' in request.form)
+        # A failed full-form edit returns to the prefilled form with the
+        # verdict, so nothing the operator typed is lost.
+        fail_url = (url_for('hdc_purchase_v2_delivered', edit_delivery_id=delivery_id)
+                    if _full_form else list_url)
+
+        def _first_field(list_name, scalar_name):
+            for candidate in request.form.getlist(list_name) + [request.form.get(scalar_name) or '']:
+                if (candidate or '').strip():
+                    return candidate.strip()
+            return ''
+
+        if _full_form:
+            try:
+                _purchase_id = int(_first_field('item_purchase_id[]', 'purchase_id'))
+            except (TypeError, ValueError):
+                _purchase_id = None
+            purchase = PurchaseV2.query.get(_purchase_id) if _purchase_id else None
+            if (not purchase) or purchase.is_void:
+                flash('Valid purchase order is required.', 'danger')
+                return redirect(fail_url)
+            project_id = request.form.get('project_id', type=int)
+            project = Project.query.get(project_id) if project_id else None
+            if not project:
+                flash('Valid project is required.', 'danger')
+                return redirect(fail_url)
+            stage_id = request.form.get('stage_id', type=int) or None
+            stage = Stage.query.get(stage_id) if stage_id else None
+            if stage_id and ((not stage) or int(stage.project_id or 0) != int(project.id)):
+                flash('Selected stage does not belong to selected project.', 'danger')
+                return redirect(fail_url)
+            qty = max(0.0, _flt(_first_field('item_quantity[]', 'quantity'), 0.0))
+            if qty <= 0:
+                flash('Quantity must be > 0.', 'danger')
+                return redirect(fail_url)
+            for _mid in sorted({int(m) for m in (row.material_id, purchase.material_id) if m}):
+                lock_material_for_stock(_mid)
             other_delivered = _purchase_v2_delivered_qty(purchase.id, exclude_delivery_id=row.id, integrity=True)
             remaining = max(0.0, float(purchase.quantity or 0.0) - other_delivered)
             if qty > remaining + 1e-9:
                 flash(integrity_message('Quantity exceeds the remaining purchase stock.', f'Quantity exceeds remaining purchase qty ({remaining:,.2f}).'), 'danger')
-                return redirect(url_for('hdc_purchase_v2_delivered'))
-        try:
-            validate_delivery_reduction(row, qty)
-        except ValueError as exc:
-            flash(str(exc), 'danger')
-            return redirect(url_for('hdc_purchase_v2_delivered'))
-        row.date = _date
-        row.quantity = qty
-        row.delivery_person = (request.form.get('delivery_person') or row.delivery_person or '').strip()
-        row.notes = (request.form.get('notes') or '').strip() or None
+                return redirect(fail_url)
+            _scope_changed = (int(purchase.id) != int(row.purchase_id or 0)
+                              or int(project.id) != int(row.project_id or 0)
+                              or int(stage.id if stage else 0) != int(row.stage_id or 0))
+            try:
+                # Moving the row out of its scope removes it there entirely,
+                # so the old scope must back the full current quantity.
+                validate_delivery_reduction(row, 0 if _scope_changed else qty)
+            except ValueError as exc:
+                flash(str(exc), 'danger')
+                return redirect(fail_url)
+            row.purchase_id = purchase.id
+            row.material_id = purchase.material_id
+            row.project_id = project.id
+            row.stage_id = stage.id if stage else None
+            row.quantity = qty
+            row.date = _date
+            row.delivery_person = _person
+            row.notes = _notes
+        else:
+            qty = max(0.0, _flt(request.form.get('quantity'), row.quantity))
+            if qty <= 0:
+                flash('Quantity must be > 0.', 'danger')
+                return redirect(list_url)
+            purchase = PurchaseV2.query.get(row.purchase_id)
+            if purchase:
+                other_delivered = _purchase_v2_delivered_qty(purchase.id, exclude_delivery_id=row.id, integrity=True)
+                remaining = max(0.0, float(purchase.quantity or 0.0) - other_delivered)
+                if qty > remaining + 1e-9:
+                    flash(integrity_message('Quantity exceeds the remaining purchase stock.', f'Quantity exceeds remaining purchase qty ({remaining:,.2f}).'), 'danger')
+                    return redirect(list_url)
+            try:
+                validate_delivery_reduction(row, qty)
+            except ValueError as exc:
+                flash(str(exc), 'danger')
+                return redirect(list_url)
+            row.date = _date
+            row.quantity = qty
+            row.delivery_person = _person
+            row.notes = _notes
         log_action(current_user, 'update', f'{current_user.username.title()} edited delivery #{row.id}', 'delivery', row.id)
         db.session.commit()
         flash(f'Delivery #{delivery_id} updated.', 'success')
-        return redirect(url_for('hdc_purchase_v2_delivered'))
+        return redirect(list_url)
 
 
     @app.route('/hdc/purchase-v2/usage/<int:usage_id>/void', methods=['POST'])
