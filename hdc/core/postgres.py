@@ -133,7 +133,13 @@ def _ensure_model_columns(connection, inspector):
     """
     for table in db.metadata.tables.values():
         if not inspector.has_table(table.name):
-            table.create(connection, checkfirst=True)
+            try:
+                table.create(connection, checkfirst=True)
+            except Exception as exc:  # pragma: no cover - FK ordering on legacy DBs
+                connection.rollback()
+                log.warning('Could not create missing table %s automatically: %s',
+                            table.name, exc)
+                continue
             inspector = sa_inspect(connection)
             continue
         existing = _existing_columns(inspector, table.name)
@@ -309,3 +315,44 @@ def ensure_additive_column(table_name, column_name):
         except Exception:
             connection.rollback()
             return False
+
+_ADDITIVE_HEALED_DATABASES = set()
+
+
+def _database_key():
+    url = db.engine.url
+    return (url.host or '', url.port or 0, url.database or '')
+
+
+def ensure_additive_schema_once():
+    """Additively heal an existing database, once per process per database.
+
+    Existing deployments do not re-run the full bootstrap healing (the
+    lightweight startup path only hand-patches a few known columns), so
+    columns, tables and indexes added by later releases stayed missing in
+    production and their pages failed with ``UndefinedColumn`` (HTTP 500)
+    while fresh installs worked.  This runs the same additive column/index
+    healing as :func:`ensure_postgres_schema` — minus the one-time BIGINT
+    rewrite and data backfills — so an upgraded database converges to the
+    ORM schema on the first request of each process.  Best-effort: failures
+    are logged and the database is left unmarked, so the next request
+    retries instead of the failure taking the whole app down.
+    """
+    if not is_postgres():
+        return False
+    key = _database_key()
+    if key in _ADDITIVE_HEALED_DATABASES:
+        return False
+    # Mark first so concurrent first-requests do not stampede the DDL;
+    # ADD COLUMN IF NOT EXISTS makes a rare double-run harmless anyway.
+    _ADDITIVE_HEALED_DATABASES.add(key)
+    try:
+        import hdc.models  # noqa: F401  (ensure metadata is complete)
+        with db.engine.connect() as connection:
+            _ensure_model_columns(connection, sa_inspect(connection))
+            _ensure_model_indexes(connection)
+    except Exception as exc:  # pragma: no cover - depends on legacy schema
+        _ADDITIVE_HEALED_DATABASES.discard(key)
+        log.error('Additive schema heal failed (will retry next request): %s', exc)
+        return False
+    return True

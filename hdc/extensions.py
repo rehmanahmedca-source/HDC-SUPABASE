@@ -61,6 +61,13 @@ def _ensure_db_runtime_ready():
     # This keeps runtime self-healing correct for every factory-created app.
     try:
         if sa_inspect(db.engine).has_table('hdc_user'):
+            # Existing database: additively heal schema drift (columns,
+            # tables, indexes added by newer code but never created here)
+            # once per process.  Returning early here is what left e.g.
+            # hdc_cash_flow_entry.attachment_uri missing in production,
+            # 500ing every page that selects it.
+            from hdc.core.postgres import ensure_additive_schema_once
+            ensure_additive_schema_once()
             return None
         _ensure_bootstrap_once(force=True)
         return None

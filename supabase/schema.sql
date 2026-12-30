@@ -294,6 +294,8 @@ CREATE TABLE IF NOT EXISTS hdc_cash_flow_entry (
 	description VARCHAR(200), 
 	note VARCHAR(500), 
 	reference VARCHAR(80), 
+	attachment_uri VARCHAR(300), 
+	attachment_name VARCHAR(200), 
 	date_posted TIMESTAMP WITHOUT TIME ZONE, 
 	project_id BIGINT, 
 	stage_id BIGINT, 
@@ -787,6 +789,10 @@ CREATE TABLE IF NOT EXISTS hdc_project (
 	budget_total FLOAT, 
 	planned_start DATE, 
 	planned_end DATE, 
+	share_token VARCHAR(48), 
+	share_enabled BOOLEAN NOT NULL, 
+	share_show_materials BOOLEAN NOT NULL, 
+	share_show_workforce BOOLEAN NOT NULL, 
 	created_at TIMESTAMP WITHOUT TIME ZONE, 
 	PRIMARY KEY (id), 
 	UNIQUE (project_code)
@@ -1746,6 +1752,7 @@ CREATE INDEX IF NOT EXISTS ix_hdc_party_category_is_active ON hdc_party_category
 CREATE UNIQUE INDEX IF NOT EXISTS ix_hdc_party_category_key ON hdc_party_category (key);
 CREATE INDEX IF NOT EXISTS ix_hdc_party_category_name ON hdc_party_category (name);
 CREATE INDEX IF NOT EXISTS ix_hdc_project_client_party_id ON hdc_project (client_party_id);
+CREATE UNIQUE INDEX IF NOT EXISTS ix_hdc_project_share_token ON hdc_project (share_token);
 CREATE INDEX IF NOT EXISTS ix_hdc_shared_expense_category ON hdc_shared_expense (category);
 CREATE INDEX IF NOT EXISTS ix_hdc_shared_expense_cf_entry_id ON hdc_shared_expense (cf_entry_id);
 CREATE INDEX IF NOT EXISTS ix_hdc_shared_expense_date ON hdc_shared_expense (date);
