@@ -27,7 +27,7 @@ from hdc.utils.dates import _pkt_now_naive, _pkt_today
 from hdc.utils.format import _amount_to_words, _flt, _parse_date
 from hdc.utils.money import sync_money_fields
 from hdc.services.loans import attach_ledger_transaction, find_open_loan
-from hdc.services.parties import known_party_names
+from hdc.services.parties import known_party_names, party_name_key, suspended_worker_name_keys
 from hdc.utils.normalize import _normalize_account_group, _normalize_account_mode, _normalize_account_tx_direction, _normalize_account_tx_type, _normalize_name_ci, _normalize_related_entity_type
 
 def register(app):
@@ -311,9 +311,12 @@ def register(app):
         form_accounts = _list_accounts_with_balances(include_inactive=True)
         projects_list = active_projects_query().order_by(Project.name.asc()).all()
         workers_list = active_workers_query().order_by(Worker.name.asc()).all()
-        office_staff_list = OfficeStaff.query.order_by(OfficeStaff.active_status.desc(), OfficeStaff.name.asc()).all()
-        suppliers_list = Supplier.query.filter(Supplier.is_void == False).order_by(Supplier.name.asc()).all()
-        subcontractors_list = Subcontractor.query.order_by(Subcontractor.name.asc()).all()
+        # Payment pickers list active people/businesses only — a suspended
+        # worker, inactive staffer/subcontractor or inactive supplier must
+        # never be pickable (offering them is how mistakes happen).
+        office_staff_list = OfficeStaff.query.filter(OfficeStaff.active_status == True).order_by(OfficeStaff.name.asc()).all()
+        suppliers_list = Supplier.query.filter(Supplier.is_void == False, func.lower(func.coalesce(func.trim(Supplier.status), 'active')) == 'active').order_by(Supplier.name.asc()).all()
+        subcontractors_list = Subcontractor.query.filter(Subcontractor.active_status == True).order_by(Subcontractor.name.asc()).all()
         worker_option_rows = []
         for w in workers_list:
             worker_option_rows.append({
@@ -794,17 +797,22 @@ def register(app):
             if cand and not cand.is_void:
                 latest_print_txn = cand
 
+        # The entries *filter* lists everyone (browsing history), but the
+        # payment option rows below are active-only, like every other
+        # payment picker: suspended/inactive people are never offered.
         workers_for_filter = Worker.query.order_by(Worker.name.asc()).all()
 
-        suppliers_list = Supplier.query.filter(Supplier.is_void == False).order_by(Supplier.name.asc()).all()
-        subcontractors_list = Subcontractor.query.order_by(Subcontractor.name.asc()).all()
-        office_staff_list = OfficeStaff.query.order_by(OfficeStaff.active_status.desc(), OfficeStaff.name.asc()).all()
+        suppliers_list = Supplier.query.filter(Supplier.is_void == False, func.lower(func.coalesce(func.trim(Supplier.status), 'active')) == 'active').order_by(Supplier.name.asc()).all()
+        subcontractors_list = Subcontractor.query.filter(Subcontractor.active_status == True).order_by(Subcontractor.name.asc()).all()
+        office_staff_list = OfficeStaff.query.filter(OfficeStaff.active_status == True).order_by(OfficeStaff.name.asc()).all()
 
         worker_option_rows = []
         for w in workers_for_filter:
+            if not bool(getattr(w, 'active_status', True)):
+                continue
             worker_option_rows.append({
                 'id': int(w.id),
-                'label': f'{w.worker_code or ("W-" + str(w.id))} | {w.name} | {w.role_type or "Worker"}' + (' [Suspended]' if not bool(getattr(w, 'active_status', True)) else '')
+                'label': f'{w.worker_code or ("W-" + str(w.id))} | {w.name} | {w.role_type or "Worker"}'
             })
         supplier_option_rows = []
         for s in suppliers_list:
@@ -899,11 +907,38 @@ def register(app):
                 'balance': (float(acc.get('current_balance') or 0.0) if acc else 0.0),
             }
 
+        _suspended_worker_keys = suspended_worker_name_keys()
+        # Project/Stage pickers (filter + entry form) list ACTIVE projects
+        # only; the project/stage already selected by the current filter or
+        # by the transaction being edited stays listed so it never vanishes.
+        _picker_project_ids = {int(project_id)} if project_id else set()
+        if edit_txn is not None and edit_txn.project_id:
+            _picker_project_ids.add(int(edit_txn.project_id))
+        picker_projects = active_projects_query().order_by(Project.name.asc()).all()
+        _seen_project_ids = {int(pr.id) for pr in picker_projects}
+        for _pid in sorted(_picker_project_ids - _seen_project_ids):
+            _extra_project = db.session.get(Project, _pid)
+            if _extra_project is not None:
+                picker_projects.append(_extra_project)
+        picker_projects.sort(key=lambda pr: ((pr.name or '').lower(), int(pr.id)))
+        _picker_stage_ids = {int(sid) for sid in (stage_id,) if sid}
+        if edit_txn is not None and edit_txn.stage_id:
+            _picker_stage_ids.add(int(edit_txn.stage_id))
+        picker_stages = (Stage.query
+                         .filter(Stage.project_id.in_([int(pr.id) for pr in picker_projects]))
+                         .order_by(Stage.project_id.asc(), Stage.name.asc()).all()
+                         if picker_projects else [])
+        _seen_stage_ids = {int(st.id) for st in picker_stages}
+        for _sid in sorted(_picker_stage_ids - _seen_stage_ids):
+            _extra_stage = db.session.get(Stage, _sid)
+            if _extra_stage is not None:
+                picker_stages.append(_extra_stage)
+
         return render_template('accounts/accounts_entries.html',
             accounts=accounts,
             form_accounts=form_accounts,
-            projects=Project.query.order_by(Project.name.asc()).all(),
-            stages=Stage.query.order_by(Stage.project_id.asc(), Stage.name.asc()).all(),
+            projects=picker_projects,
+            stages=picker_stages,
             workers_for_filter=workers_for_filter,
             history_rows=history_rows,
             running_map=running_map,
@@ -919,7 +954,8 @@ def register(app):
             filter_group_id=group_id,
             filter_reference_id=reference_id,
             filter_party_name=party_name,
-            party_name_options=known_party_names(),
+            party_name_options=[name for name in known_party_names()
+                                if party_name_key(name) not in _suspended_worker_keys],
             filter_worker_id=worker_id_f,
             filter_date_from=(date_from.isoformat() if date_from else ''),
             filter_date_to=(date_to.isoformat() if date_to else ''),
