@@ -405,6 +405,163 @@ def sync_project_clients_as_parties(*, reactivate=False):
     return created, reactivated, len(seen_keys), linked
 
 
+def _sync_named_masters(rows, party_type, *, note_of=None, reactivate=False):
+    """File master rows into the directory as ``party_type`` parties (batched).
+
+    Shared core of the supplier / subcontractor / staff syncs below; mirrors
+    :func:`sync_workers_as_parties` semantics: idempotent, never reclassifies
+    a specifically-typed party, and a hidden party stays hidden unless
+    ``reactivate`` is set (an operator's Deactivate must stick).
+    """
+    from hdc.services.cashflow_register import _ensure_parties_bulk
+
+    specs = []
+    for row in rows or []:
+        nm = (getattr(row, 'name', '') or '').strip()
+        if not nm:
+            continue
+        note = note_of(row) if note_of else None
+        specs.append({
+            'name': nm,
+            'party_type': party_type,
+            'phone': (getattr(row, 'phone', '') or '').strip() or None,
+            'note': note[:300] if note else None,
+        })
+    created = 0
+    reactivated = 0
+    for _party, is_new, was_hidden in _ensure_parties_bulk(specs, reactivate=reactivate):
+        if is_new:
+            created += 1
+        elif was_hidden and reactivate:
+            reactivated += 1
+    return created, reactivated, len(rows or [])
+
+
+def sync_suppliers_as_parties(*, reactivate=False):
+    """File every live Supplier in the Parties directory as a ``supplier`` party.
+
+    Suppliers were seeded into the directory only once (when it was empty);
+    a supplier created later in Materials never appeared in Parties, so the
+    directory's Suppliers bucket silently missed people the business buys
+    from.  Archived (void) suppliers are left out.
+    """
+    from hdc.models.materials import Supplier
+    rows = (Supplier.query.filter(Supplier.is_void == False)  # noqa: E712
+            .order_by(Supplier.name.asc()).all())
+    return _sync_named_masters(
+        rows, 'supplier',
+        note_of=lambda s: (f'Supplier — {s.address}'
+                           if (getattr(s, 'address', '') or '').strip() else 'Supplier'))
+
+
+def sync_subcontractors_as_parties(*, reactivate=False):
+    """File every Subcontractor in the Parties directory as a ``subcontractor`` party."""
+    from hdc.models.subcontract import Subcontractor
+    rows = Subcontractor.query.order_by(Subcontractor.name.asc()).all()
+    return _sync_named_masters(
+        rows, 'subcontractor',
+        note_of=lambda s: (f'Subcontractor — {s.work_type}'
+                           if (getattr(s, 'work_type', '') or '').strip()
+                           else 'Subcontractor'))
+
+
+def sync_staff_as_parties(*, reactivate=False):
+    """File every OfficeStaff member in the Parties directory as a ``staff`` party."""
+    from hdc.models.office import OfficeStaff
+    rows = OfficeStaff.query.order_by(OfficeStaff.name.asc()).all()
+    return _sync_named_masters(
+        rows, 'staff',
+        note_of=lambda s: (f'Office staff — {s.role_type}'
+                           if (getattr(s, 'role_type', '') or '').strip()
+                           else 'Office staff'))
+
+
+def sync_all_master_parties():
+    """File **every** master person into the Parties directory, in one pass.
+
+    Workers and project clients already synced on every Parties page load;
+    suppliers, subcontractors and office staff only arrived via the one-time
+    seed, so people created in Materials / Subcontractors / Office were
+    invisible in Parties (and therefore unpickable in Accounts) until
+    someone re-created them by hand.  This is the single "everyone is in the
+    directory" pass the Parties page, the seed and the Accounts party picker
+    all share.  Idempotent and non-destructive — safe on every page load.
+    Returns per-source ``(created, reactivated, total[, linked])`` tuples.
+    """
+    from hdc.services.cashflow_register import sync_workers_as_parties
+    return {
+        'workers': sync_workers_as_parties(),
+        'clients': sync_project_clients_as_parties(),
+        'suppliers': sync_suppliers_as_parties(),
+        'subcontractors': sync_subcontractors_as_parties(),
+        'staff': sync_staff_as_parties(),
+    }
+
+
+def ensure_master_for_party(party):
+    """Create the operational master a party needs for its type, if missing.
+
+    The reverse direction of the master syncs: a person created in the
+    Parties section as a *Supplier* should be immediately purchasable, a
+    *Subcontractor* payable as one, and *Office Staff* salary-able — without
+    re-creating them in those sections.  So filing a party with one of those
+    types also files the matching master (name + phone; office staff get the
+    next staff code), unless a live master with the same name already exists.
+
+    Returns a short label (``'Supplier'`` / ``'Subcontractor'`` /
+    ``'Office staff'``) when a master was created, else ``None``.  Best
+    effort inside a savepoint: a master hiccup never loses the party itself
+    (the directory syncs remain the safety net).
+    """
+    ptype = (getattr(party, 'party_type', '') or '').strip().lower()
+    nm = (getattr(party, 'name', '') or '').strip()
+    if not nm or ptype not in ('supplier', 'subcontractor', 'staff'):
+        return None
+    key = nm.lower()
+    phone = ((getattr(party, 'phone', '') or '').strip() or None)
+    try:
+        with db.session.begin_nested():
+            if ptype == 'supplier':
+                from hdc.models.materials import Supplier
+                exists = (Supplier.query
+                          .filter(func.lower(func.trim(Supplier.name)) == key,
+                                  Supplier.is_void == False)  # noqa: E712
+                          .first())
+                if exists:
+                    return None
+                db.session.add(Supplier(name=nm[:120], phone=(phone or '')[:30] or None,
+                                        status='active', is_void=False))
+                db.session.flush()
+                return 'Supplier'
+            if ptype == 'subcontractor':
+                from hdc.models.subcontract import Subcontractor
+                exists = (Subcontractor.query
+                          .filter(func.lower(func.trim(Subcontractor.name)) == key)
+                          .first())
+                if exists:
+                    return None
+                db.session.add(Subcontractor(name=nm[:255],
+                                             phone=(phone or '')[:30] or None))
+                db.session.flush()
+                return 'Subcontractor'
+            # office staff
+            from hdc.models.office import OfficeStaff
+            from hdc.services.lookups import _next_office_staff_code
+            exists = (OfficeStaff.query
+                      .filter(func.lower(func.trim(OfficeStaff.name)) == key)
+                      .first())
+            if exists:
+                return None
+            db.session.add(OfficeStaff(
+                staff_code=_next_office_staff_code(), name=nm[:100],
+                phone=(phone or '')[:30] or None, monthly_salary=0.0,
+                active_status=True))
+            db.session.flush()
+            return 'Office staff'
+    except Exception:
+        return None
+
+
 def projects_for_party(party):
     """Projects owned by ``party`` — direct link first, name match for old rows.
 

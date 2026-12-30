@@ -533,14 +533,20 @@ def _selected_subcategory_ids(category_id, values):
 
 
 def _entry_parties():
-    """Party picker vocabulary, seeded once from the masters when empty.
+    """Party picker vocabulary, kept in step with every master record.
 
     A fresh or imported database can hold years of money history with an
     empty party directory; the first form render seeds it from the existing
     workers/clients/suppliers/subcontractors/staff and ledger party names
     (:func:`~hdc.services.cashflow_register.seed_cashflow_party_directory`)
     so the picker works from the first entry instead of forking spellings.
-    Best-effort: any failure leaves the (empty) picker untouched.
+
+    After seeding, every render also runs the idempotent master sync
+    (:func:`~hdc.services.parties.sync_all_master_parties`): a supplier added
+    in Materials, a new subcontractor or office-staff member is pickable here
+    right away, without a detour through the Parties page first.  The sync is
+    bulk (a handful of queries) and only writes what is missing.
+    Best-effort: any failure leaves the picker untouched.
     """
     parties = party_options()
     if not parties:
@@ -551,6 +557,15 @@ def _entry_parties():
             db.session.rollback()
             return parties
         parties = party_options()
+    try:
+        from hdc.services.parties import sync_all_master_parties
+        results = sync_all_master_parties()
+        if (any(int(v[0] or 0) for v in results.values())
+                or int(results['clients'][3] or 0)):
+            db.session.commit()
+            parties = party_options()
+    except Exception:
+        db.session.rollback()
     # Suspended workers are never offered for payment — not even as a
     # free-text party name, although their synced directory party exists.
     from hdc.services.parties import party_name_key, suspended_worker_name_keys
