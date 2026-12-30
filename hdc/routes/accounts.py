@@ -10,6 +10,7 @@ from datetime import datetime
 from flask import abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 from sqlalchemy import func, or_
+from sqlalchemy.orm import joinedload
 
 from hdc.extensions import _money_write_required, _admin_only, db
 from hdc.models.accounts import Account, AccountTransaction, ExpenseCategory, PersonalExpense, PersonalExpenseCategory
@@ -18,7 +19,7 @@ from hdc.models.office import OfficeStaff
 from hdc.models.projects import Project, Stage
 from hdc.models.subcontract import Subcontractor
 from hdc.models.workforce import Worker
-from hdc.services.accounts import ACCOUNT_SOURCE_LABELS, _ACCOUNT_LOAN_INTENTS, account_source_label, _ACCOUNT_TXN_CATEGORIES, _ACCOUNT_TXN_FORM_OPTIONS, _ACCOUNT_TXN_TYPES, _ACCOUNT_TYPES, _account_dashboard_kpis, _account_dashboard_subgroups, _account_entity_label, _account_group_mode_for_row, _account_intent_field_matrix, _account_kpi_detail_context, _account_ledger_rows, _account_reverse_transaction_group, _account_running_balance_rows, _account_transaction_history, _account_tx_direction_for_type, _account_txn_group_rows, _accounts_reconciliation_findings, _accounts_set_void_by_source, _accounts_toggle_transaction_void_state, _accounts_update_manual_transaction, _create_account, _create_accounts_transaction_with_sync, _list_accounts_with_balances, _resolve_account_type
+from hdc.services.accounts import ACCOUNT_SOURCE_LABELS, _ACCOUNT_LOAN_INTENTS, account_source_label, _ACCOUNT_TXN_CATEGORIES, _ACCOUNT_TXN_FORM_OPTIONS, _ACCOUNT_TXN_TYPES, _ACCOUNT_TYPES, _account_dashboard_kpis, _account_dashboard_subgroups, _account_entity_label, _account_group_mode_for_row, _account_intent_field_matrix, _account_kpi_detail_context, _account_ledger_page, _account_ledger_rows, _account_reverse_transaction_group, _account_running_balance_rows, _account_transaction_history, _account_tx_direction_for_type, _account_txn_group_rows, _accounts_reconciliation_findings, _accounts_set_void_by_source, _accounts_toggle_transaction_void_state, _accounts_update_manual_transaction, _create_account, _create_accounts_transaction_with_sync, _list_accounts_with_balances, _resolve_account_type
 from hdc.services.accounts_manage import delete_account
 from hdc.services.aggregation import _running_projects_receivable_rows
 from hdc.services.ledger import _office_staff_ledger_snapshot, _office_staff_ledger_snapshots, _personal_expense_month, _personal_expense_total
@@ -332,7 +333,7 @@ def register(app):
         # never be pickable (offering them is how mistakes happen).
         office_staff_list = OfficeStaff.query.filter(OfficeStaff.active_status == True).order_by(OfficeStaff.name.asc()).all()
         suppliers_list = Supplier.query.filter(Supplier.is_void == False, func.lower(func.coalesce(func.trim(Supplier.status), 'active')) == 'active').order_by(Supplier.name.asc()).all()
-        subcontractors_list = Subcontractor.query.filter(Subcontractor.active_status == True).order_by(Subcontractor.name.asc()).all()
+        subcontractors_list = Subcontractor.query.filter(Subcontractor.active_status == True).options(joinedload(Subcontractor.stage_rel).joinedload(Stage.project)).order_by(Subcontractor.name.asc()).all()
         worker_option_rows = []
         for w in workers_list:
             worker_option_rows.append({
@@ -454,7 +455,7 @@ def register(app):
             inactive_accounts=inactive_accounts,
             projects=projects_list,
             project_owner_names=project_owner_names,
-            stages=Stage.query.order_by(Stage.project_id.asc(), Stage.name.asc()).all(),
+            stages=Stage.query.options(joinedload(Stage.project)).order_by(Stage.project_id.asc(), Stage.name.asc()).all(),
             workers=workers_list,
             suppliers=suppliers_list,
             subcontractors=subcontractors_list,
@@ -656,16 +657,13 @@ def register(app):
         account = Account.query.get_or_404(account_id)
         if account.is_void:
             abort(404)
-        rows = _account_ledger_rows(account.id)
-        # Running balances are computed over the FULL history above (they must
-        # be); only the rendered slice is paginated.  Rendering every row made
-        # busy accounts produce multi-megabyte pages that timed out (500) on
-        # the production server.
+        # Pagination + running balances happen in SQL now: loading the
+        # account's whole history to render one page timed out (500) on the
+        # production server for busy accounts.
         per_page = 100
-        total_items = len(rows)
+        page_rows, total_items, page = _account_ledger_page(
+            account.id, page=(request.args.get('page', type=int) or 1), per_page=per_page)
         total_pages = max(1, (total_items + per_page - 1) // per_page)
-        page = max(1, min(request.args.get('page', type=int) or 1, total_pages))
-        page_rows = rows[(page - 1) * per_page: page * per_page]
         return render_template('accounts/account_ledger.html',
             account=account,
             rows=page_rows,
@@ -721,7 +719,7 @@ def register(app):
             txn=row,
             accounts=_list_accounts_with_balances(include_inactive=True),
             projects=Project.query.order_by(Project.name.asc()).all(),
-            stages=Stage.query.order_by(Stage.project_id.asc(), Stage.name.asc()).all(),
+            stages=Stage.query.options(joinedload(Stage.project)).order_by(Stage.project_id.asc(), Stage.name.asc()).all(),
             txn_types=_ACCOUNT_TXN_TYPES
         )
 
@@ -844,7 +842,7 @@ def register(app):
         workers_for_filter = Worker.query.order_by(Worker.name.asc()).all()
 
         suppliers_list = Supplier.query.filter(Supplier.is_void == False, func.lower(func.coalesce(func.trim(Supplier.status), 'active')) == 'active').order_by(Supplier.name.asc()).all()
-        subcontractors_list = Subcontractor.query.filter(Subcontractor.active_status == True).order_by(Subcontractor.name.asc()).all()
+        subcontractors_list = Subcontractor.query.filter(Subcontractor.active_status == True).options(joinedload(Subcontractor.stage_rel).joinedload(Stage.project)).order_by(Subcontractor.name.asc()).all()
         office_staff_list = OfficeStaff.query.filter(OfficeStaff.active_status == True).order_by(OfficeStaff.name.asc()).all()
 
         worker_option_rows = []
@@ -967,6 +965,7 @@ def register(app):
         if edit_txn is not None and edit_txn.stage_id:
             _picker_stage_ids.add(int(edit_txn.stage_id))
         picker_stages = (Stage.query
+                         .options(joinedload(Stage.project))
                          .filter(Stage.project_id.in_([int(pr.id) for pr in picker_projects]))
                          .order_by(Stage.project_id.asc(), Stage.name.asc()).all()
                          if picker_projects else [])

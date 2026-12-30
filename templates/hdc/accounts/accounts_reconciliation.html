@@ -13,6 +13,9 @@
             <strong class="{% if total_issues == 0 %}text-success{% else %}text-danger{% endif %}">
                 {{ total_issues }} issue{{ '' if total_issues == 1 else 's' }} found
             </strong>
+            {% if findings.truncated %}
+            <div class="text-warning">Showing the first 500 rows in each list — the counts always cover every mismatch.</div>
+            {% endif %}
         </div>
     </div>
     <div class="d-flex gap-2">

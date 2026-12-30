@@ -7,7 +7,7 @@ from datetime import datetime
 from uuid import uuid4
 
 from flask import flash, url_for
-from sqlalchemy import String, and_, case, cast, false, func, or_, text
+from sqlalchemy import DateTime, String, and_, case, cast, false, func, or_, text
 from sqlalchemy.orm import joinedload
 
 from hdc.core.flags import _runtime_flag_get, _runtime_flag_set
@@ -76,9 +76,18 @@ def _accounts_reconciliation_findings():
     duplicate_active = []      # exact-duplicate active txns
     group_inconsistent = []    # group_id splits with anomalies (mixed void / total mismatch)
     orphan_sources = []        # source rows that should have a paired txn but do not
+    # Rendering is capped per list: a legacy database can hold thousands of
+    # mismatches and the unbounded page timed out (500) on production.  The
+    # totals always count everything (see the return below).
+    _FINDINGS_CAP = 500
+    _orphan_count = 0
+    _void_mismatch_count = 0
 
     # ---- 1. Walk every AccountTransaction with a source linkage ----
-    linked = (AccountTransaction.query
+    linked = (db.session.query(AccountTransaction.id, AccountTransaction.date,
+                                AccountTransaction.amount, AccountTransaction.type,
+                                AccountTransaction.party_name, AccountTransaction.source_type,
+                                AccountTransaction.source_id, AccountTransaction.is_void)
               .filter(AccountTransaction.source_id.isnot(None),
                       AccountTransaction.source_type.isnot(None))
               .all())
@@ -92,8 +101,12 @@ def _accounts_reconciliation_findings():
     _src_by_base = {}
     for _b, _ids in _src_ids.items():
         _Model = SOURCE_MAP[_b][0]
+        _cols = [_Model.id]
+        if hasattr(_Model, 'is_void'):
+            _cols.append(_Model.is_void)
         _src_by_base[_b] = {int(m.id): m for m in
-                            _Model.query.filter(_Model.id.in_(sorted(_ids))).all()}
+                            db.session.query(*_cols)
+                            .filter(_Model.id.in_(sorted(_ids))).all()}
     for r in linked:
         base = _base_source_type(r.source_type)
         if base not in SOURCE_MAP:
@@ -101,6 +114,9 @@ def _accounts_reconciliation_findings():
         Model, label = SOURCE_MAP[base]
         src = _src_by_base.get(base, {}).get(int(r.source_id or 0)) if r.source_id else None
         if not src:
+            _orphan_count += 1
+            if len(orphan_txns) >= _FINDINGS_CAP:
+                continue
             orphan_txns.append({
                 'id': int(r.id),
                 'date': (r.date.isoformat() if r.date else ''),
@@ -117,6 +133,9 @@ def _accounts_reconciliation_findings():
         src_void = bool(getattr(src, 'is_void', False))
         txn_void = bool(getattr(r, 'is_void', False))
         if src_void != txn_void:
+            _void_mismatch_count += 1
+            if len(void_mismatch) >= _FINDINGS_CAP:
+                continue
             void_mismatch.append({
                 'id': int(r.id),
                 'date': (r.date.isoformat() if r.date else ''),
@@ -165,7 +184,8 @@ def _accounts_reconciliation_findings():
     for row in dup_q:
         _all_dup_ids.update(int(x) for x in str(row.ids or '').split(',') if str(x).strip().isdigit())
     if _all_dup_ids:
-        _member_map = {int(m.id): m for m in AccountTransaction.query
+        _member_map = {int(m.id): m for m in db.session.query(
+                           AccountTransaction.id, AccountTransaction.group_id)
                        .filter(AccountTransaction.id.in_(sorted(_all_dup_ids))).all()}
     for row in dup_q:
         # Skip rows that share a group_id (legitimate splits like step1/step2).
@@ -198,7 +218,8 @@ def _accounts_reconciliation_findings():
     _gids = [g.group_id for g in grp_q if g.group_id]
     _members_by_gid = {}
     if _gids:
-        for _m in (AccountTransaction.query
+        for _m in (db.session.query(AccountTransaction.id, AccountTransaction.group_id,
+                                     AccountTransaction.is_void, AccountTransaction.amount)
                    .filter(AccountTransaction.group_id.in_(_gids)).all()):
             _members_by_gid.setdefault(_m.group_id, []).append(_m)
     for g in grp_q:
@@ -261,7 +282,8 @@ def _accounts_reconciliation_findings():
         ('advance',    'labour_ledger_advance',    'Worker advance'),
         ('tip',        'labour_ledger_tip',        'Worker tip'),
     ):
-        rows = (LabourLedger.query
+        rows = (db.session.query(LabourLedger.id, LabourLedger.date,
+                                  LabourLedger.amount, LabourLedger.worker_id)
                 .filter(LabourLedger.entry_type == et,
                         LabourLedger.is_void == False,
                         LabourLedger.amount > 0)
@@ -285,7 +307,8 @@ def _accounts_reconciliation_findings():
         ('advance',    'office_staff_ledger_advance',    'Office staff advance'),
         ('tip',        'office_staff_ledger_tip',        'Office staff tip'),
     ):
-        rows = (OfficeStaffLedger.query
+        rows = (db.session.query(OfficeStaffLedger.id, OfficeStaffLedger.date,
+                                  OfficeStaffLedger.amount, OfficeStaffLedger.staff_id)
                 .filter(OfficeStaffLedger.entry_type == et,
                         OfficeStaffLedger.is_void == False,
                         OfficeStaffLedger.amount > 0)
@@ -304,7 +327,7 @@ def _accounts_reconciliation_findings():
             })
 
     # Owner payments and standalone office expenses pair to one cash txn.
-    for r in OwnerPayment.query.filter(OwnerPayment.is_void == False, OwnerPayment.amount > 0).all():
+    for r in db.session.query(OwnerPayment.id, OwnerPayment.date, OwnerPayment.amount).filter(OwnerPayment.is_void == False, OwnerPayment.amount > 0).all():
         if _has_txn_for('owner_payment', r.id):
             continue
         orphan_sources.append({
@@ -315,7 +338,8 @@ def _accounts_reconciliation_findings():
             'amount': float(r.amount or 0.0),
             'party': '-',
         })
-    for r in OfficeExpense.query.filter(OfficeExpense.is_void == False, OfficeExpense.amount > 0).all():
+    for r in db.session.query(OfficeExpense.id, OfficeExpense.date, OfficeExpense.amount,
+                               OfficeExpense.office_staff_ledger_id).filter(OfficeExpense.is_void == False, OfficeExpense.amount > 0).all():
         # Staff payments/advances/tips have an expense mirror, but the staff
         # ledger row owns the cash posting and is checked above.
         if _is_linked_office_salary_expense(r):
@@ -331,19 +355,21 @@ def _accounts_reconciliation_findings():
             'party': '-',
         })
 
+    _totals = {
+        'orphan_txns': _orphan_count,
+        'void_mismatch': _void_mismatch_count,
+        'duplicate_active': len(duplicate_active),
+        'group_inconsistent': len(group_inconsistent),
+        'orphan_sources': len(orphan_sources),
+    }
     return {
-        'orphan_txns': orphan_txns,
-        'void_mismatch': void_mismatch,
-        'duplicate_active': duplicate_active,
-        'group_inconsistent': group_inconsistent,
-        'orphan_sources': orphan_sources,
-        'totals': {
-            'orphan_txns': len(orphan_txns),
-            'void_mismatch': len(void_mismatch),
-            'duplicate_active': len(duplicate_active),
-            'group_inconsistent': len(group_inconsistent),
-            'orphan_sources': len(orphan_sources),
-        },
+        'orphan_txns': orphan_txns[:_FINDINGS_CAP],
+        'void_mismatch': void_mismatch[:_FINDINGS_CAP],
+        'duplicate_active': duplicate_active[:_FINDINGS_CAP],
+        'group_inconsistent': group_inconsistent[:_FINDINGS_CAP],
+        'orphan_sources': orphan_sources[:_FINDINGS_CAP],
+        'totals': _totals,
+        'truncated': any(v > _FINDINGS_CAP for v in _totals.values()),
     }
 
 
@@ -2384,7 +2410,49 @@ def _account_reference_links(txn_row, *, labels=None, party_ids=None):
     return parts
 
 
+def _account_ledger_sort_key_expr():
+    """SQL twin of the ledger's Python sort key: ``(created_at or date at
+    midnight, id)`` -- one expression so page ordering and the running
+    balance window can never disagree."""
+    return func.coalesce(AccountTransaction.created_at,
+                         cast(AccountTransaction.date, DateTime))
+
+
+def _account_ledger_dicts(rows, running_map, account_id):
+    """Ledger row dicts for already-ordered ORM rows + {txn_id: balance-after}."""
+    aid = int(account_id or 0)
+    _ref_labels, _ref_party_ids = _account_reference_batches(rows)
+    out = []
+    for r in rows:
+        amt = float(r.amount or 0.0)
+        debit = (amt if int(r.to_account_id or 0) == aid else 0.0)
+        credit = (amt if int(r.from_account_id or 0) == aid else 0.0)
+        src_name = (r.from_account.name if getattr(r, 'from_account', None) else f'Account #{int(r.from_account_id or 0)}')
+        dst_name = (
+            (r.to_account.name if getattr(r, 'to_account', None) else '')
+            or (r.party_name or '').strip()
+            or 'Off-ledger Party'
+        )
+        ts = (r.created_at or datetime.combine((r.date or _pkt_today()), datetime.min.time()))
+        out.append({
+            '_hdc_entity': 'hdc_account_txn',
+            'id': int(r.id),
+            'timestamp': ts,
+            'tx_type': str(r.type or '').replace('_', ' ').title(),
+            'current_amount': float(amt or 0.0),
+            'flow': f'{src_name} -> {dst_name}',
+            'debit': float(debit or 0.0),
+            'credit': float(credit or 0.0),
+            'running_balance': float(running_map.get(int(r.id), 0.0)),
+            'references': _account_reference_links(r, labels=_ref_labels, party_ids=_ref_party_ids),
+            'is_void': bool(r.is_void)
+        })
+    return out
+
+
 def _account_ledger_rows(account_id):
+    """Full ledger for an account (legacy helper; the page uses
+    :func:`_account_ledger_page` so only one page of rows is loaded)."""
     aid = int(account_id or 0)
     account = Account.query.get(aid) if aid else None
     if not account:
@@ -2397,7 +2465,6 @@ def _account_ledger_rows(account_id):
                      joinedload(AccountTransaction.stage))
             .filter(or_(AccountTransaction.from_account_id == aid, AccountTransaction.to_account_id == aid))
             .all())
-    _ref_labels, _ref_party_ids = _account_reference_batches(rows)
     rows = sorted(
         rows,
         key=lambda r: (
@@ -2406,35 +2473,65 @@ def _account_ledger_rows(account_id):
         )
     )
     running = float(account.opening_balance or 0.0)
-    out = []
+    running_map = {}
     for r in rows:
-        amt = float(r.amount or 0.0)
-        debit = (amt if int(r.to_account_id or 0) == aid else 0.0)
-        credit = (amt if int(r.from_account_id or 0) == aid else 0.0)
-        src_name = (r.from_account.name if getattr(r, 'from_account', None) else f'Account #{int(r.from_account_id or 0)}')
-        dst_name = (
-            (r.to_account.name if getattr(r, 'to_account', None) else '')
-            or (r.party_name or '').strip()
-            or 'Off-ledger Party'
-        )
         if not r.is_void:
-            running += debit
-            running -= credit
-        ts = (r.created_at or datetime.combine((r.date or _pkt_today()), datetime.min.time()))
-        out.append({
-            '_hdc_entity': 'hdc_account_txn',
-            'id': int(r.id),
-            'timestamp': ts,
-            'tx_type': str(r.type or '').replace('_', ' ').title(),
-            'current_amount': float(amt or 0.0),
-            'flow': f'{src_name} -> {dst_name}',
-            'debit': float(debit or 0.0),
-            'credit': float(credit or 0.0),
-            'running_balance': float(running),
-            'references': _account_reference_links(r, labels=_ref_labels, party_ids=_ref_party_ids),
-            'is_void': bool(r.is_void)
-        })
-    return out
+            amt = float(r.amount or 0.0)
+            if int(r.to_account_id or 0) == aid:
+                running += amt
+            if int(r.from_account_id or 0) == aid:
+                running -= amt
+        running_map[int(r.id)] = float(running)
+    return _account_ledger_dicts(rows, running_map, aid)
+
+
+def _account_ledger_page(account_id, page=1, per_page=100):
+    """One ledger page, paginated in SQL.
+
+    Returns ``(page_dicts, total_items, clamped_page)``.  Running balances
+    come from a window-function cumulative sum over the same ordering the
+    rows are fetched with (void rows contribute 0, exactly like the old
+    whole-history Python walk), so a busy account renders one page without
+    loading its entire history.  Same row order and balances as
+    :func:`_account_ledger_rows`.
+    """
+    aid = int(account_id or 0)
+    account = Account.query.get(aid) if aid else None
+    if not account:
+        return [], 0, 1
+    per_page = max(1, int(per_page or 100))
+    involves = or_(AccountTransaction.from_account_id == aid,
+                   AccountTransaction.to_account_id == aid)
+    total = int(db.session.query(func.count(AccountTransaction.id))
+                .filter(involves).scalar() or 0)
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page = max(1, min(int(page or 1), total_pages))
+    sort_expr = _account_ledger_sort_key_expr()
+    rows = (AccountTransaction.query
+            .options(joinedload(AccountTransaction.from_account),
+                     joinedload(AccountTransaction.to_account),
+                     joinedload(AccountTransaction.executed_by_account),
+                     joinedload(AccountTransaction.project),
+                     joinedload(AccountTransaction.stage))
+            .filter(involves)
+            .order_by(sort_expr.asc(), AccountTransaction.id.asc())
+            .offset((page - 1) * per_page).limit(per_page).all())
+    amt = func.coalesce(AccountTransaction.amount, 0.0)
+    signed = case(
+        (AccountTransaction.is_void == True, 0.0),  # noqa: E712
+        else_=(case((AccountTransaction.from_account_id == aid, -amt), else_=0.0)
+               + case((AccountTransaction.to_account_id == aid, amt), else_=0.0)))
+    cum = func.sum(signed).over(order_by=[sort_expr.asc(), AccountTransaction.id.asc()])
+    subq = (db.session.query(AccountTransaction.id.label('txn_id'), cum.label('cum'))
+            .filter(involves).subquery())
+    opening = float(account.opening_balance or 0.0)
+    running_map = {}
+    ids = [int(r.id) for r in rows]
+    if ids:
+        for tid, c in (db.session.query(subq.c.txn_id, subq.c.cum)
+                       .filter(subq.c.txn_id.in_(ids)).all()):
+            running_map[int(tid)] = opening + float(c or 0.0)
+    return _account_ledger_dicts(rows, running_map, aid), total, page
 
 
 def _account_reverse_transaction_group(txn_id, reason=''):
@@ -3798,23 +3895,31 @@ def _account_dashboard_subgroups(metric):
 def _account_running_balance_rows(history_rows, account_id=None):
     if not account_id:
         return {int(r.id): None for r in history_rows}
-    ordered = (AccountTransaction.query
-               .filter(
-                   AccountTransaction.is_void == False,
-                   or_(AccountTransaction.from_account_id == int(account_id), AccountTransaction.to_account_id == int(account_id))
-               )
-               .order_by(AccountTransaction.date.asc(), AccountTransaction.id.asc())
-               .all())
-    bal = 0.0
+    # The cumulative balance is computed by the database (window function)
+    # instead of loading the account's entire history into Python on every
+    # page view -- on a busy account that load alone timed out (500) on the
+    # production server.  Semantics are unchanged: non-void rows involving
+    # the account, oldest first, balance *after* each row; void / unrelated
+    # rows map to None exactly as the old in-Python walk did.
+    aid = int(account_id)
+    amt = func.coalesce(AccountTransaction.amount, 0.0)
+    signed = (case((AccountTransaction.from_account_id == aid, -amt), else_=0.0)
+              + case((AccountTransaction.to_account_id == aid, amt), else_=0.0))
+    cum = func.sum(signed).over(order_by=[AccountTransaction.date.asc(),
+                                          AccountTransaction.id.asc()])
+    subq = (db.session.query(AccountTransaction.id.label('txn_id'), cum.label('cum'))
+            .filter(AccountTransaction.is_void == False,  # noqa: E712
+                    or_(AccountTransaction.from_account_id == aid,
+                        AccountTransaction.to_account_id == aid))
+            .subquery())
+    acc = Account.query.get(aid)
+    opening = float(acc.opening_balance or 0.0) if acc else 0.0
     run_map = {}
-    base_opening = float(Account.query.get(int(account_id)).opening_balance or 0.0) if account_id else 0.0
-    bal += base_opening
-    for r in ordered:
-        if int(r.from_account_id or 0) == int(account_id):
-            bal -= float(r.amount or 0.0)
-        if int(r.to_account_id or 0) == int(account_id):
-            bal += float(r.amount or 0.0)
-        run_map[int(r.id)] = float(bal)
+    wanted = [int(r.id) for r in history_rows]
+    if wanted:
+        for tid, c in (db.session.query(subq.c.txn_id, subq.c.cum)
+                       .filter(subq.c.txn_id.in_(wanted)).all()):
+            run_map[int(tid)] = opening + float(c or 0.0)
     return {int(r.id): run_map.get(int(r.id)) for r in history_rows}
 
 

@@ -1931,7 +1931,9 @@ def register_row_dicts(rows):
 # ---------------------------------------------------------------------------
 
 def category_options(direction=None, active_only=True):
-    q = CashFlowCategory.query
+    # selectinload: entry-form templates render each category's subcategories;
+    # without this every form render paid one query per category.
+    q = CashFlowCategory.query.options(selectinload(CashFlowCategory.subcategories))
     if active_only:
         q = q.filter(CashFlowCategory.is_active == True)  # noqa: E712
     rows = q.order_by(CashFlowCategory.sort_order.asc(), CashFlowCategory.name.asc()).all()
