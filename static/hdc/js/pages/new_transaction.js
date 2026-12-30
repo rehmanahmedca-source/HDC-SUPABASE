@@ -186,6 +186,7 @@
         var projectInput = byId('txnProjectInput');
         var projectReq = byId('txnProjectReq');
         var projectHint = byId('txnProjectHint');
+        var costHint = byId('txnCostHint');
         var stageField = byId('txnStageField');
         var stageSelect = byId('txnStage');
         var rulesHelp = byId('txnRulesHelp');
@@ -364,6 +365,19 @@
         function isWorkerWageCategory() {
             return currentDirection() === DIRECTION_OUT
                 && categoryRule('worker-wage', 'false') === 'true';
+        }
+
+        /* Expense-type categories (data-cost-hint, set server-side) only
+           reach the stage-wise Project Costs view when Project + Stage are
+           both picked. This is a nudge only — the entry still saves without
+           them, exactly as before. */
+        function syncCostHint() {
+            if (!costHint) return;
+            var hasProject = !!(projectSelect && projectSelect.value);
+            var hasStage = !!(stageSelect && stageSelect.value);
+            costHint.hidden = !(currentDirection() === DIRECTION_OUT
+                && categoryRule('cost-hint', 'false') === 'true'
+                && !(hasProject && hasStage));
         }
 
         function selectedWorkerOption() {
@@ -729,6 +743,7 @@
                 releaseOwnerField();
                 if (partyLabelText) partyLabelText.textContent = 'Person / business';
                 if (rulesHelp) { rulesHelp.textContent = ''; rulesHelp.hidden = true; }
+                syncCostHint();
                 return;
             }
             var hasCategory = !!(categorySelect && categorySelect.value);
@@ -809,6 +824,7 @@
             partyHintBase = partyHint ? (partyHint.textContent || '') : '';
             refreshPartyAmounts();
             syncPartyAmountHint();
+            syncCostHint();
         }
 
         function materialItemRows() {
@@ -1616,6 +1632,7 @@
                 filterPartyTypes(currentAllowedPartyTypes);
                 refreshPartyAmounts();
                 syncPartyAmountHint();
+                syncCostHint();
             });
         }
         if (stageSelect) {
@@ -1625,6 +1642,7 @@
                 filterPartyTypes(currentAllowedPartyTypes);
                 refreshPartyAmounts();
                 syncPartyAmountHint();
+                syncCostHint();
             });
         }
         if (partySelect) {

@@ -463,5 +463,11 @@
 {# ---------- the honesty note ---------- #}
 <div class="alert alert-light border mt-3 small text-muted mb-0">
     <i class="fas fa-circle-info me-1"></i>{{ summary.material_scope_note }}
+    {% if summary.materials_not_yet_used_value|default(0) %}
+    <div class="mt-1">Material delivered to this project but not yet used (site stock, not counted in material cost until used): <strong>Rs {{ '{:,.0f}'.format(summary.materials_not_yet_used_value) }}</strong>.</div>
+    {% endif %}
+    {% if summary.expense_without_stage|default(0) %}
+    <div class="mt-1">Expenses booked to this project without a stage: <strong>Rs {{ '{:,.0f}'.format(summary.expense_without_stage) }}</strong> (shown in the unassigned total above; choose a Stage when booking to see them stage-wise).</div>
+    {% endif %}
 </div>
 {% endblock %}

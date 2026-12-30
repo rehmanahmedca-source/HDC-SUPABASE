@@ -39,7 +39,7 @@ from unittest.mock import patch
 
 from hdc.extensions import db
 from hdc.models.accounts import Account, Expense, ExpenseCategory
-from hdc.models.materials import Material, MaterialV2, Purchase, UsageLogV2
+from hdc.models.materials import Delivery, Material, MaterialV2, Purchase, PurchaseV2, Supplier, UsageLogV2
 from hdc.models.projects import Project, Stage
 from hdc.models.subcontract import SubcontractPayment, Subcontractor
 from hdc.models.workforce import TimeEntry, Worker
@@ -48,6 +48,7 @@ from hdc.services.project_costs import (
     project_cost_summary,
     project_entries,
     project_items,
+    project_material_stock_value,
     project_stages,
 )
 from tests.qa_support import IsolatedAppTest
@@ -290,6 +291,43 @@ class ProjectCostsRoundtripTest(IsolatedAppTest):
                     response = self.client.get(f'/hdc/projects/{self.project_id}/costs.csv?{query}')
                     csv_rows = list(csv.reader(io.StringIO(response.get_data(as_text=True))))
                     self.assertAlmostEqual(float(csv_rows[-1][-1]), stages['project_total'])
+
+    def test_site_stock_value_and_expense_without_stage_figures(self):
+        """Display-only honesty lines: delivered-but-unused stock value and
+        the expense amount booked to the project with no stage."""
+        with self.app.app_context():
+            supplier = Supplier(name='RT Stock Supplier')
+            db.session.add(supplier)
+            db.session.flush()
+            material = MaterialV2(name='RT Cement Bags', unit='bag')
+            db.session.add(material)
+            db.session.flush()
+            purchase = PurchaseV2(supplier_id=supplier.id, material_id=material.id,
+                                  quantity=100, unit_price=1000, total_amount=100000)
+            db.session.add(purchase)
+            db.session.flush()
+            db.session.add(Delivery(purchase_id=purchase.id, material_id=material.id,
+                                    project_id=self.project_id, stage_id=self.stage_a_id,
+                                    quantity=100))
+            db.session.add(UsageLogV2(purchase_id=purchase.id, material_id=material.id,
+                                      project_id=self.project_id, stage_id=self.stage_a_id,
+                                      quantity=40, cost=40000))
+            db.session.add(Expense(project_id=self.project_id, stage_id=None,
+                                   amount=321, is_void=False))
+            db.session.commit()
+
+            # 100 delivered - 40 used = 60 bags @ Rs 1,000 weighted cost
+            self.assertAlmostEqual(
+                project_material_stock_value(self.project_id), 60000.0, places=2)
+            summary = project_cost_summary(db.session.get(Project, self.project_id))
+            self.assertAlmostEqual(summary['materials_not_yet_used_value'], 60000.0, places=2)
+            self.assertAlmostEqual(summary['expense_without_stage'], 321.0, places=2)
+
+            html = self._get(f'/hdc/projects/{self.project_id}/costs')
+            self.assertIn('not yet used (site stock', html)
+            self.assertIn('60,000', html)
+            self.assertIn('without a stage', html)
+            self.assertIn('321', html)
 
     def test_stage_date_filter_matches_entries(self):
         with self.app.app_context():

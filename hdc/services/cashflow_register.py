@@ -1981,6 +1981,24 @@ def _supports_multiple_subcategories(category):
     return bool(category is not None and name in _MULTI_ITEM_CATEGORY_NAMES)
 
 
+#: Categories whose money only reaches Project Costs when both a Project and
+#: a Stage are picked. The entry form reads this as a *hint* (``cost_hint``)
+#: and nudges the operator to pick both — it never blocks the entry.
+_COST_HINT_CATEGORIES = frozenset({
+    'Fuel & Transport', 'Equipment & Machinery', 'Miscellaneous', 'General Expense',
+})
+
+
+def _category_cost_hint(category):
+    """True when booking under this category without Project+Stage would keep
+    the amount out of the stage-wise Project Costs view."""
+    if category is None:
+        return False
+    name = (getattr(category, 'name', '') or '').strip()
+    direction = (getattr(category, 'direction', '') or 'both').strip().lower()
+    return name in _COST_HINT_CATEGORIES and direction in ('out', 'both')
+
+
 def category_field_rules(category):
     """The field rules a category carries, as a plain dict.
 
@@ -1998,6 +2016,7 @@ def category_field_rules(category):
             'project_effect': '',
             'worker_wage': False,
             'multiple_subcategories': False,
+            'cost_hint': False,
         }
     effect = category.project_effect_value
     material_purchase = _supports_multiple_subcategories(category)
@@ -2011,6 +2030,7 @@ def category_field_rules(category):
         'project_effect': effect,
         'worker_wage': _cf_category_is_worker_wage(category),
         'multiple_subcategories': material_purchase,
+        'cost_hint': _category_cost_hint(category),
     }
 
 
@@ -3079,6 +3099,7 @@ _DEFAULT_CATEGORIES = [
     ('Subcontractor Payment', 'out', 80),
     ('Fuel & Transport', 'out', 90),
     ('Equipment & Machinery', 'out', 100),
+    ('General Expense', 'out', 105),
     ('Office Expense', 'out', 110),
     ('Staff Salary', 'out', 120),
     ('Personal Expense', 'out', 130),
@@ -3112,6 +3133,7 @@ _DEFAULT_CATEGORY_RULES = {
     'Loan Given': ('required', 'none', 'borrower', 'give', ''),
     'Loan Repayment': ('required', 'none', 'lender', 'repay', ''),
     'Miscellaneous': ('optional', 'optional', '', '', ''),
+    'General Expense': ('optional', 'optional', '', '', ''),
 }
 
 _DEFAULT_SUBCATEGORIES = {
@@ -3129,6 +3151,23 @@ _DEFAULT_SUBCATEGORIES = {
 }
 
 
+def _ensure_general_expense_category():
+    """Add the shipped ``General Expense`` category to a database that already
+    has categories (the early-return in :func:`ensure_cashflow_seed_data`
+    means the create-list never runs again there).
+
+    Additive only: skipped entirely when a row with that name exists in any
+    state, so an operator who deactivated the category keeps it deactivated.
+    Returns True when a row was created."""
+    existing = CashFlowCategory.query.filter(
+        func.lower(func.trim(CashFlowCategory.name)) == 'general expense').first()
+    if existing is not None:
+        return False
+    save_cf_category('General Expense', direction='out', sort_order=105,
+                     party_mode='optional', project_mode='optional')
+    return True
+
+
 def ensure_cashflow_seed_data(commit=True):
     """Seed the register's default category / subcategory vocabulary.
 
@@ -3141,6 +3180,7 @@ def ensure_cashflow_seed_data(commit=True):
     created = 0
     try:
         if CashFlowCategory.query.first() is not None:
+            _ensure_general_expense_category()
             ensure_category_field_rules(commit=False)
             if commit:
                 db.session.commit()
