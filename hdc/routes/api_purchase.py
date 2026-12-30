@@ -23,7 +23,7 @@ from hdc.services.material_categories import (
     _material_category_for_write,
 )
 from hdc.services.record_permissions import integrity_message, integrity_query
-from hdc.services.purchase import material_v2_qty_maps, purchase_v2_delivered_map, supplier_balance_map, validate_material_unit_change, validate_delivery_reduction, _MATERIAL_V2_UNITS, _ensure_material_v2, _ensure_supplier_quick, _material_v2_available, _material_v2_scope_stock_rows, _purchase_v2_available_in_scope_qty, _purchase_v2_delivered_qty, _purchase_v2_delivered_to_scope_qty, _purchase_v2_scope_remaining_map, _purchase_v2_used_in_scope_qty, _supplier_balance, _sync_purchase_v2_ledger
+from hdc.services.purchase import material_v2_qty_maps, purchase_v2_delivered_map, supplier_balance_map, validate_material_unit_change, validate_delivery_reduction, lock_material_for_stock, validate_material_global_stock, _MATERIAL_V2_UNITS, _ensure_material_v2, _ensure_supplier_quick, _material_v2_available, _material_v2_scope_stock_rows, _purchase_v2_available_in_scope_qty, _purchase_v2_delivered_qty, _purchase_v2_delivered_to_scope_qty, _purchase_v2_scope_remaining_map, _purchase_v2_used_in_scope_qty, _supplier_balance, _sync_purchase_v2_ledger
 from hdc.utils.dates import _pkt_now_naive
 from hdc.utils.format import _flt, _payload_int
 from hdc.utils.normalize import _normalize_name_ci
@@ -662,9 +662,17 @@ def register(app):
                 return jsonify(ok=False, message='Selected stage does not belong to selected project.'), 400
             if quantity <= 0:
                 return jsonify(ok=False, message='Quantity must be greater than 0.'), 400
+            # Serialize writers for this material, then re-check scope and
+            # global (all-scope) availability under the lock, so concurrent
+            # postings cannot both pass and overdraw the material.
+            lock_material_for_stock(material.id)
             available = _purchase_v2_available_in_scope_qty(purchase.id, project.id, stage.id if stage else None, integrity=True)
             if quantity > available + 1e-9:
                 return jsonify(ok=False, message=integrity_message('Usage exceeds available stock for this purchase order and stage.', f'Usage exceeds available stock for selected purchase order in this stage ({available:.2f}).')), 400
+            try:
+                validate_material_global_stock(material.id, quantity)
+            except ValueError as exc:
+                return jsonify(ok=False, message=integrity_message('Usage exceeds total delivered stock for this material.', str(exc))), 400
             unit_price = float(purchase.unit_price or 0.0)
             cost = float(unit_price * quantity)
             if not math.isfinite(cost):

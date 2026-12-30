@@ -313,7 +313,7 @@ def _purchase_v2_integrity_report():
         used = float(used_by_material.get(mr.id, 0.0) or 0.0)
         if used > delivered + eps:
             mlabel = f'{mr.name} ({mr.unit or ""})'.strip()
-            issues.append(f'Material {mlabel} used ({used:,.2f}) exceeds sent ({delivered:,.2f}).')
+            issues.append(f'Material {mlabel} used ({used:,.2f}) exceeds sent ({delivered:,.2f}) by {used - delivered:,.2f}.')
 
     return {
         'ok': len(issues) == 0,
@@ -603,6 +603,69 @@ def _repair_supplier_purchase_v2_ledger(supplier_id):
         _sync_purchase_v2_ledger(p)
 
 
+def lock_material_for_stock(material_id):
+    """Serialize stock mutations for one material.
+
+    Usage/delivery checks read-then-write; without a lock two simultaneous
+    postings can both pass the availability check and overdraw the material
+    (the classic "used exceeds sent by exactly one entry" integrity gap).
+    A row lock on the material serializes every writer for that material
+    (callers lock in material-id order when touching several). On SQLite
+    the FOR UPDATE clause is not rendered, which is fine: single-writer
+    semantics make the race impossible there.
+    """
+    if not material_id:
+        return
+    (db.session.query(MaterialV2.id)
+     .filter_by(id=int(material_id))
+     .with_for_update()
+     .first())
+
+
+def material_global_available(material_id, *, exclude_usage_id=None):
+    """Sent minus used for one material across ALL scopes (may be negative).
+
+    The per-scope remaining map cannot see legacy usages booked outside
+    every stage scope (unlinked or stage-less rows), so the global totals
+    are the backstop that keeps the integrity report's
+    ``used <= sent`` invariant true for every new entry.
+    """
+    delivered_map, used_map = material_v2_qty_maps([int(material_id)])
+    used = float(used_map.get(int(material_id), 0.0) or 0.0)
+    if exclude_usage_id:
+        row = integrity_query(UsageLogV2.query).filter_by(id=int(exclude_usage_id)).first()
+        if row is not None:
+            used -= float(row.quantity or 0.0)
+    return float(delivered_map.get(int(material_id), 0.0) or 0.0) - used
+
+
+def validate_material_global_stock(material_id, quantity, *, exclude_usage_id=None, pending=0.0):
+    """Refuse usage that would take total used above total delivered.
+
+    ``pending`` is quantity already validated earlier in the same batch
+    submission, so a multi-row entry cannot overdraw in aggregate either.
+    Raises ValueError with an operator-actionable message.
+    """
+    available = material_global_available(material_id, exclude_usage_id=exclude_usage_id) - float(pending or 0.0)
+    if float(quantity or 0.0) > available + 1e-9:
+        delivered_map, used_map = material_v2_qty_maps([int(material_id)])
+        sent = float(delivered_map.get(int(material_id), 0.0) or 0.0)
+        used = float(used_map.get(int(material_id), 0.0) or 0.0)
+        if exclude_usage_id:
+            row = integrity_query(UsageLogV2.query).filter_by(id=int(exclude_usage_id)).first()
+            if row is not None:
+                used -= float(row.quantity or 0.0)
+        if available < -1e-9:
+            raise ValueError(
+                f'Usage exceeds total delivered stock for this material '
+                f'(sent {sent:,.2f}, already used {used:,.2f} — over-used by {-available:,.2f}). '
+                f'Record the missing delivery or void the excess usage first.')
+        raise ValueError(
+            f'Usage exceeds total delivered stock for this material '
+            f'(sent {sent:,.2f}, already used {used:,.2f}). '
+            f'Record the delivery first or reduce the usage.')
+
+
 def validate_delivery_reduction(delivery, new_quantity):
     """Keep already-consumed stock backed by its active delivery.
 
@@ -613,10 +676,19 @@ def validate_delivery_reduction(delivery, new_quantity):
     reduction = float(delivery.quantity or 0.0) - float(new_quantity)
     if reduction <= 0:
         return
+    lock_material_for_stock(delivery.material_id)
     available = _purchase_v2_available_in_scope_qty(
         delivery.purchase_id, delivery.project_id, delivery.stage_id, integrity=True)
     if reduction > available + 1e-9:
         raise ValueError('Cannot reduce or void delivery: stock has already been used. Void the usage first.')
+    # Global backstop: usages outside every stage scope (legacy rows) are
+    # invisible to the scope map above, so also keep the material's total
+    # used within its total delivered.
+    if delivery.material_id:
+        if reduction > material_global_available(delivery.material_id) + 1e-9:
+            raise ValueError(
+                'Cannot reduce or void delivery: total used of this material already '
+                'equals or exceeds its total delivered stock. Void the excess usage first.')
 
 
 def _purchase_v2_pending_rows(material_id=None, supplier_id=None, project_id=None):

@@ -37,7 +37,7 @@ from hdc.services.material_categories import (
     purchase_resolved_category_name,
 )
 from hdc.services.record_permissions import integrity_message, integrity_query
-from hdc.services.purchase import validate_material_unit_change, REGISTER_SORT_MODES, validate_delivery_reduction, _MATERIAL_V2_UNITS, _ensure_material_v2, _ensure_supplier_quick, _material_v2_available, _material_v2_delivered, _material_v2_used, material_v2_qty_maps, _material_v2_weighted_cost, _purchase_v2_available_in_scope_qty, _purchase_v2_delivered_qty, _purchase_v2_integrity_report, _purchase_v2_pending_rows, _repair_supplier_purchase_v2_ledger, _site_supplier_supplied_rows, _supplier_category_ids, _supplier_category_ids_map, _supplier_category_supplied_rows, _supplier_site_ids, _supplier_site_ids_map, _supplier_site_supplied_rows, _supplier_supplied_profile, _sync_purchase_category, _sync_purchase_v2_ledger, _sync_supplier_po_payment_status, _transfer_v2_material_between_scopes
+from hdc.services.purchase import validate_material_unit_change, REGISTER_SORT_MODES, validate_delivery_reduction, lock_material_for_stock, validate_material_global_stock, _MATERIAL_V2_UNITS, _ensure_material_v2, _ensure_supplier_quick, _material_v2_available, _material_v2_delivered, _material_v2_used, material_v2_qty_maps, _material_v2_weighted_cost, _purchase_v2_available_in_scope_qty, _purchase_v2_delivered_qty, _purchase_v2_integrity_report, _purchase_v2_pending_rows, _repair_supplier_purchase_v2_ledger, _site_supplier_supplied_rows, _supplier_category_ids, _supplier_category_ids_map, _supplier_category_supplied_rows, _supplier_site_ids, _supplier_site_ids_map, _supplier_site_supplied_rows, _supplier_supplied_profile, _sync_purchase_category, _sync_purchase_v2_ledger, _sync_supplier_po_payment_status, _transfer_v2_material_between_scopes
 from hdc.services.timekeeping import _has_recent_duplicate
 from hdc.utils.dates import _pkt_now_naive, _pkt_today
 from hdc.utils.format import _flt, _parse_date
@@ -1620,6 +1620,7 @@ def register(app):
         if row.is_void:
             flash('Cannot edit a voided usage record.', 'danger')
             return redirect(url_for('hdc_purchase_v2_usage_page'))
+        lock_material_for_stock(row.material_id)
         _date_raw = (request.form.get('date') or '').strip()
         try:
             _date = datetime.strptime(_date_raw, '%Y-%m-%d').date() if _date_raw else (row.date or _pkt_today())
@@ -1678,6 +1679,11 @@ def register(app):
                 return redirect(url_for('hdc_purchase_v2_usage_page'))
             avg_cost = _material_v2_weighted_cost(row.material_id)
             row.cost = float(avg_cost * qty)
+        try:
+            validate_material_global_stock(row.material_id, qty, exclude_usage_id=row.id)
+        except ValueError as exc:
+            flash(integrity_message('Edited usage exceeds total delivered stock for this material.', str(exc)), 'danger')
+            return redirect(url_for('hdc_purchase_v2_usage_page'))
         row.date = _date
         row.quantity = qty
         row.project_id = project_id
