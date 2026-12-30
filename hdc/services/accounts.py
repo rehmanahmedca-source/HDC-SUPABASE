@@ -1093,7 +1093,7 @@ def _create_account_transaction(payload, commit=True):
         return False, f'Transaction save failed: {ex}', []
 
 
-def _account_transaction_history(account_id=None, account_group=None, date_from=None, date_to=None, category=None, group_id=None, reference_id=None, limit=500, project_id=None, stage_id=None, tx_type=None, tx_direction=None, party_name=None, worker_id=None, return_query=False, include_void=False):
+def _account_transaction_history(account_id=None, account_group=None, date_from=None, date_to=None, category=None, group_id=None, reference_id=None, limit=500, project_id=None, stage_id=None, tx_type=None, tx_direction=None, party_name=None, worker_id=None, return_query=False, include_void=False, source_base=None):
     # Eager-load every relationship _account_txn_to_dict reads, so a 500-row
     # history is one query instead of ~5 lazy loads per row.
     q = (AccountTransaction.query
@@ -1164,6 +1164,14 @@ def _account_transaction_history(account_id=None, account_group=None, date_from=
             ),
             func.lower(func.coalesce(AccountTransaction.party_name, '')).like(wname_pat),
         ))
+    if source_base:
+        # Section filter: match the base exactly or with its ':' suffixes
+        # (':direct', ':step1', ...).  Manual rows (no source) never match.
+        _sb = str(source_base).strip().lower()
+        q = q.filter(or_(
+            func.lower(func.coalesce(AccountTransaction.source_type, '')) == _sb,
+            func.lower(func.coalesce(AccountTransaction.source_type, '')).like(_sb + ':%'),
+        ))
     q = q.order_by(AccountTransaction.date.desc(), AccountTransaction.id.desc())
     if return_query:
         return q
@@ -1195,6 +1203,7 @@ def _account_txn_to_dict(r):
         'reference_id': (r.reference_id or ''),
         'group_id': (r.group_id or ''),
         'source_type': (r.source_type or ''),
+        'source_label': account_source_label(r.source_type),
         'source_id': (int(r.source_id) if r.source_id is not None else None),
         'created_at': (r.created_at.isoformat(sep=' ') if r.created_at else ''),
     }
@@ -1205,6 +1214,51 @@ def _account_source_type_base(v):
     if not s:
         return ''
     return s.split(':', 1)[0].strip().lower()
+
+
+#: Human names for every ``AccountTransaction.source_type`` base -- the
+#: "which section made this entry" badge All Entries shows per row, and the
+#: section filter's vocabulary.  Keys are source bases (the part before any
+#: ``:direct``/``:step1`` suffix).
+ACCOUNT_SOURCE_LABELS = {
+    'cash_flow_entry_in': 'Record Money',
+    'cash_flow_entry_out': 'Record Money',
+    'cash_flow_entry_transfer': 'Record Money',
+    'labour_ledger_advance': 'Worker Advance',
+    'labour_ledger_payment': 'Worker Payment',
+    'labour_ledger_tip': 'Worker Tip',
+    'labour_ledger_settlement': 'Worker Settlement',
+    'worker_payment': 'Worker Payment',
+    'supplier_credit_payment': 'Supplier Payment',
+    'supplier_credit_tip': 'Supplier Tip',
+    'supplier_credit_settlement': 'Supplier Settlement',
+    'subcontract_payment_payment': 'Subcontractor Payment',
+    'subcontract_payment_tip': 'Subcontractor Tip',
+    'subcontract_payment_settlement': 'Subcontractor Settlement',
+    'subcontract_labour_payment': 'Subcontract Labour Payment',
+    'office_staff_ledger_advance': 'Staff Advance',
+    'office_staff_ledger_payment': 'Staff Salary',
+    'office_staff_ledger_tip': 'Staff Tip',
+    'office_expense': 'Office Expense',
+    'expense': 'Project Expense',
+    'owner_payment': 'Owner Receipt',
+    'purchase_v2_paid': 'Purchase Payment',
+    'personal_expense': 'Personal Expense',
+    'shared_expense': 'Shared Expense',
+    'shared_settlement': 'Shared Settlement',
+    'tool_rental_payment': 'Tool Rental Receipt',
+    'account_reversal': 'Reversal',
+}
+
+
+def account_source_label(source_type):
+    """Section name for a transaction's ``source_type`` (badge + filters)."""
+    base = _account_source_type_base(source_type)
+    if not base:
+        return 'Manual Entry'
+    if base in ACCOUNT_SOURCE_LABELS:
+        return ACCOUNT_SOURCE_LABELS[base]
+    return base.replace('_', ' ').title()
 
 
 def _account_txn_group_rows(txn_row):
@@ -1295,6 +1349,11 @@ def _sync_source_row_void_state(source_type, source_id, make_void=True, reason='
     sid = int(source_id or 0)
     if (not st) or (not sid):
         return True, ''
+    if st == 'account_reversal':
+        # Reversal rows point back at the original transaction; voiding the
+        # reversal group flips those rows themselves -- there is no separate
+        # source record to sync.
+        return True, ''
     row = None
     handled = True
     if st == 'owner_payment':
@@ -1303,14 +1362,31 @@ def _sync_source_row_void_state(source_type, source_id, make_void=True, reason='
         # Register documents mirror their posting's void state.  account_tx_id
         # stays intact so the forward link survives the round trip.
         row = CashFlowEntry.query.get(sid)
-    elif st in ('labour_ledger_advance', 'labour_ledger_payment', 'labour_ledger_tip', 'worker_payment'):
+    elif st in ('labour_ledger_advance', 'labour_ledger_payment', 'labour_ledger_tip',
+                'labour_ledger_settlement', 'worker_payment'):
         row = LabourLedger.query.get(sid)
     elif st in ('supplier_credit_payment', 'supplier_credit_tip', 'supplier_credit_settlement'):
         row = SupplierLedger.query.get(sid)
-    elif st in ('subcontract_payment_payment', 'subcontract_payment_tip'):
+    elif st in ('subcontract_payment_payment', 'subcontract_payment_tip',
+                'subcontract_payment_settlement'):
         row = SubcontractPayment.query.get(sid)
+    elif st == 'subcontract_labour_payment':
+        from hdc.models.subcontract import SubcontractLabourPayment
+        row = SubcontractLabourPayment.query.get(sid)
     elif st in ('office_staff_ledger_advance', 'office_staff_ledger_payment', 'office_staff_ledger_tip'):
         row = OfficeStaffLedger.query.get(sid)
+    elif st == 'personal_expense':
+        from hdc.models.accounts import PersonalExpense
+        row = PersonalExpense.query.get(sid)
+    elif st == 'shared_expense':
+        from hdc.models.shared_expenses import SharedExpense
+        row = SharedExpense.query.get(sid)
+    elif st == 'shared_settlement':
+        from hdc.models.shared_expenses import SharedSettlement
+        row = SharedSettlement.query.get(sid)
+    elif st == 'tool_rental_payment':
+        from hdc.models.tool_rental import ToolRentalPayment
+        row = ToolRentalPayment.query.get(sid)
     elif st == 'office_expense':
         row = OfficeExpense.query.get(sid)
     elif st == 'expense':
@@ -1328,7 +1404,8 @@ def _sync_source_row_void_state(source_type, source_id, make_void=True, reason='
     else:
         handled = False
     if not handled:
-        return True, ''
+        return False, (f'This entry type ({st}) cannot be voided from All Entries yet '
+                       f'— void it in its own section.')
     if not row:
         return False, f'Linked source row not found for {st}#{sid}.'
     ok, msg = _set_void_state_row(row, make_void=make_void, reason=reason)
@@ -1365,11 +1442,32 @@ def _sync_source_row_void_state(source_type, source_id, make_void=True, reason='
         # still showing as paid while the cash is gone.
         try:
             from hdc.services.cashflow_register import (
-                _cf_sync_settlement_effects_void, _cf_sync_worker_effect_void)
+                _cf_sync_project_effect_void, _cf_sync_settlement_effects_void,
+                _cf_sync_worker_effect_void)
             _cf_sync_worker_effect_void(row, make_void=make_void, reason=reason)
             _cf_sync_settlement_effects_void(row, make_void=make_void, reason=reason)
+            _cf_sync_project_effect_void(row, make_void=make_void, reason=reason)
         except Exception:
             return False, 'Linked cash-flow mirrors could not be synced.'
+        try:
+            from hdc.services.loans import (
+                restore_movement_for_entry, void_movement_for_entry)
+            if make_void:
+                void_movement_for_entry(row, reason=reason,
+                                        actor=_void_sync_actor_name(), commit=False)
+            else:
+                restore_movement_for_entry(row, commit=False)
+        except Exception:
+            return False, 'Linked loan movement could not be synced.'
+    if st == 'tool_rental_payment' and row is not None:
+        # The rental's paid/due totals are stored on the rental header and
+        # recomputed from its live payments -- flipping the payment alone
+        # would leave the header showing money that was just voided.
+        try:
+            from hdc.services.tool_rental import recalc_rental_totals
+            recalc_rental_totals(row.rental_id)
+        except Exception:
+            return False, 'Linked tool-rental totals could not be recomputed.'
     if st in ('office_staff_ledger_advance', 'office_staff_ledger_payment', 'office_staff_ledger_tip'):
         staff_row = OfficeStaff.query.get(int(getattr(row, 'staff_id', 0) or 0))
         if make_void:
@@ -1456,8 +1554,34 @@ def _accounts_update_manual_transaction(txn_id, payload):
     if duplicate:
         return False, 'Update would create a duplicate transaction.', 0
 
+    # Structural-amount types refuse amount/account changes here with
+    # guidance instead of silently desyncing their source section: a Record
+    # Money amount lives in the register's amend engine, a purchase payment
+    # amount IS the purchase total, and a shared-expense amount is split
+    # between heads.  Everything else propagates below.
+    _st_base = _account_source_type_base(row.source_type)
+    if _st_base in ('cash_flow_entry_in', 'cash_flow_entry_out', 'cash_flow_entry_transfer'):
+        from hdc.utils.money import to_minor as _to_minor
+        if (_to_minor(repl.get('amount') or 0) != _to_minor(row.amount or 0)
+                or int(repl.get('from_account_id') or 0) != int(row.from_account_id or 0)
+                or int(repl.get('to_account_id') or 0) != int(row.to_account_id or 0)
+                or (repl.get('party_name') or '').strip().lower() != (row.party_name or '').strip().lower()):
+            return False, ('This entry came from Record Money. Correct its amount, '
+                           'account or party from Transaction History so the worker / '
+                           'project mirrors stay in step.'), 0
+    elif _st_base == 'purchase_v2_paid':
+        if (float(repl.get('amount') or 0) != float(row.amount or 0)
+                or (repl.get('date') or None) != (row.date or None)):
+            return False, ('A purchase payment amount is the purchase total. '
+                           'Change it from Purchases, not All Entries.'), 0
+    elif _st_base == 'shared_expense':
+        if float(repl.get('amount') or 0) != float(row.amount or 0):
+            return False, ('A shared expense amount is split between heads. '
+                           'Change it from Shared Expenses, not All Entries.'), 0
+
     row.date = repl.get('date') or row.date
     row.amount = float(repl.get('amount') or 0.0)
+    sync_money_fields(row, 'amount', 'amount_minor')
     row.type = (repl.get('type') or row.type)
     row.from_account_id = int(repl.get('from_account_id') or row.from_account_id)
     row.to_account_id = (int(repl.get('to_account_id')) if repl.get('to_account_id') else None)
@@ -1477,28 +1601,168 @@ def _accounts_update_manual_transaction(txn_id, payload):
 
 
 def _sync_account_transaction_source_update(txn_row):
+    """Push an All Entries edit through to the linked source record.
+
+    Editing a synced transaction used to change only the accounts row, so
+    the worker / supplier / project side kept the old amount and the
+    sections silently disagreed.  Every 1-to-1 source now follows the edit
+    (amount, date, note, project/stage where the model carries them).  The
+    few types whose amount is structural -- Record Money amounts, purchase
+    payments, shared-expense splits -- are refused earlier in
+    :func:`_accounts_update_manual_transaction` with guidance instead.
+    """
     if not txn_row or not txn_row.source_type or not txn_row.source_id:
         return
-    source_type = _account_source_type_base(txn_row.source_type)
-    if source_type not in ('labour_ledger_advance', 'labour_ledger_payment', 'labour_ledger_tip'):
+    st = _account_source_type_base(txn_row.source_type)
+    sid = int(txn_row.source_id or 0)
+    note200 = (txn_row.note or '')[:200]
+    note250 = (txn_row.note or '')[:250]
+    amount = float(txn_row.amount or 0.0)
+
+    if st in ('labour_ledger_advance', 'labour_ledger_payment', 'labour_ledger_tip',
+              'labour_ledger_settlement', 'worker_payment'):
+        ledger_row = LabourLedger.query.get(sid)
+        if not ledger_row or ledger_row.is_void:
+            return
+        ledger_row.date = txn_row.date or ledger_row.date
+        ledger_row.activity_at = _activity_at_for(ledger_row.date)
+        ledger_row.amount = float(txn_row.amount or ledger_row.amount)
+        ledger_row.project_id = txn_row.project_id
+        ledger_row.stage_id = txn_row.stage_id
+        ledger_row.notes = (txn_row.note or ledger_row.notes)
+        _entry_type_map = {
+            'labour_ledger_advance': 'advance',
+            'labour_ledger_payment': 'payment',
+            'labour_ledger_tip': 'tip',
+        }
+        if st in _entry_type_map:
+            ledger_row.entry_type = _entry_type_map[st]
+        if str((txn_row.related_entity_type or '')).strip().lower() == 'worker' and txn_row.related_entity_id:
+            ledger_row.worker_id = int(txn_row.related_entity_id)
         return
-    ledger_row = LabourLedger.query.get(int(txn_row.source_id or 0))
-    if not ledger_row or ledger_row.is_void:
+
+    if st in ('supplier_credit_payment', 'supplier_credit_tip', 'supplier_credit_settlement'):
+        row = SupplierLedger.query.get(sid)
+        if row and not row.is_void:
+            row.amount = amount or row.amount
+            row.note = (txn_row.note or row.note or '')[:300]
         return
-    ledger_row.date = txn_row.date or ledger_row.date
-    ledger_row.activity_at = _activity_at_for(ledger_row.date)
-    ledger_row.amount = float(txn_row.amount or ledger_row.amount)
-    ledger_row.project_id = txn_row.project_id
-    ledger_row.stage_id = txn_row.stage_id
-    ledger_row.notes = (txn_row.note or ledger_row.notes)
-    if source_type == 'labour_ledger_advance':
-        ledger_row.entry_type = 'advance'
-    elif source_type == 'labour_ledger_payment':
-        ledger_row.entry_type = 'payment'
-    elif source_type == 'labour_ledger_tip':
-        ledger_row.entry_type = 'tip'
-    if str((txn_row.related_entity_type or '')).strip().lower() == 'worker' and txn_row.related_entity_id:
-        ledger_row.worker_id = int(txn_row.related_entity_id)
+
+    if st in ('subcontract_payment_payment', 'subcontract_payment_tip',
+              'subcontract_payment_settlement'):
+        from hdc.models.subcontract import SubcontractPayment
+        row = SubcontractPayment.query.get(sid)
+        if row and not row.is_void:
+            row.amount = amount or row.amount
+            row.date = txn_row.date or row.date
+            row.project_id = txn_row.project_id
+            row.stage_id = txn_row.stage_id
+            row.notes = note200 or row.notes
+        return
+
+    if st == 'subcontract_labour_payment':
+        from hdc.models.subcontract import SubcontractLabourPayment
+        row = SubcontractLabourPayment.query.get(sid)
+        if row and not row.is_void:
+            row.amount = amount or row.amount
+            row.date = txn_row.date or row.date
+            row.notes = note250 or row.notes
+        return
+
+    if st in ('office_staff_ledger_advance', 'office_staff_ledger_payment', 'office_staff_ledger_tip'):
+        row = OfficeStaffLedger.query.get(sid)
+        if row and not row.is_void:
+            row.amount = amount or row.amount
+            row.date = txn_row.date or row.date
+            row.notes = (txn_row.note or row.notes or '')[:300]
+            _staff = OfficeStaff.query.get(int(row.staff_id or 0))
+            if _staff:
+                _sync_office_staff_expense_from_ledger(_staff, row)
+        return
+
+    if st == 'office_expense':
+        row = OfficeExpense.query.get(sid)
+        if row and not row.is_void:
+            row.amount = amount or row.amount
+            row.date = txn_row.date or row.date
+            row.remarks = note250 or row.remarks
+        return
+
+    if st == 'expense':
+        row = Expense.query.get(sid)
+        if row and not row.is_void:
+            row.amount = amount or row.amount
+            row.date = txn_row.date or row.date
+            row.project_id = txn_row.project_id or row.project_id
+            row.stage_id = txn_row.stage_id
+            row.remarks = note200 or row.remarks
+        return
+
+    if st == 'owner_payment':
+        row = OwnerPayment.query.get(sid)
+        if row and not row.is_void:
+            row.amount = amount or row.amount
+            row.date = txn_row.date or row.date
+            if txn_row.project_id:
+                row.project_id = int(txn_row.project_id)
+            row.received_to_account_id = txn_row.to_account_id
+            row.remarks = note200 or row.remarks
+        return
+
+    if st == 'personal_expense':
+        row = PersonalExpense.query.get(sid)
+        if row and not row.is_void:
+            row.amount = amount or row.amount
+            row.date = txn_row.date or row.date
+            row.remarks = note250 or row.remarks
+            if (txn_row.party_name or '').strip():
+                row.beneficiary_name = txn_row.party_name.strip()[:100]
+        return
+
+    if st == 'shared_expense':
+        # Amount is structural (split between heads) and refused earlier;
+        # date / note / reference simply follow.
+        from hdc.models.shared_expenses import SharedExpense
+        row = SharedExpense.query.get(sid)
+        if row and not row.is_void:
+            row.date = txn_row.date or row.date
+            row.note = (txn_row.note or row.note or '')[:400]
+            row.reference = (txn_row.reference_id or row.reference or '')[:120]
+        return
+
+    if st == 'shared_settlement':
+        from hdc.models.shared_expenses import SharedSettlement
+        row = SharedSettlement.query.get(sid)
+        if row and not row.is_void:
+            row.amount = amount or row.amount
+            sync_money_fields(row, 'amount', 'amount_minor')
+            row.date = txn_row.date or row.date
+            row.note = (txn_row.note or row.note or '')[:300]
+        return
+
+    if st == 'tool_rental_payment':
+        from hdc.models.tool_rental import ToolRentalPayment
+        row = ToolRentalPayment.query.get(sid)
+        if row and not row.is_void:
+            row.amount = amount or row.amount
+            row.payment_date = txn_row.date or row.payment_date
+            row.notes = (txn_row.note or row.notes or '')[:300]
+            row.received_to_account_id = txn_row.to_account_id
+            from hdc.services.tool_rental import recalc_rental_totals
+            recalc_rental_totals(row.rental_id)
+        return
+
+    if st in ('cash_flow_entry_in', 'cash_flow_entry_out', 'cash_flow_entry_transfer'):
+        # Amount / accounts / party edits were refused earlier (Transaction
+        # History's Correct owns those); date, note and reference follow.
+        entry = CashFlowEntry.query.get(sid)
+        if entry and not entry.is_void:
+            if txn_row.date:
+                _time = entry.date_posted.time() if entry.date_posted else datetime.min.time()
+                entry.date_posted = datetime.combine(txn_row.date, _time)
+            entry.note = txn_row.note or None
+            entry.reference = txn_row.reference_id or None
+        return
 
 
 def _accounts_toggle_transaction_void_state(txn_id, make_void=True, reason='', actor=None):

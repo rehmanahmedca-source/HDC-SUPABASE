@@ -937,14 +937,20 @@ def register(app):
         # left alive the tip reconciler re-creates the tip on the next page load
         # (LABOUR_AUDIT #3) or the project keeps a write-off the worker owes
         # again -- so void the expense together with the ledger row.
-        linked = _linked_expense_for_labour_ledger(row)
-        if linked is not None and not linked.is_void:
-            linked.is_void = True
-            linked.void_reason = reason
-            linked.voided_at = row.voided_at
-        _accounts_set_void_by_source(f'labour_ledger_{row.entry_type}', row.id, True)
-        _accounts_set_void_by_source('worker_payment', row.id, True)
-        db.session.commit()
+        linked = None
+        try:
+            linked = _linked_expense_for_labour_ledger(row)
+            if linked is not None and not linked.is_void:
+                linked.is_void = True
+                linked.void_reason = reason
+                linked.voided_at = row.voided_at
+            _accounts_set_void_by_source(f'labour_ledger_{row.entry_type}', row.id, True)
+            _accounts_set_void_by_source('worker_payment', row.id, True)
+            db.session.commit()
+        except Exception as exc:  # never 500 a money action; tell the user instead
+            db.session.rollback()
+            flash(f'Unable to void ledger entry: {exc}', 'danger')
+            return redirect(url_for('hdc_worker_ledger', wid=wid))
         extra = ' Linked tip/settlement expense voided as well.' if linked is not None else ''
         flash('Ledger entry voided successfully.' + extra, 'success')
         return redirect(url_for('hdc_worker_ledger', wid=wid))
@@ -974,14 +980,20 @@ def register(app):
         # Bring the mirrored expense back with it, otherwise the tip reconciler
         # would treat the active tip as unsynced and project cost would stay
         # reduced for a settlement that is owed again (LABOUR_AUDIT #3).
-        linked = _linked_expense_for_labour_ledger(row)
-        if linked is not None and linked.is_void:
-            linked.is_void = False
-            linked.void_reason = None
-            linked.voided_at = None
-        _accounts_set_void_by_source(f'labour_ledger_{row.entry_type}', row.id, False)
-        _accounts_set_void_by_source('worker_payment', row.id, False)
-        db.session.commit()
+        linked = None
+        try:
+            linked = _linked_expense_for_labour_ledger(row)
+            if linked is not None and linked.is_void:
+                linked.is_void = False
+                linked.void_reason = None
+                linked.voided_at = None
+            _accounts_set_void_by_source(f'labour_ledger_{row.entry_type}', row.id, False)
+            _accounts_set_void_by_source('worker_payment', row.id, False)
+            db.session.commit()
+        except Exception as exc:  # never 500 a money action; tell the user instead
+            db.session.rollback()
+            flash(f'Unable to restore ledger entry: {exc}', 'danger')
+            return redirect(url_for('hdc_worker_ledger', wid=wid))
         extra = ' Linked tip/settlement expense restored as well.' if linked is not None else ''
         flash('Ledger entry restored successfully.' + extra, 'success')
         return redirect(url_for('hdc_worker_ledger', wid=wid))

@@ -74,6 +74,16 @@
                 </select>
             </div>
 
+            <div class="col-md-3">
+                <label class="form-label">Section / Source</label>
+                <select name="source" class="form-select">
+                    <option value="">All Sections</option>
+                    {% for value, label in source_options %}
+                    <option value="{{ value }}" {% if filter_source == value %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
             {# ── ROW 2: WHO PAID/RECEIVED — Worker, Party Name (free text) ── #}
             <div class="col-12"><div class="small fw-semibold text-muted text-uppercase mt-2" style="letter-spacing:.04em;">Party / Worker</div></div>
             <div class="col-md-4">
@@ -216,6 +226,7 @@
                         <div class="small">{{ (r.category or '')|title }}</div>
                         <div class="small text-muted text-truncate-cell" title="Ref: {{ r.reference_id or '-' }}">Ref: {{ r.reference_id or '-' }}</div>
                         <div class="small text-muted text-truncate-cell" title="Grp: {{ r.group_id or '-' }}">Grp: {{ r.group_id or '-' }}</div>
+                        <div class="small text-muted">Source: {{ r.source_label or 'Manual Entry' }}</div>
                         {% if r.is_void %}
                         <div class="small text-danger text-truncate-cell" title="Voided: {{ r.void_reason or 'Voided from Accounts' }} — by {{ r.voided_by or 'system' }} on {{ r.voided_at.strftime('%Y-%m-%d %H:%M') if r.voided_at else '-' }}">
                             <i class="fas fa-ban me-1"></i>Voided: {{ r.void_reason or 'Voided from Accounts' }} · {{ r.voided_by or 'system' }} · {{ r.voided_at.strftime('%Y-%m-%d %H:%M') if r.voided_at else '-' }}

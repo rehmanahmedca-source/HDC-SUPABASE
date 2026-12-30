@@ -18,7 +18,7 @@ from hdc.models.office import OfficeStaff
 from hdc.models.projects import Project, Stage
 from hdc.models.subcontract import Subcontractor
 from hdc.models.workforce import Worker
-from hdc.services.accounts import _ACCOUNT_LOAN_INTENTS, _ACCOUNT_TXN_CATEGORIES, _ACCOUNT_TXN_FORM_OPTIONS, _ACCOUNT_TXN_TYPES, _ACCOUNT_TYPES, _account_dashboard_kpis, _account_dashboard_subgroups, _account_entity_label, _account_group_mode_for_row, _account_intent_field_matrix, _account_kpi_detail_context, _account_ledger_rows, _account_reverse_transaction_group, _account_running_balance_rows, _account_transaction_history, _account_tx_direction_for_type, _account_txn_group_rows, _accounts_reconciliation_findings, _accounts_set_void_by_source, _accounts_toggle_transaction_void_state, _accounts_update_manual_transaction, _create_account, _create_accounts_transaction_with_sync, _list_accounts_with_balances, _resolve_account_type
+from hdc.services.accounts import ACCOUNT_SOURCE_LABELS, _ACCOUNT_LOAN_INTENTS, account_source_label, _ACCOUNT_TXN_CATEGORIES, _ACCOUNT_TXN_FORM_OPTIONS, _ACCOUNT_TXN_TYPES, _ACCOUNT_TYPES, _account_dashboard_kpis, _account_dashboard_subgroups, _account_entity_label, _account_group_mode_for_row, _account_intent_field_matrix, _account_kpi_detail_context, _account_ledger_rows, _account_reverse_transaction_group, _account_running_balance_rows, _account_transaction_history, _account_tx_direction_for_type, _account_txn_group_rows, _accounts_reconciliation_findings, _accounts_set_void_by_source, _accounts_toggle_transaction_void_state, _accounts_update_manual_transaction, _create_account, _create_accounts_transaction_with_sync, _list_accounts_with_balances, _resolve_account_type
 from hdc.services.accounts_manage import delete_account
 from hdc.services.aggregation import _running_projects_receivable_rows
 from hdc.services.ledger import _office_staff_ledger_snapshot, _office_staff_ledger_snapshots, _personal_expense_month, _personal_expense_total
@@ -777,6 +777,7 @@ def register(app):
         project_id = request.args.get('project_id', type=int)
         stage_id = request.args.get('stage_id', type=int)
         tx_type = (request.args.get('transaction_type') or request.args.get('type') or '').strip().lower()
+        filter_source = (request.args.get('source') or '').strip().lower() or None
         tx_direction = _normalize_account_tx_direction((request.args.get('direction') or '').strip().lower())
         category = (request.args.get('category') or '').strip().lower()
         group_id = (request.args.get('group_id') or '').strip()
@@ -822,11 +823,14 @@ def register(app):
             worker_id=(worker_id_f or None),
             return_query=True,
             include_void=True,
+            source_base=filter_source,
         )
         pg_total_items = base_query.count()
         pg_total_pages = max(1, (pg_total_items + per_page - 1) // per_page) if pg_total_items else 1
         page = min(page, pg_total_pages)
         history_rows = base_query.offset((page - 1) * per_page).limit(per_page).all()
+        for _row in history_rows:
+            _row.source_label = account_source_label(_row.source_type)
         running_map = _account_running_balance_rows(history_rows, account_id=(account_id or None))
         latest_print_txn = None
         if print_txn_id:
@@ -897,6 +901,7 @@ def register(app):
             'reference_id': reference_id or '',
             'party_name': party_name or '',
             'worker_id': worker_id_f or '',
+            'source': filter_source or '',
             'date_from': (date_from.isoformat() if date_from else ''),
             'date_to': (date_to.isoformat() if date_to else ''),
             'show_auto_person': (1 if show_auto_person else 0),
@@ -994,6 +999,8 @@ def register(app):
             party_name_options=[name for name in known_party_names()
                                 if party_name_key(name) not in _suspended_worker_keys],
             filter_worker_id=worker_id_f,
+            filter_source=filter_source or '',
+            source_options=sorted(ACCOUNT_SOURCE_LABELS.items(), key=lambda kv: kv[1]),
             filter_date_from=(date_from.isoformat() if date_from else ''),
             filter_date_to=(date_to.isoformat() if date_to else ''),
             latest_print_txn=latest_print_txn,
