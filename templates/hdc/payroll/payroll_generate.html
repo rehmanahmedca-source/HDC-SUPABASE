@@ -35,6 +35,14 @@
                 <form method="POST" class="mt-3" data-hdc-confirm="Pay all pending balances for payroll run #{{ selected_run.id }}?">
                     <input type="hidden" name="action" value="pay_all">
                     <input type="hidden" name="run_id" value="{{ selected_run.id }}">
+                    <div class="mb-2">
+                        <label class="form-label">Paid From (Account) *</label>
+                        <select name="account_id" class="form-select" required>
+                            {% for acc in pay_accounts %}
+                            <option value="{{ acc.id }}" {% if acc.id == default_pay_account_id %}selected{% endif %}>{{ acc.name }} ({{ 'Bank' if (acc.type or '')|lower == 'bank' else 'Cash' }})</option>
+                            {% endfor %}
+                        </select>
+                    </div>
                     <button type="submit" class="btn btn-mint btn-sm w-100"><i class="fas fa-money-check-dollar me-1"></i>Pay All Pending</button>
                 </form>
                 <form method="POST" action="{{ url_for('hdc_payroll_delete', run_id=selected_run.id) }}" class="mt-3" data-hdc-confirm="Delete payroll run #{{ selected_run.id }}? This will also remove linked payroll payment entries.">
@@ -227,6 +235,11 @@
                                 <input type="hidden" name="run_id" value="{{ selected_run.id }}">
                                 <input type="hidden" name="worker_id" value="{{ r.worker.id }}">
                                 <input type="hidden" name="amount" value="{{ "{:.2f}".format(r.balance or 0) }}">
+                                <select name="account_id" class="form-select form-select-sm d-inline-block w-auto mb-1" required title="Paid from account">
+                                    {% for acc in pay_accounts %}
+                                    <option value="{{ acc.id }}" {% if acc.id == default_pay_account_id %}selected{% endif %}>{{ acc.name }}</option>
+                                    {% endfor %}
+                                </select>
                                 <button type="submit" class="btn btn-sm btn-mint">
                                     <i class="fas fa-money-bill-wave me-1"></i>Pay Balance
                                 </button>

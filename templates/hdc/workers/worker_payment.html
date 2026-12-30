@@ -32,6 +32,16 @@
                     value="{{ (payable_amount or 0) | int }}" placeholder="0.00" onwheel="this.blur();" required>
                 <div class="form-text text-danger">If amount is greater than payable, choose either Tip or Excess as Advance below.</div>
             </div>
+            <div class="mb-3">
+                <label class="form-label">Paid From (Account) *</label>
+                <select name="account_id" class="form-select" required>
+                    {% for acc in pay_accounts %}
+                    <option value="{{ acc.id }}" {% if acc.id == default_pay_account_id %}selected{% endif %}>{{ acc.name }} ({{ 'Bank' if (acc.type or '')|lower == 'bank' else 'Cash' }})</option>
+                    {% endfor %}
+                </select>
+                <div class="form-text">The payment is recorded against this account — its balance updates immediately.</div>
+            </div>
+
             <div class="form-check mb-2">
                 <input class="form-check-input" type="checkbox" name="overpay_as_tip" id="overpayAsTip">
                 <label class="form-check-label" for="overpayAsTip">

@@ -824,5 +824,79 @@ class TestCashRowChecks(LabourTestCase):
         self.assertIn('CASH_BEFORE_WORKER_RECORD', out)
 
 
+
+
+class TestWorkerPaymentAccountChoice(LabourTestCase):
+    """Worker Ledger payments record WHICH account the money left.
+
+    The payment/advance pages used to book every amount against the
+    default company cash with no way to say otherwise, leaving records
+    nobody could trace back to the real account.
+    """
+
+    def _bank_account(self, name='Test Bank Account'):
+        from hdc.services.accounts import _create_account
+        from hdc.utils.money import sync_money_fields
+        row, message = _create_account(name, 'bank', opening_balance=500000.0,
+                                       bank_name='Test Bank',
+                                       account_number='PK00TEST123456789012')
+        self.assertIsNotNone(row, message)
+        sync_money_fields(row, 'opening_balance', 'opening_balance_minor')
+        db.session.commit()
+        return row
+
+    def _pay(self, w, amount, **extra):
+        data = {
+            'date': (D0 + timedelta(days=5)).isoformat(),
+            'amount': amount, 'notes': 'account choice test',
+            '_csrf_token': self._token(),
+        }
+        data.update(extra)
+        return self.client.post(f'/hdc/workers/{w.id}/payment', data=data,
+                                follow_redirects=True)
+
+    def test_payment_and_advance_pages_offer_account_picker(self):
+        bank = self._bank_account()
+        w = self._make_worker()
+        for url in (f'/hdc/workers/{w.id}/payment', f'/hdc/workers/{w.id}/advance'):
+            html = self.client.get(url).get_data(as_text=True)
+            self.assertIn('name="account_id"', html, url)
+            self.assertIn(bank.name, html, url)
+
+    def test_payment_posts_from_chosen_account(self):
+        bank = self._bank_account()
+        w = self._make_worker()
+        self._time_entry(w, 0, wage=3000.0)
+        response = self._pay(w, 1000.0, account_id=str(bank.id))
+        self.assertEqual(response.status_code, 200)
+        txn = (AccountTransaction.query
+               .filter(AccountTransaction.source_type.like('labour_ledger_payment%'))
+               .order_by(AccountTransaction.id.desc()).first())
+        self.assertIsNotNone(txn)
+        self.assertEqual(int(txn.from_account_id), int(bank.id))
+
+    def test_advance_posts_from_chosen_account(self):
+        bank = self._bank_account()
+        w = self._make_worker()
+        response = self.client.post(f'/hdc/workers/{w.id}/advance', data={
+            'date': (D0 + timedelta(days=5)).isoformat(), 'amount': 700.0,
+            'account_id': str(bank.id), 'notes': 'adv acct',
+            '_csrf_token': self._token(),
+        }, follow_redirects=True)
+        self.assertEqual(response.status_code, 200)
+        txn = (AccountTransaction.query
+               .filter(AccountTransaction.source_type.like('labour_ledger_advance%'))
+               .order_by(AccountTransaction.id.desc()).first())
+        self.assertIsNotNone(txn)
+        self.assertEqual(int(txn.from_account_id), int(bank.id))
+
+    def test_unknown_account_is_refused(self):
+        w = self._make_worker()
+        self._time_entry(w, 0, wage=3000.0)
+        response = self._pay(w, 1000.0, account_id='999999')
+        self.assertIn('valid account', response.get_data(as_text=True))
+        self.assertEqual(
+            LabourLedger.query.filter_by(worker_id=w.id, entry_type='payment').count(), 0)
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

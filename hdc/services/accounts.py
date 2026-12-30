@@ -3717,11 +3717,21 @@ def _accounts_post_personal_expense_row(personal_expense_row, commit=False):
     return _accounts_post_transaction(payload, source_type='personal_expense', source_id=(personal_expense_row.id if personal_expense_row else None), commit=commit)
 
 
-def _accounts_post_labour_ledger_row(ledger_row, worker_name='', commit=False):
+def _accounts_post_labour_ledger_row(ledger_row, worker_name='', commit=False, from_account_id=None):
     et = (ledger_row.entry_type or '').strip().lower()
     if et not in ('payment', 'tip', 'advance'):
         return True, '', []
     company = _accounts_default_company_cash()
+    # The paying screen chooses which account the money left (worker
+    # payment/advance and payroll pages offer the choice); without a
+    # valid choice the default company cash account is used, as before.
+    source_account = None
+    if from_account_id:
+        candidate = db.session.get(Account, int(from_account_id))
+        if candidate is not None and not bool(getattr(candidate, 'is_void', False)):
+            source_account = candidate
+    if source_account is None:
+        source_account = company
     worker_label = _normalize_name_ci(worker_name) or f'Worker #{ledger_row.worker_id}'
     worker_acc = _accounts_party_account(worker_label, 'person')
     tx_type = 'advance_to_person' if et == 'advance' else 'payroll'
@@ -3730,9 +3740,9 @@ def _accounts_post_labour_ledger_row(ledger_row, worker_name='', commit=False):
         'date': (ledger_row.date.isoformat() if ledger_row and ledger_row.date else _pkt_today().isoformat()),
         'type': tx_type,
         'amount': float(ledger_row.amount or 0.0),
-        'from_account_id': (company.id if company else None),
+        'from_account_id': (source_account.id if source_account else None),
         'to_account_id': (worker_acc.id if worker_acc else None),
-        'executed_by_account_id': (company.id if company else None),
+        'executed_by_account_id': (source_account.id if source_account else None),
         'project_id': (ledger_row.project_id if ledger_row else None),
         'stage_id': (ledger_row.stage_id if ledger_row else None),
         'related_entity_type': 'worker',
@@ -3784,9 +3794,13 @@ def _accounts_upsert_labour_ledger_txn(worker_row, ledger_row, commit=False):
         existing.date = (ledger_row.date or existing.date or _pkt_today())
         existing.type = 'advance_to_person' if et == 'advance' else 'payroll'
         existing.amount = float(ledger_row.amount or 0.0)
-        existing.from_account_id = int(company.id if company else existing.from_account_id)
+        # Keep the account the money originally left; only fill it from
+        # the default company cash when the existing row has none.
+        if not existing.from_account_id and company:
+            existing.from_account_id = int(company.id)
         existing.to_account_id = int(worker_acc.id if worker_acc else (existing.to_account_id or 0)) or None
-        existing.executed_by_account_id = int(company.id if company else existing.executed_by_account_id)
+        if not existing.executed_by_account_id and company:
+            existing.executed_by_account_id = int(company.id)
         existing.project_id = (ledger_row.project_id if ledger_row.project_id else None)
         existing.stage_id = (ledger_row.stage_id if ledger_row.stage_id else None)
         existing.related_entity_type = 'worker'
