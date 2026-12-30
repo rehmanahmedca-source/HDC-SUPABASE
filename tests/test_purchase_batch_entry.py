@@ -451,6 +451,93 @@ class PurchaseBatchEntryTest(IsolatedAppTest):
         with self.app.app_context():
             self.assertEqual(db.session.get(Delivery, did).quantity, 3.0)
 
+    def test_po_price_edit_reprices_all_linked_usages(self):
+        # Booked at the old rate of 500: 4 used here (real form post) ...
+        self.form(
+            '/hdc/purchase-v2/delivered',
+            purchase_id=str(self.po_id),
+            project_id=str(self.proj_id),
+            stage_id=str(self.stage_id),
+            quantity='10',
+        )
+        self._usage_form(4)
+        # ... 3 used at a second project (planted at the same old rate),
+        # plus controls that must NOT be repriced: an unlinked (no-PO)
+        # usage and a void usage.
+        proj_b, stage_b = self._plant_other_scope(2)
+        with self.app.app_context():
+            db.session.add(UsageLogV2(
+                purchase_id=self.po_id, material_id=self.mat_id,
+                project_id=proj_b, stage_id=stage_b,
+                quantity=3.0, cost=1500.0, is_void=False))
+            db.session.add(UsageLogV2(
+                purchase_id=self.po_id, material_id=self.mat_id,
+                project_id=self.proj_id, stage_id=self.stage_id,
+                quantity=2.0, cost=999.0, is_void=True))
+            db.session.commit()
+
+        # Edit the PO price 500 -> 600 through the web form.
+        self.form(
+            f'/hdc/purchase-v2/purchases/{self.po_id}/edit',
+            supplier_id=str(self.sup_id),
+            material_id=str(self.mat_id),
+            unit_price='600',
+            quantity='10',
+            payment_status='unpaid',
+        )
+        with self.app.app_context():
+            po = db.session.get(PurchaseV2, self.po_id)
+            self.assertEqual(po.unit_price, 600.0)
+            self.assertEqual(po.total_amount, 6000.0)
+            live_linked = (UsageLogV2.query
+                           .filter(UsageLogV2.purchase_id == self.po_id,
+                                   UsageLogV2.is_void == False)  # noqa: E712
+                           .order_by(UsageLogV2.id).all())
+            self.assertEqual([r.cost for r in live_linked], [2400.0, 1800.0])
+            # Unlinked and void rows are history/unrelated: untouched.
+            unlinked = UsageLogV2.query.filter(UsageLogV2.purchase_id.is_(None)).one()
+            self.assertEqual(unlinked.cost, 1000.0)
+            voided = UsageLogV2.query.filter(UsageLogV2.is_void == True).one()  # noqa: E712
+            self.assertEqual(voided.cost, 999.0)
+            # Sections that read usage/Purchase totals now agree: site
+            # stock in scope A is 10 delivered - 4 used = 6 at the new
+            # weighted rate of 600.
+            from hdc.services.project_costs import project_material_stock_value
+            self.assertEqual(project_material_stock_value(self.proj_id), 3600.0)
+
+    def test_api_po_price_put_reprices_usages_and_reports_delta(self):
+        self._plant_delivery(self.proj_id, self.stage_id, 10)
+        payload = self.api('/api/v2/purchase/usage', {
+            'purchase_id': self.po_id,
+            'material_id': self.mat_id,
+            'project_id': self.proj_id,
+            'stage_id': self.stage_id,
+            'quantity': 5,
+        })
+        self.assertTrue(payload['ok'])
+        with self.app.app_context():
+            self.assertEqual(
+                UsageLogV2.query.filter_by(is_void=False).one().cost, 2500.0)
+
+        payload = self.api(
+            f'/api/v2/purchase/purchases/{self.po_id}',
+            {
+                'supplier_id': self.sup_id,
+                'material_id': self.mat_id,
+                'unit_price': 700,
+                'quantity': 10,
+                'payment_status': 'unpaid',
+            },
+            method='PUT',
+        )
+        self.assertTrue(payload['ok'])
+        self.assertEqual(payload['total_amount'], 7000.0)
+        self.assertEqual(payload['usage_costs_updated'], 1)
+        self.assertEqual(payload['usage_cost_delta'], 1000.0)
+        with self.app.app_context():
+            self.assertEqual(
+                UsageLogV2.query.filter_by(is_void=False).one().cost, 3500.0)
+
 
 if __name__ == '__main__':
     unittest.main()
