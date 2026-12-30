@@ -24,7 +24,7 @@ a smooth, unified entry point for all money operations.
 from datetime import date
 from typing import Dict, List
 
-from sqlalchemy import func
+from sqlalchemy import case, func
 
 from hdc.extensions import db
 from hdc.models.accounts import Account, AccountTransaction, Expense, OwnerPayment, PersonalExpense
@@ -32,7 +32,7 @@ from hdc.models.cashflow import CashFlowEntry
 from hdc.models.materials import PurchaseV2, Supplier, SupplierLedger
 from hdc.models.office import OfficeExpense, OfficeStaff, OfficeStaffLedger
 from hdc.models.projects import Project, Stage
-from hdc.models.subcontract import SubcontractPayment, Subcontractor
+from hdc.models.subcontract import SubcontractAttendance, SubcontractPayment, Subcontractor
 from hdc.models.tool_rental import ToolRental, ToolRentalDiscount, ToolRentalPayment
 from hdc.models.workforce import LabourLedger, Worker
 from hdc.services.accounts import (
@@ -585,22 +585,65 @@ def get_pending_payables_detailed():
     subs_pending = []
     try:
         subs = Subcontractor.query.order_by(Subcontractor.name.asc()).all()
-        for s in subs:
-            pending = max(0.0, float(s.payable_balance or 0.0))
-            if pending > 0.01:
-                proj_name = s.project.name if getattr(s, "project", None) and getattr(s.project, "name", None) else ""
-                stage_name = s.stage_rel.name if getattr(s, "stage_rel", None) and getattr(s.stage_rel, "name", None) else ""
-                subs_pending.append({
-                    "id": s.id,
-                    "name": s.name,
-                    "code": s.subcontractor_code or f"SUB-{s.id}",
-                    "pending": pending,
-                    "paid": float(s.total_cleared or 0.0),
-                    "total": float(s.payable_amount or 0.0),
-                    "project": proj_name,
-                    "stage": stage_name,
-                    "type": "subcontractor",
-                })
+        if subs:
+            # Batched equivalents of the per-row properties (payable_amount,
+            # total_cleared, logged progress): three grouped queries instead
+            # of several queries plus two relationship loads per subcontractor.
+            sub_ids = [s.id for s in subs]
+            cleared_map = {}
+            for sid, paid_sum, settled_sum in (
+                db.session.query(
+                    SubcontractPayment.subcontractor_id,
+                    func.coalesce(func.sum(case((
+                        func.trim(func.lower(func.coalesce(SubcontractPayment.entry_type, 'payment'))) != 'settlement',
+                        SubcontractPayment.amount), else_=0.0)), 0.0),
+                    func.coalesce(func.sum(case((
+                        func.trim(func.lower(func.coalesce(SubcontractPayment.entry_type, 'payment'))) == 'settlement',
+                        SubcontractPayment.amount), else_=0.0)), 0.0),
+                ).filter(SubcontractPayment.subcontractor_id.in_(sub_ids),
+                         SubcontractPayment.is_void == False)
+                .group_by(SubcontractPayment.subcontractor_id).all()):
+                cleared_map[int(sid)] = float(paid_sum or 0.0) + float(settled_sum or 0.0)
+            logged_map = {int(sid): float(total or 0.0) for sid, total in db.session.query(
+                SubcontractAttendance.subcontractor_id,
+                func.coalesce(func.sum(SubcontractAttendance.work_done_pct), 0.0))
+                .filter(SubcontractAttendance.subcontractor_id.in_(sub_ids))
+                .group_by(SubcontractAttendance.subcontractor_id).all()}
+            proj_ids = {s.project_id for s in subs if s.project_id}
+            stage_ids = {s.stage_id for s in subs if s.stage_id}
+            proj_names = ({int(pr.id): (pr.name or '') for pr in
+                           Project.query.filter(Project.id.in_(proj_ids)).all()}
+                          if proj_ids else {})
+            stage_names = ({int(st.id): (st.name or '') for st in
+                            Stage.query.filter(Stage.id.in_(stage_ids)).all()}
+                           if stage_ids else {})
+            for s in subs:
+                if (s.contract_type or '') == 'sqft':
+                    contract_value = float(s.rate_per_sqft or 0.0) * float(s.total_sqft or 0.0)
+                else:
+                    contract_value = float(s.lump_sum_amount or 0.0)
+                logged_pct = logged_map.get(s.id, 0.0)
+                manual_pct = float(s.work_done_percentage or 0.0)
+                eff_base = manual_pct if manual_pct > 0 else logged_pct
+                eff_pct = max(0.0, min(100.0, eff_base))
+                gross = contract_value * eff_pct / 100.0
+                cap = max(0.0, contract_value
+                          - contract_value * float(s.retention_percentage or 0.0) / 100.0)
+                payable_amount = max(0.0, min(gross, cap))
+                cleared = cleared_map.get(s.id, 0.0)
+                pending = max(0.0, payable_amount - cleared)
+                if pending > 0.01:
+                    subs_pending.append({
+                        "id": s.id,
+                        "name": s.name,
+                        "code": s.subcontractor_code or f"SUB-{s.id}",
+                        "pending": pending,
+                        "paid": cleared,
+                        "total": payable_amount,
+                        "project": proj_names.get(s.project_id, '') if s.project_id else '',
+                        "stage": stage_names.get(s.stage_id, '') if s.stage_id else '',
+                        "type": "subcontractor",
+                    })
     except Exception:
         pass
     subs_pending = sorted(subs_pending, key=lambda x: x["pending"], reverse=True)
@@ -673,25 +716,62 @@ def get_pending_payables_detailed():
     # the list always came back empty.  A project that still owes money is one
     # that has not been closed — the same statuses the entry form refuses to
     # book against.
+    #
+    # Batched: owner-contract value (stages) and total received (owner
+    # payments) are each one grouped query, instead of the Project properties
+    # re-summing stages/payments per project.
     projects_receivable = []
     try:
         closed_statuses = ('completed', 'closed', 'cancelled', 'canceled', 'inactive')
         projects = (Project.query
                     .filter(~func.lower(func.coalesce(Project.status, '')).in_(closed_statuses))
                     .order_by(Project.name.asc()).all())
-        for p in projects:
-            pending = max(0.0, float(p.remaining_receivable or 0.0))
-            if pending > 0.01:
-                projects_receivable.append({
-                    "id": p.id,
-                    "name": p.name,
-                    "code": p.project_code or f"PRJ-{p.id}",
-                    "client": p.client or "",
-                    "pending": pending,
-                    "paid": float(p.total_received or 0.0),
-                    "total": float(p.owner_contract_value or 0.0),
-                    "type": "project",
-                })
+        if projects:
+            pids = [p.id for p in projects]
+            received_map = {int(pid): float(total or 0.0) for pid, total in db.session.query(
+                OwnerPayment.project_id,
+                func.coalesce(func.sum(OwnerPayment.amount), 0.0))
+                .filter(OwnerPayment.project_id.in_(pids),
+                        OwnerPayment.is_void == False)
+                .group_by(OwnerPayment.project_id).all()}
+            stage_value_map = {}
+            for pid, basis, lump, rate, discount, qty in db.session.query(
+                    Stage.project_id, Stage.contract_basis, Stage.lump_sum_value,
+                    Stage.rate_per_sqft, Stage.discount_per_sqft, Stage.qty_sqft) \
+                    .filter(Stage.project_id.in_(pids)).all():
+                if basis == 'Lump Sum':
+                    stage_val = float(lump or 0.0)
+                elif basis == 'Per Sq Ft':
+                    stage_val = (float(rate or 0.0) - float(discount or 0.0)) * float(qty or 0.0)
+                else:
+                    stage_val = 0.0
+                stage_value_map[int(pid)] = stage_value_map.get(int(pid), 0.0) + stage_val
+            for p in projects:
+                stage_value = stage_value_map.get(p.id, 0.0)
+                if stage_value > 0:
+                    contract_total = stage_value
+                elif p.contract_type == 'sqft':
+                    contract_total = (float(p.total_constructed_sqft or 0)
+                                      * float(p.owner_rate_per_sqft or 0))
+                elif p.contract_type == 'lump_sum':
+                    contract_total = float(p.owner_lump_sum or 0)
+                else:
+                    contract_total = ((float(p.total_constructed_sqft or 0)
+                                       * float(p.owner_rate_per_sqft or 0))
+                                      + float(p.owner_lump_sum or 0))
+                received = received_map.get(p.id, 0.0)
+                pending = max(0.0, contract_total - received)
+                if pending > 0.01:
+                    projects_receivable.append({
+                        "id": p.id,
+                        "name": p.name,
+                        "code": p.project_code or f"PRJ-{p.id}",
+                        "client": p.client or "",
+                        "pending": pending,
+                        "paid": received,
+                        "total": contract_total,
+                        "type": "project",
+                    })
     except Exception:
         pass
     projects_receivable = sorted(projects_receivable, key=lambda x: x["pending"], reverse=True)
@@ -700,32 +780,44 @@ def get_pending_payables_detailed():
     tool_rentals_receivable = []
     try:
         rentals = ToolRental.query.filter(ToolRental.is_void == False).order_by(ToolRental.id.desc()).limit(100).all()
-        for r in rentals:
-            total = float(r.total_amount or 0.0)
-            if total <= 0:
-                continue
-            paid = float(db.session.query(func.coalesce(func.sum(ToolRentalPayment.amount), 0.0))
-                         .filter(ToolRentalPayment.rental_id == r.id, ToolRentalPayment.is_void == False).scalar() or 0.0)
-            # A discount settles part of the bill without cash, so it has to
-            # come off here too -- otherwise Money Center advertised a debt the
-            # rental itself had already written off.
-            discount = float(db.session.query(func.coalesce(func.sum(ToolRentalDiscount.amount), 0.0))
-                             .filter(ToolRentalDiscount.rental_id == r.id, ToolRentalDiscount.is_void == False).scalar() or 0.0)
-            if (r.billing_type or '').strip().lower() == 'no_charge':
-                pending = 0.0
-            else:
-                pending = max(0.0, total - paid - discount)
-            if pending > 0.01:
-                tool_rentals_receivable.append({
-                    "id": r.id,
-                    "name": f"Rental #{r.id} - {r.customer_name or 'Customer'}",
-                    "code": f"TR-{r.id}",
-                    "pending": pending,
-                    "paid": paid,
-                    "discount": discount,
-                    "total": total,
-                    "type": "tool_rental",
-                })
+        if rentals:
+            rental_ids = [r.id for r in rentals]
+            paid_map = {int(rid): float(total or 0.0) for rid, total in db.session.query(
+                ToolRentalPayment.rental_id,
+                func.coalesce(func.sum(ToolRentalPayment.amount), 0.0))
+                .filter(ToolRentalPayment.rental_id.in_(rental_ids),
+                        ToolRentalPayment.is_void == False)
+                .group_by(ToolRentalPayment.rental_id).all()}
+            discount_map = {int(rid): float(total or 0.0) for rid, total in db.session.query(
+                ToolRentalDiscount.rental_id,
+                func.coalesce(func.sum(ToolRentalDiscount.amount), 0.0))
+                .filter(ToolRentalDiscount.rental_id.in_(rental_ids),
+                        ToolRentalDiscount.is_void == False)
+                .group_by(ToolRentalDiscount.rental_id).all()}
+            for r in rentals:
+                total = float(r.total_amount or 0.0)
+                if total <= 0:
+                    continue
+                paid = paid_map.get(r.id, 0.0)
+                discount = discount_map.get(r.id, 0.0)
+                # A discount settles part of the bill without cash, so it has to
+                # come off here too -- otherwise Money Center advertised a debt the
+                # rental itself had already written off.
+                if (r.billing_type or '').strip().lower() == 'no_charge':
+                    pending = 0.0
+                else:
+                    pending = max(0.0, total - paid - discount)
+                if pending > 0.01:
+                    tool_rentals_receivable.append({
+                        "id": r.id,
+                        "name": f"Rental #{r.id} - {r.customer_name or 'Customer'}",
+                        "code": f"TR-{r.id}",
+                        "pending": pending,
+                        "paid": paid,
+                        "discount": discount,
+                        "total": total,
+                        "type": "tool_rental",
+                    })
     except Exception:
         pass
     tool_rentals_receivable = sorted(tool_rentals_receivable, key=lambda x: x["pending"], reverse=True)

@@ -37,8 +37,6 @@ from hdc.services.cashflow_register import (
     CF_DIRECTION_LABELS,
     category_options,
     party_options,
-    register_rows,
-    register_summary,
 )
 from hdc.services.money_hub import (
     get_all_money_flows,
@@ -84,14 +82,13 @@ def _money_center_context():
     accounts_info = get_money_accounts()
     pending = get_pending_payables_detailed()
 
-    today_summary = {'total_in': 0.0, 'total_out': 0.0,
-                     'total_transfer': 0.0, 'net': 0.0, 'count': 0}
-    try:
-        today_summary = register_summary(
-            register_rows(date_from=today, date_to=today, limit=None))
-    except Exception:
-        pass
-
+    # NOTE: this page deliberately does NOT compute get_money_kpis() or a
+    # today summary here.  The template renders neither, and get_money_kpis
+    # internally recomputes pending payables, account balances, today's
+    # register rows and the full accounts reconciliation snapshot -- doing
+    # all of that again on every page load (on top of the pending/accounts
+    # figures computed just above) is what made Record Money take seconds.
+    # The numbers remain available from the JSON feeds (/api/kpis etc.).
     recent_txns = []
     try:
         from hdc.services.cashflow import _cashflow_load_rows
@@ -104,12 +101,10 @@ def _money_center_context():
 
     return {
         'today': today.isoformat(),
-        'kpis': get_money_kpis(),
         'company_accounts': company_accounts,
         'overdrawn_accounts': overdrawn_accounts,
         'pending': pending,
         'recent_txns': recent_txns,
-        'today_summary': today_summary,
     }
 
 
