@@ -194,13 +194,14 @@
                                     </div>
                                     {% endfor %}
                                     {% if r.reference %}<div><strong>Reference:</strong> {{ r.reference }}</div>{% endif %}
+                                    {% if r.has_attachment %}<div><strong>Document:</strong> <a href="{{ url_for('hdc_cashflow_entry_attachment', entry_id=r.id) }}" target="_blank" rel="noopener"><i class="fas fa-paperclip"></i> {{ r.attachment_name or 'View document' }}</a></div>{% endif %}
                                     {% if r.note %}<div><strong>Note:</strong> {{ r.note }}</div>{% endif %}
                                     {% if description and auto_description %}<div><strong>Description:</strong> {{ description }}</div>{% endif %}
                                     {% if actors.get(r.id, {}).get('last_by') or r.created_by %}<div><strong>Entered by:</strong> {{ actors.get(r.id, {}).get('last_by') or r.created_by }}</div>{% endif %}
                                     {% if r.amends_entry_id %}<div>Corrects record #{{ r.amends_entry_id }}</div>{% endif %}
                                     {% if r.superseded_by_entry_id %}<div>Replaced by record #{{ r.superseded_by_entry_id }}</div>{% endif %}
                                     {% if r.is_void %}<div class="text-danger"><strong>Cancellation reason:</strong> {{ r.void_reason or 'Not provided' }}{% if r.voided_by %} · {{ r.voided_by }}{% endif %}</div>{% endif %}
-                                    {% if not r.reference and not r.note and not description and not r.created_by and not r.is_void and not r.amends_entry_id and not r.superseded_by_entry_id %}<div class="text-muted">No extra details.</div>{% endif %}
+                                    {% if not r.reference and not r.has_attachment and not r.note and not description and not r.created_by and not r.is_void and not r.amends_entry_id and not r.superseded_by_entry_id %}<div class="text-muted">No extra details.</div>{% endif %}
                                 </div>
                             </details>
                             <details class="cf-row-actions">

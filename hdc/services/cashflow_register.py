@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 from decimal import Decimal, InvalidOperation
 from datetime import datetime, timedelta
 
@@ -54,7 +55,7 @@ from hdc.models.cashflow import (
 from hdc.services.party_categories import (
     default_party_category_for_type, ensure_party_has_category,
 )
-from hdc.utils.dates import _pkt_now_naive
+from hdc.utils.dates import _pkt_now_naive, _pkt_today
 from hdc.utils.money import from_minor, sync_money_fields, to_minor
 
 __all__ = [
@@ -87,6 +88,8 @@ __all__ = [
     "save_cf_party",
     "ensure_party",
     "sync_workers_as_parties",
+    "seed_cashflow_party_directory",
+    "backfill_amount_minor",
     "save_cf_category",
     "save_cf_subcategory",
     "day_positions",
@@ -720,7 +723,7 @@ def save_manual_cash_flow_entry(*, direction, amount, account_id, destination_ac
                                 date_posted=None, idempotency_key=None, actor=None,
                                 create_missing=True, project_id=None, stage_id=None,
                                 source_type=SRC_MANUAL, source_id=None, commit=True,
-                                validate_scope=True, enforce_category_rules=True):
+                                validate_scope=True, enforce_category_rules=True, attachment=None):
     """Post a new register entry **and** its ledger transaction atomically.
 
     Returns ``(entry, created)``.  When ``idempotency_key`` matches an existing
@@ -764,6 +767,17 @@ def save_manual_cash_flow_entry(*, direction, amount, account_id, destination_ac
     # schema's 120-character contract before duplicate detection and posting.
     reference = (reference or '').strip()[:120] or None
     assert_period_open(int(account.id), posted, operation='posted')
+    # Supporting document first: validate + store (or carry over) before any
+    # money is posted, so a bad file can never leave a half-posted entry.
+    attachment_uri = attachment_name = None
+    if attachment:
+        if attachment.get('data') is not None:
+            attachment_uri, attachment_name = store_cashflow_attachment(
+                attachment.get('data'), attachment.get('filename'),
+                attachment.get('content_type'))
+        elif attachment.get('uri'):
+            attachment_uri = str(attachment['uri'])[:300] or None
+            attachment_name = (attachment.get('name') or '')[:200] or None
     duplicate = _cf_find_exact_reference_duplicate(
         direction=direction,
         amount=amount,
@@ -925,6 +939,8 @@ def save_manual_cash_flow_entry(*, direction, amount, account_id, destination_ac
         is_void=False,
         revision=1,
         idempotency_key=key,
+        attachment_uri=attachment_uri,
+        attachment_name=attachment_name,
         created_at=_pkt_now_naive(),
         updated_at=_pkt_now_naive(),
     )
@@ -965,6 +981,7 @@ def save_manual_cash_flow_entry(*, direction, amount, account_id, destination_ac
     tx.source_id = int(entry.id)
     db.session.flush()
 
+
     # Preserve every selected item as an ordered detail on the same entry.
     # The parent remains the sole cash movement, so this does not split the
     # amount or create extra ledger rows.
@@ -992,6 +1009,13 @@ def save_manual_cash_flow_entry(*, direction, amount, account_id, destination_ac
     # remaining_receivable are computed from.  Same transaction, so a receipt
     # can never exist without the project knowing it was paid.
     _cf_apply_project_effect(entry, cat, project=project_row)
+
+    # Settlement mirrors (supplier / subcontractor / staff / project cost):
+    # the same tagged-mirror pattern as wages, so a Spent entry also settles
+    # the payee's ledger in this transaction.  Only the user-facing form path
+    # (enforce_category_rules) settles; internal cash-only wrappers never do.
+    if enforce_category_rules:
+        _cf_apply_settlement_effects(entry, cat, party_name=party_name, party_type=ptype)
 
     if commit:
         db.session.commit()
@@ -1242,6 +1266,199 @@ def _cf_sync_worker_effect_void(entry, *, make_void, reason=None):
     return changed
 
 
+def _cf_entry_tag(entry):
+    """The ``CF_ENTRY_ID:<id>`` link tag mirrored ledger rows carry."""
+    return f'CF_ENTRY_ID:{int(entry.id)}' if entry is not None and getattr(entry, 'id', None) else ''
+
+
+def _cf_match_party_entity(model, party_name):
+    """The master row (Supplier / Subcontractor / OfficeStaff) a typed party
+    name refers to, if any — exact case-insensitive name match, preferring a
+    live (non-void, active) row.  A name with no master settles nowhere: the
+    cash movement still posts, it just has no ledger to land in."""
+    nm = (party_name or '').strip().lower()
+    if not nm:
+        return None
+    rows = (model.query
+            .filter(func.lower(func.trim(model.name)) == nm)
+            .order_by(model.id.asc()).all())
+    if not rows:
+        return None
+
+    def _live(row):
+        if bool(getattr(row, 'is_void', False)):
+            return False
+        if str(getattr(row, 'status', 'active') or 'active').strip().lower() != 'active':
+            return False
+        return bool(getattr(row, 'active_status', True))
+
+    return next((r for r in rows if _live(r)), rows[0])
+
+
+ATTACHMENT_EXTENSIONS = ('pdf', 'png', 'jpg', 'jpeg', 'webp')
+ATTACHMENT_MAX_BYTES = 8 * 1024 * 1024
+
+
+def store_cashflow_attachment(data, original_name, content_type=None):
+    """Validate and store one entry document; return ``(remote_uri, name)``.
+
+    PDF/image only, 8 MB cap.  Raises ``ValueError`` with the operator-facing
+    reason on a bad type, an oversize/empty file or a storage failure — the
+    caller posts no money when this raises.
+    """
+    from hdc.services import supabase_storage
+
+    name = (original_name or '').strip()
+    ext = name.rsplit('.', 1)[-1].lower() if '.' in name else ''
+    if ext not in ATTACHMENT_EXTENSIONS:
+        raise ValueError('Document must be a PDF or an image (png, jpg, jpeg, webp).')
+    raw = bytes(data or b'')
+    if not raw:
+        raise ValueError('The attached document is empty.')
+    if len(raw) > ATTACHMENT_MAX_BYTES:
+        raise ValueError('Document is larger than 8 MB. Attach a smaller file.')
+    stored = f'entry/{secrets.token_hex(16)}.{ext}'
+    ctype = (content_type or '').strip() or {
+        'pdf': 'application/pdf', 'png': 'image/png', 'jpg': 'image/jpeg',
+        'jpeg': 'image/jpeg', 'webp': 'image/webp',
+    }.get(ext, 'application/octet-stream')
+    bucket_name = supabase_storage.bucket('cashflow_docs')
+    try:
+        supabase_storage.upload(bucket_name, stored, raw,
+                                content_type=ctype, upsert=False)
+    except Exception as exc:
+        raise ValueError('Could not save the attached document. Try again.') from exc
+    return supabase_storage.remote_uri(bucket_name, stored), name[:200]
+
+
+def _cf_apply_settlement_effects(entry, category, *, party_name=None, party_type=None):
+    """Mirror a Spent entry into the payee's own ledger — settlement included.
+
+    Record Money posts ONE cash movement (the entry's ledger transaction);
+    this mirror adds only the source-ledger row, tagged ``CF_ENTRY_ID:<id>``,
+    in the same transaction — exactly the Labour & Wages pattern.  A spend to
+    a known supplier credits their ledger (payable falls), a spend to a
+    subcontractor records a payment capped at what is payable, a spend to
+    office staff records a salary payment, and any other project-linked
+    spend becomes project cost (``Expense``).  Material purchases and wage
+    payments are excluded: Purchase V2 owns material stock/cost and the wage
+    effect already mirrors its tip expense.  The Accounts post functions
+    recognise the tag and never post the cash twice.
+    """
+    if entry is None or category is None:
+        return []
+    if (entry.direction or '').strip().lower() != CF_DIR_OUT:
+        return []
+    tag = _cf_entry_tag(entry)
+    amount = float(entry.amount or 0.0)
+    if not tag or amount <= 0:
+        return []
+    from hdc.models.materials import Supplier, SupplierLedger
+    from hdc.models.office import OfficeStaff, OfficeStaffLedger
+    from hdc.models.subcontract import SubcontractPayment, Subcontractor
+
+    ptype = (party_type or entry.party_type or 'other').strip().lower() or 'other'
+    tx_date = entry.date_posted.date() if entry.date_posted else _pkt_today()
+    base_note = (entry.note or '').strip()
+    prefix = (base_note + ' | ' if base_note else '')
+
+    def _note(text, limit=300):
+        return (prefix + text + ' | ' + tag)[:limit]
+
+    is_material = _supports_multiple_subcategories(category)
+    created = []
+
+    if ptype == 'supplier' and not is_material:
+        supplier = _cf_match_party_entity(Supplier, party_name or entry.party_name)
+        if supplier is not None:
+            row = SupplierLedger(
+                supplier_id=int(supplier.id), entry_type='credit',
+                amount=amount, reference_type='payment', reference_id=None,
+                note=_note(f'Record Money payment to {supplier.name}'),
+                is_void=False)
+            db.session.add(row); created.append(row)
+    elif ptype == 'subcontractor' and not is_material:
+        sub = _cf_match_party_entity(Subcontractor, party_name or entry.party_name)
+        if sub is not None:
+            due = max(0.0, float(sub.payable_balance or 0.0))
+            pay = min(amount, due)
+            if pay > 1e-6:
+                row = SubcontractPayment(
+                    subcontractor_id=int(sub.id),
+                    project_id=entry.project_id, stage_id=entry.stage_id,
+                    entry_type='payment', amount=float(pay), date=tx_date,
+                    notes=_note(f'Record Money payment to {sub.name}', 200))
+                db.session.add(row); created.append(row)
+    elif ptype == 'staff' and not is_material:
+        member = _cf_match_party_entity(OfficeStaff, party_name or entry.party_name)
+        if member is not None:
+            row = OfficeStaffLedger(
+                staff_id=int(member.id), date=tx_date, entry_type='payment',
+                amount=amount,
+                notes=_note(f'Record Money salary payment to {member.name}'))
+            db.session.add(row); created.append(row)
+
+    if (not created and entry.project_id and not is_material
+            and not _cf_category_is_worker_wage(category)
+            and not (category.loan_effect or '').strip()):
+        from hdc.models.accounts import Expense
+        from hdc.services.lookups import _ensure_expense_category
+        exp_cat = _ensure_expense_category(category.name or 'Expense')
+        row = Expense(
+            project_id=int(entry.project_id),
+            stage_id=(int(entry.stage_id) if entry.stage_id else None),
+            category_id=(exp_cat.id if exp_cat else None),
+            amount=amount, date=tx_date,
+            remarks=_note(f'Record Money expense - {category.name}', 200))
+        db.session.add(row); created.append(row)
+    if created:
+        db.session.flush()
+    return created
+
+
+def _cf_settlement_rows_for_entry(entry):
+    """Mirror rows this entry's settlement effect created (CF_ENTRY_ID tag)."""
+    tag = _cf_entry_tag(entry)
+    if not tag:
+        return []
+    from hdc.models.accounts import Expense
+    from hdc.models.materials import SupplierLedger
+    from hdc.models.office import OfficeStaffLedger
+    from hdc.models.subcontract import SubcontractPayment
+
+    def _exact(text):
+        return tag in re.findall(r'CF_ENTRY_ID:\d+', text or '')
+
+    found = []
+    for model, attr in ((SupplierLedger, 'note'), (SubcontractPayment, 'notes'),
+                        (OfficeStaffLedger, 'notes'), (Expense, 'remarks')):
+        column = getattr(model, attr)
+        for row in model.query.filter(column.like(f'%{tag}%')).all():
+            if _exact(getattr(row, attr)):
+                found.append(row)
+    return found
+
+
+def _cf_sync_settlement_effects_void(entry, *, make_void, reason=None):
+    """Keep settlement mirrors in step with entry void/restore (as wages do);
+    a voided spend must give the payable back, a restored one take it again."""
+    rows = _cf_settlement_rows_for_entry(entry)
+    if not rows:
+        return []
+    reason_txt = ((reason or 'Cash flow entry voided') or '')[:250]
+    changed = []
+    for row in rows:
+        if bool(row.is_void) != bool(make_void):
+            row.is_void = bool(make_void)
+            row.void_reason = (reason_txt if make_void else None)
+            if hasattr(row, 'voided_at'):
+                row.voided_at = (_pkt_now_naive() if make_void else None)
+            changed.append(row)
+    if changed:
+        db.session.flush()
+    return changed
+
+
 def amend_manual_cash_flow_entry(entry, *, direction=None, amount=None, account_id=None,
                                  destination_account_id=None, category_id=None, category_name=None,
                                  subcategory_id=None, subcategory_ids=None,
@@ -1355,6 +1572,8 @@ def amend_manual_cash_flow_entry(entry, *, direction=None, amount=None, account_
         project_id=(project_id if project_id is not None else entry.project_id),
         stage_id=(stage_id if stage_id is not None else entry.stage_id),
         source_type=entry.source_type,
+        attachment=({'uri': entry.attachment_uri, 'name': entry.attachment_name}
+                    if entry.attachment_uri else None),
         create_missing=create_missing,
         commit=False,
         # The project / stage carried over from the original row is trusted
@@ -1439,6 +1658,7 @@ def void_manual_cash_flow_entry(entry, reason=None, actor=None, commit=True,
     # Same for a Labour & Wages entry: its worker-ledger mirror must stop
     # counting as paid when the money is voided.
     _cf_sync_worker_effect_void(entry, make_void=True, reason=reason_txt)
+    _cf_sync_settlement_effects_void(entry, make_void=True, reason=reason_txt)
 
     if commit:
         db.session.commit()
@@ -1483,6 +1703,7 @@ def restore_manual_cash_flow_entry(entry, actor=None, commit=True):
 
     _cf_sync_project_effect_void(entry, make_void=False)
     _cf_sync_worker_effect_void(entry, make_void=False)
+    _cf_sync_settlement_effects_void(entry, make_void=False)
 
     if commit:
         db.session.commit()
@@ -1609,6 +1830,8 @@ def register_row_dicts(rows):
             'description': (r.description or ''),
             'note': (r.note or ''),
             'reference': (r.reference or ''),
+            'attachment_name': (r.attachment_name or ''),
+            'has_attachment': bool(r.attachment_uri),
             'project': (r.project.name if r.project else ''),
             'project_id': r.project_id,
             'stage': (r.stage.name if r.stage else ''),
@@ -1885,6 +2108,113 @@ def sync_workers_as_parties(worker_ids=None, *, only_active=False, reactivate=Fa
         elif was_hidden and reactivate:
             reactivated += 1
     return created, reactivated, len(workers)
+
+
+def seed_cashflow_party_directory(*, include_txn_names=True):
+    """Populate the (possibly empty) party directory from the app's own data.
+
+    The Record Money party picker is fed from ``hdc_cash_flow_party``; a fresh
+    or imported database can have years of money history but an empty
+    directory, which leaves every entry starting from "+ Add New Party" and
+    forks one person across spellings.  This idempotent seed fills the
+    directory from the masters that already exist — workers (the shared
+    sync), project clients, suppliers, subcontractors, office staff — and,
+    optionally, the distinct party names already carried on ledger
+    transactions.  Returns per-source creation counts; the caller commits.
+    """
+    from hdc.models.materials import Supplier
+    from hdc.models.office import OfficeStaff
+    from hdc.models.projects import Project as _Project
+    from hdc.models.subcontract import Subcontractor
+
+    counts = {}
+    _created, _revived, _total = sync_workers_as_parties()
+    counts['workers'] = int(_created or 0)
+
+    def _add(name, ptype, phone=None):
+        nm = (name or '').strip()
+        if len(nm) < 2 or nm.startswith('#'):
+            return 0
+        _row, made = ensure_party(nm, ptype, phone=phone)
+        return 1 if made else 0
+
+    made = 0
+    for (client,) in (db.session.query(_Project.client)
+                      .filter(_Project.client.isnot(None)).distinct().all()):
+        made += _add(client, 'client')
+    counts['clients'] = made
+
+    made = 0
+    for sup in Supplier.query.all():
+        made += _add(sup.name, 'supplier', phone=sup.phone)
+    counts['suppliers'] = made
+
+    made = 0
+    for sub in Subcontractor.query.all():
+        made += _add(sub.name, 'subcontractor', phone=sub.phone)
+    counts['subcontractors'] = made
+
+    made = 0
+    for member in OfficeStaff.query.all():
+        made += _add(member.name, 'staff', phone=member.phone)
+    counts['staff'] = made
+
+    counts['txn_names'] = 0
+    if include_txn_names:
+        type_by_related = {
+            'worker': 'worker', 'supplier': 'supplier',
+            'subcontractor': 'subcontractor', 'office_staff': 'staff',
+            'project': 'client', 'client': 'client',
+        }
+        made = 0
+        seen = set()
+        for pname, related in (
+                db.session.query(AccountTransaction.party_name,
+                                 AccountTransaction.related_entity_type)
+                .filter(AccountTransaction.party_name.isnot(None),
+                        AccountTransaction.type.in_(
+                            ('party_receipt', 'party_payment', 'payroll',
+                             'advance_to_person', 'purchase',
+                             'expense_subcontractor',
+                             'office_management_payment', 'project_income',
+                             'client_payment')))
+                .distinct().all()):
+            nm = (pname or '').strip()
+            ptype = type_by_related.get((related or '').strip().lower(), 'other')
+            key = (nm.lower(), ptype)
+            if not nm or key in seen or nm.startswith('#'):
+                continue
+            seen.add(key)
+            made += _add(nm, ptype)
+        counts['txn_names'] = made
+    counts['total'] = int(sum(counts.values()))
+    return counts
+
+
+def backfill_amount_minor(*, limit=None):
+    """Fill the exact paisa twin (``amount_minor``) wherever it is missing.
+
+    New engine posts keep the float and its integer minor twin in step
+    (:func:`~hdc.utils.money.sync_money_fields`); rows posted before that
+    pairing existed — or by direct flows — can carry a NULL twin, which makes
+    minor-exact reporting fall back to floats.  This fills every missing twin
+    from the stored float amount; amounts themselves are never changed.
+    Returns per-table counts; the caller commits.
+    """
+    done = {}
+    for label, model in (('account_txn', AccountTransaction),
+                         ('cash_flow_entry', CashFlowEntry)):
+        q = model.query.filter(model.amount_minor.is_(None),
+                               model.amount.isnot(None))
+        if limit:
+            q = q.limit(int(limit))
+        n = 0
+        for row in q.all():
+            sync_money_fields(row, 'amount', 'amount_minor')
+            n += 1
+        db.session.flush()
+        done[label] = n
+    return done
 
 
 def save_cf_category(name, direction='both', notes=None, sort_order=0,

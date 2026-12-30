@@ -278,6 +278,8 @@ class CashFlowEntry(db.Model):
     description = db.Column(db.String(200))
     note = db.Column(db.String(500), index=True)
     reference = db.Column(db.String(80), index=True)
+    attachment_uri = db.Column(db.String(300), nullable=True)
+    attachment_name = db.Column(db.String(200), nullable=True)
     date_posted = db.Column(db.DateTime, default=_pkt_now_naive, index=True)
 
     # HDC-specific scope tags (AMS has no project/stage dimension).

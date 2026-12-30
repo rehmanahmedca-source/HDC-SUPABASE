@@ -43,7 +43,7 @@ from sqlalchemy import func
 from hdc.extensions import db
 from hdc.models.accounts import Account
 from hdc.models.cashflow import CashFlowCategory, CashFlowEntry, CashFlowSubcategory
-from hdc.models.projects import Project
+from hdc.models.projects import Project, Stage
 from hdc.models.workforce import Worker
 from hdc.services.accounts import _compute_excess_split, _create_account
 from hdc.services.cashflow_register import (
@@ -57,6 +57,7 @@ from hdc.services.cashflow_register import (
     party_type_options,
     save_manual_cash_flow_entry,
     save_cf_party,
+    seed_cashflow_party_directory,
     subcategory_options,
 )
 from hdc.services.ledger import _worker_payable_snapshot, _worker_payable_snapshots
@@ -81,6 +82,7 @@ __all__ = [
     "category_rules_map",
     "money_accounts",
     "open_projects",
+    "open_project_stages",
     "project_client_map",
     "party_types",
     "pop_entry_form",
@@ -111,6 +113,7 @@ ENTRY_FORM_FIELDS = (
     'party_name',
     'party_type',
     'project_id',
+    'stage_id',
     'reference',
     'description',
     'note',
@@ -251,7 +254,7 @@ def _plan_worker_wage(form):
             'tip_part': tip_part, 'advance_part': advance_part}
 
 
-def create_entry_from_form(form, *, actor=None, commit=True):
+def create_entry_from_form(form, *, actor=None, commit=True, attachment_file=None):
     """Post a register entry from a posted New Transaction form.
 
     Returns ``(entry, created)`` exactly like
@@ -291,6 +294,17 @@ def create_entry_from_form(form, *, actor=None, commit=True):
             if not already_posted:
                 worker_plan = _plan_worker_wage(form)
 
+    attachment = None
+    if attachment_file is not None and (getattr(attachment_file, 'filename', '') or '').strip():
+        attachment = {
+            'data': attachment_file.read(),
+            'filename': attachment_file.filename,
+            'content_type': getattr(attachment_file, 'content_type', None),
+        }
+    posted_at = posted_datetime_from_form_date(form.get('date'))
+    if posted_at.date() > _pkt_today():
+        raise ValueError('Date cannot be in the future. Pick today or an earlier date.')
+
     entry, created = save_manual_cash_flow_entry(
         direction=form.get('direction'),
         amount=form.get('amount'),
@@ -309,10 +323,11 @@ def create_entry_from_form(form, *, actor=None, commit=True):
         description=(form.get('description') or '').strip() or None,
         note=(form.get('note') or '').strip() or None,
         reference=(form.get('reference') or '').strip() or None,
-        date_posted=posted_datetime_from_form_date(form.get('date')),
+        date_posted=posted_at,
         project_id=(_payload_int(form, 'project_id') or None),
         stage_id=(_payload_int(form, 'stage_id') or None),
         idempotency_key=(form.get('_idempotency_key') or '').strip() or None,
+        attachment=attachment,
         actor=actor,
         commit=False if worker_plan else commit,
     )
@@ -401,6 +416,25 @@ def open_projects():
             not in CLOSED_PROJECT_STATUSES]
 
 
+def open_project_stages():
+    """Stages of open projects, for the form's Stage picker.
+
+    The engine validates a submitted stage against its project (a stage of
+    another project is rejected); this is the picker's data — every stage of
+    every open project, qualified with its project name for the no-JS list.
+    """
+    projects = open_projects()
+    if not projects:
+        return []
+    project_ids = [int(p.id) for p in projects]
+    names = {int(p.id): (p.name or '') for p in projects}
+    rows = (Stage.query.filter(Stage.project_id.in_(project_ids))
+            .order_by(Stage.project_id.asc(), Stage.name.asc()).all())
+    return [{'id': int(s.id), 'project_id': int(s.project_id),
+             'label': (f"{names.get(int(s.project_id))} — {s.name or ''}").strip(' — ')}
+            for s in rows]
+
+
 def project_client_map():
     """``{project_id: client}`` for every project that names one.
 
@@ -480,6 +514,28 @@ def _selected_subcategory_ids(category_id, values):
     return selected
 
 
+def _entry_parties():
+    """Party picker vocabulary, seeded once from the masters when empty.
+
+    A fresh or imported database can hold years of money history with an
+    empty party directory; the first form render seeds it from the existing
+    workers/clients/suppliers/subcontractors/staff and ledger party names
+    (:func:`~hdc.services.cashflow_register.seed_cashflow_party_directory`)
+    so the picker works from the first entry instead of forking spellings.
+    Best-effort: any failure leaves the (empty) picker untouched.
+    """
+    parties = party_options()
+    if parties:
+        return parties
+    try:
+        seed_cashflow_party_directory()
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        return parties
+    return party_options()
+
+
 def entry_form_context(form_values=None, error=None):
     """The template data the New Transaction form renders from.
 
@@ -505,6 +561,7 @@ def entry_form_context(form_values=None, error=None):
         category_id=category_id,
         subcategory_id=selected_subcategory_id,
         project_id=_payload_int(values, 'project_id'),
+        stage_id=_payload_int(values, 'stage_id'),
     )
     selection['subcategory_ids'] = selected_item_ids
     item_ids = _form_list(values, 'subcategory_ids')
@@ -534,13 +591,14 @@ def entry_form_context(form_values=None, error=None):
         # as data attributes and the script reveals fields from them, so the
         # form asks exactly what the selected category justifies.
         'category_rules': category_rules_map(),
-        'parties': party_options(),
+        'parties': _entry_parties(),
         # The Labour & Wages picker: workers with their current payables, so
         # choosing who is being paid immediately shows what is owed to them.
         'txn_workers': worker_options(),
         # Open projects only: money cannot be booked against a project that is
         # finished or cancelled, and offering them is how it happens by accident.
         'projects': open_projects(),
+        'stages': open_project_stages(),
         # {project_id: client name} so the form can show the owner it will use
         # for a project receipt instead of asking the user to retype it.
         'project_clients': project_client_map(),
@@ -549,7 +607,7 @@ def entry_form_context(form_values=None, error=None):
 
 
 def resolve_entry_selection(*, direction, account_id, destination_account_id,
-                            category_id, subcategory_id, project_id):
+                            category_id, subcategory_id, project_id, stage_id=None):
     """Re-resolve posted ids against the database when re-rendering the form.
 
     Used by the draft replay so the ``<select>`` the browser is handed already
@@ -560,6 +618,9 @@ def resolve_entry_selection(*, direction, account_id, destination_account_id,
     sub = db.session.get(CashFlowSubcategory, int(subcategory_id)) if subcategory_id else None
     if cat is not None and sub is not None and int(sub.category_id or 0) != int(cat.id):
         sub = None       # stale pairing: never hand it back to the form
+    stage = db.session.get(Stage, int(stage_id)) if stage_id else None
+    if stage is not None and (not project_id or int(stage.project_id or 0) != int(project_id or 0)):
+        stage = None     # a stage of another (or no) project: never hand it back
     return {
         'direction': _cf_normalize_direction(direction) if direction else '',
         'account_id': int(account_id) if account_id else 0,
@@ -567,6 +628,7 @@ def resolve_entry_selection(*, direction, account_id, destination_account_id,
         'category_id': int(cat.id) if cat is not None else 0,
         'subcategory_id': int(sub.id) if sub is not None else 0,
         'project_id': int(project_id) if project_id else 0,
+        'stage_id': int(stage.id) if stage is not None else 0,
     }
 
 
