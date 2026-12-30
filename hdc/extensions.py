@@ -25,6 +25,9 @@ login_manager = LoginManager()
 login_manager.session_protection = 'basic'
 login_manager.login_view = "hdc_login"
 login_manager.login_message_category = "warning"
+# Once-per-process guard for the usage-cost self-heal below (see
+# _repair_stale_usage_costs_once).
+_USAGE_COST_REPAIR_DONE = False
 
 def _csrf_token():
     tok = session.get('_csrf_token')
@@ -55,6 +58,31 @@ def _nav_sections():
     return build_sections()
 
 
+def _repair_stale_usage_costs_once():
+    """Once per process, re-price usages whose stored cost disagrees with
+    their PO's current rate (booked, or rate-edited, before edit-time sync
+    existed). Runs inside the same runtime self-heal as the additive
+    schema check, so a deploy fixes existing rows automatically — no
+    manual PO re-save needed. Idempotent; failures are logged and rolled
+    back, never allowed to break the request that triggered the heal.
+    """
+    global _USAGE_COST_REPAIR_DONE
+    if _USAGE_COST_REPAIR_DONE:
+        return
+    _USAGE_COST_REPAIR_DONE = True
+    try:
+        from hdc.services.purchase import repair_stale_usage_costs
+        updated, delta = repair_stale_usage_costs()
+        if updated:
+            db.session.commit()
+            current_app.logger.info(
+                'Usage cost self-heal: repriced %s usage row(s), cost delta %.2f PKR',
+                updated, delta)
+    except Exception as ex:
+        db.session.rollback()
+        current_app.logger.error('Usage cost self-heal failed: %s', ex)
+
+
 def _ensure_db_runtime_ready():
     from hdc.core.bootstrap import _ensure_bootstrap_once
     # Inspect the active SQLAlchemy engine rather than a module-global path.
@@ -68,6 +96,7 @@ def _ensure_db_runtime_ready():
             # 500ing every page that selects it.
             from hdc.core.postgres import ensure_additive_schema_once
             ensure_additive_schema_once()
+            _repair_stale_usage_costs_once()
             return None
         _ensure_bootstrap_once(force=True)
         return None
