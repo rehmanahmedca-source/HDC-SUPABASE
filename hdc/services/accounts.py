@@ -1119,7 +1119,7 @@ def _create_account_transaction(payload, commit=True):
         return False, f'Transaction save failed: {ex}', []
 
 
-def _account_transaction_history(account_id=None, account_group=None, date_from=None, date_to=None, category=None, group_id=None, reference_id=None, limit=500, project_id=None, stage_id=None, tx_type=None, tx_direction=None, party_name=None, worker_id=None, return_query=False, include_void=False, source_base=None):
+def _account_transaction_history(account_id=None, account_group=None, date_from=None, date_to=None, category=None, group_id=None, reference_id=None, limit=500, project_id=None, stage_id=None, tx_type=None, tx_direction=None, party_name=None, worker_id=None, return_query=False, include_void=False, source_base=None, party_type=None):
     # Eager-load every relationship _account_txn_to_dict reads, so a 500-row
     # history is one query instead of ~5 lazy loads per row.
     q = (AccountTransaction.query
@@ -1146,6 +1146,24 @@ def _account_transaction_history(account_id=None, account_group=None, date_from=
         q = q.filter(AccountTransaction.date <= date_to)
     if category:
         q = q.filter(func.lower(AccountTransaction.category) == str(category).strip().lower())
+    if party_type:
+        # Party Type: transactions carry no party_type column, so a row
+        # matches when its party is filed under that type in the Parties
+        # directory (matched by name, like the directory syncs) or when it
+        # links to a person of that kind (worker/supplier/subcontractor/staff).
+        _pt = str(party_type).strip().lower()
+        _party_hit = (db.session.query(CashFlowParty.id)
+                      .filter(func.lower(func.trim(CashFlowParty.name))
+                              == func.lower(func.trim(func.coalesce(AccountTransaction.party_name, ''))),
+                              func.lower(func.trim(func.coalesce(CashFlowParty.party_type, ''))) == _pt)
+                      .exists())
+        _conds = [_party_hit]
+        _rel_map = {'worker': 'worker', 'supplier': 'supplier',
+                    'subcontractor': 'subcontractor', 'staff': 'office_staff'}
+        if _pt in _rel_map:
+            _conds.append(func.lower(func.coalesce(
+                AccountTransaction.related_entity_type, '')) == _rel_map[_pt])
+        q = q.filter(or_(*_conds))
     if tx_type:
         q = q.filter(func.lower(func.coalesce(AccountTransaction.type, '')) == str(tx_type).strip().lower())
     dir_norm = _normalize_account_tx_direction(tx_direction)
