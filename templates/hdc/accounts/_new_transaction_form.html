@@ -259,7 +259,7 @@
 
         <div class="hdc-txn-worker-panel" id="txnWorkerPanel" {% if not worker_wage_active %}hidden{% endif %}>
             <div class="hdc-worker-payable" id="txnWorkerSummary" role="status" aria-live="polite"></div>
-            <div class="hdc-txn-grid hdc-txn-worker-split" id="txnWorkerSplit" hidden>
+            <div class="hdc-txn-grid hdc-txn-worker-split" id="txnWorkerSplit" {% if not worker_wage_active %}hidden{% endif %}>
                 <div class="hdc-field">
                     <label class="form-label" for="txnWorkerTip">Tip (Rs) <span class="hdc-optional">optional</span></label>
                     <input type="text" inputmode="decimal" autocomplete="off" name="worker_tip"

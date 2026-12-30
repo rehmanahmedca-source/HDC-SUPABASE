@@ -348,13 +348,15 @@
             return currentDirection() === DIRECTION_OUT && categorySupportsMultipleSubcategories();
         }
 
-        /* ── 2b. Labour & Wages: worker, payable and the excess split ──────
+        /* ── 2b. Labour & Wages: worker, payable and the tip/advance split ──
            A worker-wage category (data-worker-wage) replaces the free-text
-           party with a real worker pick, shows what is payable to them, and
-           — when the amount goes past the payable — asks how the excess is
-           split between tip and advance.  The server prices the same split
-           and refuses anything that does not add up; this is only the
-           preview, computed from the option's data attributes. */
+           party with a real worker pick and shows what is payable to them.
+           Tip and Advance are part of every such payment: whatever is
+           declared there comes out of the amount and the rest settles the
+           payable, and any money above the payable must be declared
+           tip/advance.  The server prices the same split and refuses
+           anything that does not add up; this is only the preview,
+           computed from the option's data attributes. */
 
         function isWorkerWageCategory() {
             return currentDirection() === DIRECTION_OUT
@@ -382,74 +384,97 @@
             };
         }
 
+        /* Tip and Advance are part of every Labour & Wages payment, so the
+           split row stays visible for the whole category.  Its inputs are
+           enabled once a worker with a known payable is chosen; only
+           leaving the category clears what was typed. */
         function setWorkerSplitVisible(visible) {
             if (workerSplit) workerSplit.hidden = !visible;
+        }
+
+        function setWorkerSplitEnabled(enabled) {
             [workerTipInput, workerAdvanceInput].forEach(function (control) {
-                if (control) control.disabled = !visible;
+                if (control) control.disabled = !enabled;
             });
-            if (!visible) {
-                if (workerTipInput) workerTipInput.value = '';
-                if (workerAdvanceInput) workerAdvanceInput.value = '';
-                workerAdvanceTouched = false;
-                setFieldError(form, 'worker_tip', '');
-                setFieldError(form, 'worker_advance', '');
-                if (workerAdvanceHint) { workerAdvanceHint.hidden = true; workerAdvanceHint.textContent = ''; }
-                if (workerExcessHelp) { workerExcessHelp.hidden = true; workerExcessHelp.textContent = ''; }
-            }
+        }
+
+        function clearWorkerSplit() {
+            if (workerTipInput) workerTipInput.value = '';
+            if (workerAdvanceInput) workerAdvanceInput.value = '';
+            workerAdvanceTouched = false;
+            setFieldError(form, 'worker_tip', '');
+            setFieldError(form, 'worker_advance', '');
+            if (workerAdvanceHint) { workerAdvanceHint.hidden = true; workerAdvanceHint.textContent = ''; }
+            if (workerExcessHelp) { workerExcessHelp.hidden = true; workerExcessHelp.textContent = ''; }
         }
 
         function updateWorkerSplit() {
-            if (!isWorkerWageCategory()) { setWorkerSplitVisible(false); return; }
+            var wage = isWorkerWageCategory();
+            setWorkerSplitVisible(wage);
+            if (!wage) { setWorkerSplitEnabled(false); clearWorkerSplit(); return; }
             var option = selectedWorkerOption();
-            if (!option) { setWorkerSplitVisible(false); return; }
-            var amounts = workerOptionAmounts(option);
-            if (!amounts.active || amounts.payable === null) { setWorkerSplitVisible(false); return; }
+            var amounts = option ? workerOptionAmounts(option) : null;
+            var usable = !!(option && amounts && amounts.active && amounts.payable !== null);
+            setWorkerSplitEnabled(usable);
+            if (workerExcessHelp) { workerExcessHelp.hidden = true; workerExcessHelp.textContent = ''; }
+            if (workerAdvanceHint) { workerAdvanceHint.hidden = true; workerAdvanceHint.textContent = ''; }
+            if (!usable) return;
             var amount = parseAmount(amountInput ? amountInput.value : '');
-            if (!amount.ok || amount.minor <= 0) { setWorkerSplitVisible(false); return; }
-            var excess = amount.minor - amounts.payable;
-            if (excess <= 0) { setWorkerSplitVisible(false); return; }
-            setWorkerSplitVisible(true);
+            var hasAmount = amount.ok && amount.minor > 0;
+            var excess = hasAmount ? Math.max(0, amount.minor - amounts.payable) : 0;
             if (workerExcessHelp) {
-                workerExcessHelp.textContent = 'Rs ' + formatAmount(excess)
-                    + ' is more than the payable Rs ' + formatAmount(amounts.payable)
-                    + '. Split the excess between tip and advance — the two must add up to Rs '
-                    + formatAmount(excess) + '.';
+                if (excess > 0) {
+                    workerExcessHelp.textContent = 'Rs ' + formatAmount(amount.minor)
+                        + ' is more than the payable Rs ' + formatAmount(amounts.payable)
+                        + '. At least Rs ' + formatAmount(excess)
+                        + ' must be tip and/or advance; the rest settles the payable.';
+                } else if (hasAmount) {
+                    workerExcessHelp.textContent = 'Tip and Advance are part of this payment: '
+                        + 'amounts entered here come out of the Rs ' + formatAmount(amount.minor)
+                        + ', and the rest settles the payable.';
+                } else {
+                    workerExcessHelp.textContent = 'Tip and Advance are part of this payment — '
+                        + 'the rest settles what is payable to the worker.';
+                }
                 workerExcessHelp.hidden = false;
             }
-            if (!workerAdvanceTouched) {
-                var tip = parseAmount(workerTipInput ? workerTipInput.value : '');
-                var tipMinor = (tip.ok && tip.minor > 0) ? tip.minor : 0;
-                var advanceMinor = excess - tipMinor;
-                if (workerAdvanceInput) {
-                    workerAdvanceInput.value = advanceMinor > 0 ? formatAmount(advanceMinor) : '0';
+            if (excess > 0) {
+                if (!workerAdvanceTouched) {
+                    var tip = parseAmount(workerTipInput ? workerTipInput.value : '');
+                    var tipMinor = (tip.ok && tip.minor > 0) ? tip.minor : 0;
+                    var advanceMinor = excess - tipMinor;
+                    if (workerAdvanceInput) {
+                        workerAdvanceInput.value = advanceMinor > 0 ? formatAmount(advanceMinor) : '0';
+                    }
                 }
-            }
-            if (workerAdvanceHint) {
-                workerAdvanceHint.textContent = 'Tip + Advance must equal Rs ' + formatAmount(excess) + '.';
-                workerAdvanceHint.hidden = false;
+                if (workerAdvanceHint) {
+                    workerAdvanceHint.textContent = 'Tip + Advance must at least cover Rs '
+                        + formatAmount(excess) + ' (the excess over payable).';
+                    workerAdvanceHint.hidden = false;
+                }
             }
         }
 
         function updateWorkerPanel() {
             var wage = isWorkerWageCategory();
             if (workerPanel) workerPanel.hidden = !wage;
-            if (!wage || !workerSummary) return;
+            if (!wage || !workerSummary) { updateWorkerSplit(); return; }
             var option = selectedWorkerOption();
             if (!option) {
                 workerSummary.textContent = 'Choose a worker to see what is payable to them.';
-                setWorkerSplitVisible(false);
+                updateWorkerSplit();
                 return;
             }
             var amounts = workerOptionAmounts(option);
             if (!amounts.active) {
                 workerSummary.textContent = '"' + (option.textContent || '').trim()
                     + '" — reactivate the worker before recording a payment.';
-                setWorkerSplitVisible(false);
+                updateWorkerSplit();
                 return;
             }
             if (amounts.payable === null) {
                 workerSummary.textContent = '';
-                setWorkerSplitVisible(false);
+                updateWorkerSplit();
                 return;
             }
             var text = 'Payable now: Rs ' + formatAmount(amounts.payable)
@@ -1382,23 +1407,26 @@
                         if (!workerAmounts.active) {
                             fail('worker_id', 'This worker is suspended — reactivate them before recording a payment.', workerInput);
                         } else if (workerAmounts.payable !== null && amount.ok && amount.minor > 0) {
-                            var excessMinor = amount.minor - workerAmounts.payable;
-                            if (excessMinor > 0) {
-                                var tipParsed = parseAmount(workerTipInput ? workerTipInput.value : '');
-                                var advParsed = parseAmount(workerAdvanceInput ? workerAdvanceInput.value : '');
-                                var tipMinor = tipParsed.ok ? tipParsed.minor : 0;
-                                var advMinor = advParsed.ok ? advParsed.minor : 0;
-                                var tipBad = (!tipParsed.ok && !tipParsed.empty) || (tipParsed.ok && tipParsed.minor < 0);
-                                var advBad = (!advParsed.ok && !advParsed.empty) || (advParsed.ok && advParsed.minor < 0);
-                                if (tipBad) {
-                                    fail('worker_tip', 'Tip must be a valid amount of 0 or more.', workerTipInput);
-                                } else if (advBad) {
-                                    fail('worker_advance', 'Advance must be a valid amount of 0 or more.', workerAdvanceInput);
-                                } else if (tipMinor + advMinor !== excessMinor) {
-                                    fail('worker_advance', 'Tip + Advance must equal the excess Rs ' + formatAmount(excessMinor) + '.', workerAdvanceInput);
-                                } else if (tipMinor > 0 && (!projectSelect || !projectSelect.value)) {
-                                    fail('project_id', 'Choose a project — a tip is booked against it.', projectInput);
-                                }
+                            /* Tip and Advance are part of the amount: they may
+                               take any slice of it, but together they must at
+                               least cover whatever goes past the payable. */
+                            var tipParsed = parseAmount(workerTipInput ? workerTipInput.value : '');
+                            var advParsed = parseAmount(workerAdvanceInput ? workerAdvanceInput.value : '');
+                            var tipMinor = tipParsed.ok ? tipParsed.minor : 0;
+                            var advMinor = advParsed.ok ? advParsed.minor : 0;
+                            var tipBad = (!tipParsed.ok && !tipParsed.empty) || (tipParsed.ok && tipParsed.minor < 0);
+                            var advBad = (!advParsed.ok && !advParsed.empty) || (advParsed.ok && advParsed.minor < 0);
+                            var excessMinor = Math.max(0, amount.minor - workerAmounts.payable);
+                            if (tipBad) {
+                                fail('worker_tip', 'Tip must be a valid amount of 0 or more.', workerTipInput);
+                            } else if (advBad) {
+                                fail('worker_advance', 'Advance must be a valid amount of 0 or more.', workerAdvanceInput);
+                            } else if (tipMinor + advMinor > amount.minor) {
+                                fail('worker_advance', 'Tip + Advance cannot exceed the amount Rs ' + formatAmount(amount.minor) + '.', workerAdvanceInput);
+                            } else if (tipMinor + advMinor < excessMinor) {
+                                fail('worker_advance', 'Tip + Advance must at least cover the excess Rs ' + formatAmount(excessMinor) + ' over the payable.', workerAdvanceInput);
+                            } else if (tipMinor > 0 && (!projectSelect || !projectSelect.value)) {
+                                fail('project_id', 'Choose a project — a tip is booked against it.', projectInput);
                             }
                         }
                     }
@@ -1486,7 +1514,7 @@
             /* A different worker means a different payable — reprice the
                panel (and any excess split) for the new pick. */
             workerSelect.addEventListener('change', function () {
-                workerAdvanceTouched = false;
+                clearWorkerSplit();
                 updateWorkerPanel();
             });
         }
