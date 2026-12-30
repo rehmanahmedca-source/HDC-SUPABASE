@@ -4,14 +4,14 @@ See MODULARIZATION_PLAN.md for the module map.
 """
 
 from flask_login import current_user
-from sqlalchemy import func, text
+from sqlalchemy import case, func, text
 
 from hdc.core.schema import _ensure_table_columns_postgres
 from hdc.extensions import db
 from hdc.models.projects import Stage
 from hdc.models.subcontract import (
-    SubcontractEvent, SubcontractLabourAttendance, SubcontractPayment,
-    SubcontractTeamAttendance, Subcontractor,
+    SubcontractAttendance, SubcontractEvent, SubcontractLabourAttendance,
+    SubcontractPayment, SubcontractTeamAttendance, Subcontractor,
 )
 from hdc.services.record_permissions import readonly_exact_request, record_code_query
 from hdc.utils.dates import _pkt_now_naive
@@ -49,6 +49,85 @@ def subcontract_scope_ids(sub):
                 if srow.project_id:
                     scope_project_ids.add(int(srow.project_id))
     return scope_project_ids, scope_stage_ids
+
+
+def subcontractor_pending_map():
+    """``{subcontractor_id: {'name', 'pending', 'stage_ids', 'project_ids'}}``.
+
+    Bulk equivalent of :attr:`Subcontractor.payable_balance` for picker
+    lists: payable is the progress-capped, retention-capped contract value
+    (same rule as ``effective_progress_percentage`` — manual % wins, else
+    the best logged attendance %), pending is that minus everything
+    already cleared (payments + settlements).  Stage/project attribution
+    follows :func:`subcontract_scope_ids`: the record's own assignment plus
+    every stage that points back at the record.
+    """
+    subs = Subcontractor.query.all()
+    if not subs:
+        return {}
+
+    cleared = {}
+    for sub_id, paid_sum, settled_sum in (
+            db.session.query(
+                SubcontractPayment.subcontractor_id,
+                func.coalesce(func.sum(case(
+                    (func.lower(func.coalesce(
+                        SubcontractPayment.entry_type, 'payment')) != 'settlement',
+                     SubcontractPayment.amount), else_=0.0)), 0.0),
+                func.coalesce(func.sum(case(
+                    (func.lower(func.coalesce(
+                        SubcontractPayment.entry_type, 'payment')) == 'settlement',
+                     SubcontractPayment.amount), else_=0.0)), 0.0))
+            .filter(SubcontractPayment.is_void == False)  # noqa: E712
+            .group_by(SubcontractPayment.subcontractor_id).all()):
+        if sub_id:
+            cleared[int(sub_id)] = float(paid_sum or 0.0) + float(settled_sum or 0.0)
+
+    logged_pct = {}
+    for sub_id, pct in (
+            db.session.query(SubcontractAttendance.subcontractor_id,
+                             func.max(SubcontractAttendance.work_done_pct))
+            .filter(SubcontractAttendance.present_count > 0,
+                    SubcontractAttendance.work_done_pct.isnot(None))
+            .group_by(SubcontractAttendance.subcontractor_id).all()):
+        if sub_id:
+            logged_pct[int(sub_id)] = float(pct or 0.0)
+
+    stage_project = {}
+    stages_by_sub = {}
+    for st_id, st_pid, assigned_id in db.session.query(
+            Stage.id, Stage.project_id, Stage.assigned_subcontractor_id).all():
+        if st_id:
+            stage_project[int(st_id)] = int(st_pid or 0) or None
+            if assigned_id:
+                stages_by_sub.setdefault(int(assigned_id), set()).add(int(st_id))
+
+    out = {}
+    for sub in subs:
+        contract = float(sub.contract_value or 0.0)
+        retention = contract * float(sub.retention_percentage or 0.0) / 100.0
+        manual_pct = float(sub.work_done_percentage or 0.0)
+        progress = manual_pct if manual_pct > 0 else logged_pct.get(int(sub.id), 0.0)
+        progress = max(0.0, min(100.0, progress))
+        payable = max(0.0, min(contract * progress / 100.0,
+                                max(0.0, contract - retention)))
+        pending = max(0.0, payable - cleared.get(int(sub.id), 0.0))
+        stage_ids = set(stages_by_sub.get(int(sub.id), ()))
+        if sub.stage_id:
+            stage_ids.add(int(sub.stage_id))
+        project_ids = set()
+        if sub.project_id:
+            project_ids.add(int(sub.project_id))
+        for sid in stage_ids:
+            if stage_project.get(sid):
+                project_ids.add(int(stage_project[sid]))
+        out[int(sub.id)] = {
+            'name': sub.name or '',
+            'pending': pending,
+            'stage_ids': sorted(stage_ids),
+            'project_ids': sorted(project_ids),
+        }
+    return out
 
 
 def sub_labour_rollup(sub_id, date_from=None, date_to=None, stage_id=None):

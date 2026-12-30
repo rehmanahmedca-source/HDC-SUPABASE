@@ -21,7 +21,13 @@
                 'border:1px solid var(--card-border);border-radius:10px;background:var(--card-bg);color:var(--text);',
                 'box-shadow:var(--shadow-card);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);}',
                 '.hdc-combo-item{padding:8px 11px;cursor:pointer;font-size:.86rem;border-bottom:1px solid var(--card-border);',
-                'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+                'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:14px;}',
+                '.hdc-combo-label{overflow:hidden;text-overflow:ellipsis;}',
+                // Optional right-aligned amount (option[data-hdc-amount]): the
+                // figure a list promises next to each name — an account's
+                // balance, a person's payable.  Pure decoration: search and
+                // selection keep using the option's own text.
+                '.hdc-combo-amt{margin-left:auto;flex:none;color:var(--text-muted);font-size:.82rem;font-variant-numeric:tabular-nums;}',
                 '.hdc-combo-item:last-child{border-bottom:0;}',
                 '.hdc-combo-item:hover,.hdc-combo-item.active{background:var(--accent);color:#fff;}',
                 // Shown only when the caller passes emptyText / onAdd, so pages
@@ -194,8 +200,12 @@
                         if (selIdx >= 0) state.idx = selIdx;
                     }
                     var rows = state.items.map(function (o, i) {
+                        var amt = o.getAttribute ? String(o.getAttribute('data-hdc-amount') || '') : '';
+                        var amtHtml = amt
+                            ? '<span class=\"hdc-combo-amt' + (o.getAttribute('data-hdc-amount-tone') === 'neg' ? ' text-danger' : '') + '\">' + escapeHtml(amt) + '</span>'
+                            : '';
                         return '<div class=\"hdc-combo-item' + (i === state.idx ? ' active' : '') +
-                            '\" role=\"option\" data-idx=\"' + i + '\">' + escapeHtml(o.text) + '</div>';
+                            '\" role=\"option\" data-idx=\"' + i + '\"><span class=\"hdc-combo-label\">' + escapeHtml(o.text) + '</span>' + amtHtml + '</div>';
                     });
                     if (!state.items.length) {
                         // No matches.  Rather than an empty box, point at the way

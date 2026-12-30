@@ -727,6 +727,69 @@ class NewTransactionTestCase(unittest.TestCase):
         self.assertIn('data-stage-ids="%s"' % stage.id, html)
         self.assertIn('data-project-ids="%s"' % self.project.id, html)
 
+    def test_subcontractor_pending_map_matches_model_property(self):
+        """The bulk pending map must agree with Subcontractor.payable_balance
+        (progress-capped, retention-capped contract minus cleared)."""
+        from hdc.models.subcontract import SubcontractPayment, Subcontractor
+        from hdc.services.subcontract import subcontractor_pending_map
+
+        sub = Subcontractor(
+            name='Pending Map Sub', contract_type='lump_sum',
+            lump_sum_amount=200000, retention_percentage=10,
+            work_done_percentage=50, active_status=True)
+        db.session.add(sub)
+        db.session.flush()
+        db.session.add(SubcontractPayment(
+            subcontractor_id=sub.id, project_id=self.project.id,
+            amount=30000, entry_type='payment', is_void=False))
+        db.session.commit()
+        db.session.expire_all()
+
+        fresh = Subcontractor.query.get(sub.id)
+        # payable = min(200000 * 50%, 200000 * 90%) = 100000; cleared = 30000.
+        self.assertEqual(fresh.payable_balance, 70000.0)
+        self.assertEqual(
+            subcontractor_pending_map()[sub.id]['pending'], 70000.0)
+
+    def test_entry_form_shows_account_balances_and_party_payables(self):
+        """Account options carry their balance and party options their
+        payable/pending, so the operator picks with the figures in view."""
+        from hdc.models.projects import Stage
+        from hdc.models.subcontract import SubcontractPayment, Subcontractor
+        from hdc.services.cashflow_register import save_cf_party
+
+        stage = Stage(project_id=self.project.id, name='Amount Stage',
+                      execution_mode='subcontractor')
+        db.session.add(stage)
+        db.session.flush()
+        self.party, _ = save_cf_party('Amount Sub', party_type='subcontractor')
+        sub = Subcontractor(
+            name='Amount Sub', project_id=self.project.id, stage_id=stage.id,
+            contract_type='lump_sum', lump_sum_amount=200000,
+            retention_percentage=10, work_done_percentage=50,
+            active_status=True)
+        db.session.add(sub)
+        db.session.flush()
+        db.session.add(SubcontractPayment(
+            subcontractor_id=sub.id, project_id=self.project.id,
+            stage_id=stage.id, amount=30000, entry_type='payment',
+            is_void=False))
+        db.session.commit()
+
+        html = self.client.get(NEW_TXN_URL).get_data(as_text=True)
+        # Company Cash opening balance from setUp, in the amount column.
+        self.assertIn('data-hdc-amount="Rs 500,000"', html)
+        self.assertIn('data-balance="500000.0"', html)
+        # Subcontractor party: total pending plus stage/project breakdowns.
+        self.assertIn('data-amount-total="Pending: Rs 70,000"', html)
+        stages_attr = re.search(r'data-amount-stages="([^"]*)"', html)
+        self.assertIsNotNone(stages_attr)
+        self.assertIn('&#34;%d&#34;' % stage.id, stages_attr.group(1))
+        self.assertIn('&#34;Pending: Rs 70,000&#34;', stages_attr.group(1))
+        projects_attr = re.search(r'data-amount-projects="([^"]*)"', html)
+        self.assertIsNotNone(projects_attr)
+        self.assertIn('&#34;%d&#34;' % self.project.id, projects_attr.group(1))
+
     def test_non_admin_cannot_reach_the_entry_surface(self):
         """The create endpoints are money writes, not a way round the register."""
         from hdc.models.auth import HDCUser

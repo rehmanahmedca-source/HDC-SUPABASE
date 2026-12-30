@@ -202,14 +202,29 @@
         expense_general: true
     };
     var treasuryAccountTypes = { company: true, cash: true, bank: true };
+    ['from_account', 'to_account', 'edit_from_account', 'edit_to_account'].forEach(function (id) {
+        var sel = document.getElementById(id);
+        if (!sel) return;
+        Array.prototype.forEach.call(sel.options, stampOptionAmount);
+    });
     var fromBaseOptions = Array.prototype.slice.call((fromSel && fromSel.options) ? fromSel.options : []).map(function (o) { return o.cloneNode(true); });
     var toBaseOptions = Array.prototype.slice.call((toAccountSelect && toAccountSelect.options) ? toAccountSelect.options : []).map(function (o) { return o.cloneNode(true); });
     function money2(v) {
         var n = Number(v || 0) || 0;
         return n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
-    function labelWithBalance(baseLabel, balance) {
-        return String(baseLabel || 'Account') + ' | Bal: ' + money2(balance);
+    /* The balance rides in the combo's right-aligned amount column
+       (data-hdc-amount) instead of being glued onto the option text, so
+       the list shows name + balance side by side and the picked label
+       stays exactly the account's name. */
+    function stampOptionAmount(opt) {
+        if (!opt || !opt.value) return;
+        var raw = opt.getAttribute('data-balance');
+        if (raw === null || raw === '') return;
+        var bal = Number(raw) || 0;
+        opt.setAttribute('data-hdc-amount', 'Rs ' + Math.round(bal).toLocaleString(undefined, { maximumFractionDigits: 0 }));
+        if (bal < 0) opt.setAttribute('data-hdc-amount-tone', 'neg');
+        else opt.removeAttribute('data-hdc-amount-tone');
     }
     function applyOptionBalanceMeta(opt, meta) {
         if (!opt || !meta) return;
@@ -220,7 +235,8 @@
             opt.setAttribute('data-label', baseLabel);
         }
         opt.setAttribute('data-balance', String(bal));
-        opt.textContent = labelWithBalance(baseLabel, bal);
+        stampOptionAmount(opt);
+        opt.textContent = baseLabel;
     }
     function applyBalanceMapToOptionCollection(optionCollection, balanceMap) {
         Array.prototype.slice.call(optionCollection || []).forEach(function (opt) {
@@ -756,6 +772,7 @@
             var o = document.createElement('option');
             o.value = String(r.id || '');
             o.textContent = r.label || ('#' + r.id);
+            if (r.amount) o.setAttribute('data-hdc-amount', String(r.amount));
             if (keepValue && String(keepValue) === String(r.id)) o.selected = true;
             relatedIdSelect.appendChild(o);
         });
@@ -1294,6 +1311,7 @@
             var o = document.createElement('option');
             o.value = String(r.id || '');
             o.textContent = r.label || ('#' + r.id);
+            if (r.amount) o.setAttribute('data-hdc-amount', String(r.amount));
             if (keepValue && String(keepValue) === String(r.id)) o.selected = true;
             editRelatedId.appendChild(o);
         });

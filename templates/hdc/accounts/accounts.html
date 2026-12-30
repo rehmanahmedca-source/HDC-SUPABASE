@@ -224,7 +224,7 @@
                         <select name="from_account_id" id="from_account" class="form-select" required>
                             <option value="">Select</option>
                             {% for a in accounts %}
-                            <option value="{{ a.id }}" data-group="{{ a.account_group }}" data-type="{{ a.type }}" data-bank="{{ a.bank_name }}" data-acno="{{ a.account_number }}" data-iban="{{ a.iban }}" data-label="{{ a.name }} ({{ a.type|title }})" data-balance="{{ a.current_balance }}">{{ a.name }} ({{ a.type|title }}) | Bal: {{ "{:,.2f}".format(a.current_balance or 0) }}</option>
+                            <option value="{{ a.id }}" data-group="{{ a.account_group }}" data-type="{{ a.type }}" data-bank="{{ a.bank_name }}" data-acno="{{ a.account_number }}" data-iban="{{ a.iban }}" data-label="{{ a.name }} ({{ a.type|title }})" data-balance="{{ a.current_balance }}">{{ a.name }} ({{ a.type|title }})</option>
                             {% endfor %}
                         </select>
                         <div id="from_account_balance_hint" class="small mt-1 d-none"></div>
@@ -235,7 +235,7 @@
                         <select name="to_account_id" id="to_account" class="form-select">
                             <option value="">Off-ledger Party</option>
                             {% for a in accounts %}
-                            <option value="{{ a.id }}" data-group="{{ a.account_group }}" data-type="{{ a.type }}" data-bank="{{ a.bank_name }}" data-acno="{{ a.account_number }}" data-iban="{{ a.iban }}" data-label="{{ a.name }} ({{ a.type|title }})" data-balance="{{ a.current_balance }}">{{ a.name }} ({{ a.type|title }}) | Bal: {{ "{:,.2f}".format(a.current_balance or 0) }}</option>
+                            <option value="{{ a.id }}" data-group="{{ a.account_group }}" data-type="{{ a.type }}" data-bank="{{ a.bank_name }}" data-acno="{{ a.account_number }}" data-iban="{{ a.iban }}" data-label="{{ a.name }} ({{ a.type|title }})" data-balance="{{ a.current_balance }}">{{ a.name }} ({{ a.type|title }})</option>
                             {% endfor %}
                         </select>
                     </div>
@@ -624,7 +624,7 @@
                         <select name="from_account_id" id="edit_from_account" class="form-select" required>
                             <option value="">Select</option>
                             {% for a in form_accounts %}
-                            <option value="{{ a.id }}" data-label="{{ a.name }} ({{ a.account_group|replace('_', ' ')|title }} / {{ a.account_mode|title }}){% if a.status != 'active' %} - inactive{% endif %}" data-balance="{{ a.current_balance }}">{{ a.name }} ({{ a.account_group|replace('_', ' ')|title }} / {{ a.account_mode|title }}){% if a.status != 'active' %} - inactive{% endif %} | Bal: {{ "{:,.2f}".format(a.current_balance or 0) }}</option>
+                            <option value="{{ a.id }}" data-label="{{ a.name }} ({{ a.account_group|replace('_', ' ')|title }} / {{ a.account_mode|title }}){% if a.status != 'active' %} - inactive{% endif %}" data-balance="{{ a.current_balance }}">{{ a.name }} ({{ a.account_group|replace('_', ' ')|title }} / {{ a.account_mode|title }}){% if a.status != 'active' %} - inactive{% endif %}</option>
                             {% endfor %}
                         </select>
                         <div id="edit_from_account_balance_hint" class="small mt-1 d-none"></div>
@@ -635,7 +635,7 @@
                         <select name="to_account_id" id="edit_to_account" class="form-select">
                             <option value="">Off-ledger Party</option>
                             {% for a in form_accounts %}
-                            <option value="{{ a.id }}" data-label="{{ a.name }} ({{ a.account_group|replace('_', ' ')|title }} / {{ a.account_mode|title }}){% if a.status != 'active' %} - inactive{% endif %}" data-balance="{{ a.current_balance }}">{{ a.name }} ({{ a.account_group|replace('_', ' ')|title }} / {{ a.account_mode|title }}){% if a.status != 'active' %} - inactive{% endif %} | Bal: {{ "{:,.2f}".format(a.current_balance or 0) }}</option>
+                            <option value="{{ a.id }}" data-label="{{ a.name }} ({{ a.account_group|replace('_', ' ')|title }} / {{ a.account_mode|title }}){% if a.status != 'active' %} - inactive{% endif %}" data-balance="{{ a.current_balance }}">{{ a.name }} ({{ a.account_group|replace('_', ' ')|title }} / {{ a.account_mode|title }}){% if a.status != 'active' %} - inactive{% endif %}</option>
                             {% endfor %}
                         </select>
                     </div>
