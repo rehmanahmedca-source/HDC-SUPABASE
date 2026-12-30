@@ -658,6 +658,38 @@ def sync_usage_costs_for_purchase(purchase):
     return updated, delta
 
 
+def repair_stale_usage_costs():
+    """Re-price live PO-linked usages whose stored cost disagrees with
+    their PO's current rate — rows booked (or whose PO rate was edited)
+    before edit-time sync existed, e.g. cement PO#152 in the Al Riaz data:
+    rate edited 1,483.33 -> 1,500 after the usage was booked, leaving a
+    Rs 567 gap between purchase and used totals until the PO happens to
+    be edited again.
+
+    Sweeps every PO that has live linked usages through
+    sync_usage_costs_for_purchase(). Idempotent: once every live usage
+    matches its PO rate, later passes update nothing. Void POs and
+    unlinked usages are skipped. Caller owns the transaction/commit.
+
+    Returns (updated_usage_rows, total_cost_delta).
+    """
+    purchase_ids = [pid for (pid,) in (
+        db.session.query(UsageLogV2.purchase_id)
+        .filter(UsageLogV2.purchase_id.isnot(None),
+                UsageLogV2.is_void == False)  # noqa: E712
+        .distinct().all())]
+    updated = 0
+    delta = 0.0
+    for pid in purchase_ids:
+        po = db.session.get(PurchaseV2, pid)
+        if not po or po.is_void:
+            continue
+        count, po_delta = sync_usage_costs_for_purchase(po)
+        updated += count
+        delta += po_delta
+    return updated, delta
+
+
 def material_global_available(material_id, *, exclude_usage_id=None):
     """Sent minus used for one material across ALL scopes (may be negative).
 

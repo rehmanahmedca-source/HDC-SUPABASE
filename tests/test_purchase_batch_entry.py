@@ -15,6 +15,7 @@ from hdc.models import (
 )
 from hdc.services.purchase import (
     material_global_available,
+    repair_stale_usage_costs,
     validate_delivery_reduction,
     validate_material_global_stock,
 )
@@ -537,6 +538,58 @@ class PurchaseBatchEntryTest(IsolatedAppTest):
         with self.app.app_context():
             self.assertEqual(
                 UsageLogV2.query.filter_by(is_void=False).one().cost, 3500.0)
+
+    def test_repair_stale_usage_costs_fixes_pre_sync_rows(self):
+        # Rows from before edit-time sync: the PO rate is already 600 but
+        # live usages still carry the old 500-rate cost (the PO#152 case).
+        with self.app.app_context():
+            po = db.session.get(PurchaseV2, self.po_id)
+            po.unit_price = 600.0
+            po.total_amount = 6000.0
+            db.session.add_all([
+                UsageLogV2(purchase_id=self.po_id, material_id=self.mat_id,
+                           project_id=self.proj_id, stage_id=self.stage_id,
+                           quantity=4.0, cost=2000.0, is_void=False),
+                UsageLogV2(purchase_id=self.po_id, material_id=self.mat_id,
+                           project_id=self.proj_id, stage_id=self.stage_id,
+                           quantity=3.0, cost=1500.0, is_void=False),
+                UsageLogV2(purchase_id=self.po_id, material_id=self.mat_id,
+                           project_id=self.proj_id, stage_id=self.stage_id,
+                           quantity=1.0, cost=999.0, is_void=True),
+                UsageLogV2(purchase_id=None, material_id=self.mat_id,
+                           project_id=self.proj_id, stage_id=self.stage_id,
+                           quantity=2.0, cost=1000.0, is_void=False),
+            ])
+            db.session.commit()
+
+            updated, delta = repair_stale_usage_costs()
+            db.session.commit()
+            self.assertEqual(updated, 2)
+            self.assertEqual(delta, 700.0)
+            live = (UsageLogV2.query
+                    .filter(UsageLogV2.purchase_id == self.po_id,
+                            UsageLogV2.is_void == False)  # noqa: E712
+                    .order_by(UsageLogV2.id).all())
+            self.assertEqual([r.cost for r in live], [2400.0, 1800.0])
+            # Idempotent: a second pass finds nothing to fix.
+            self.assertEqual(repair_stale_usage_costs(), (0, 0.0))
+            db.session.commit()
+            # Void and unlinked rows are not related rows: untouched.
+            self.assertEqual(
+                UsageLogV2.query.filter(UsageLogV2.is_void == True).one().cost, 999.0)  # noqa: E712
+            self.assertEqual(
+                UsageLogV2.query.filter(UsageLogV2.purchase_id.is_(None)).one().cost, 1000.0)
+
+            # The startup self-heal path fixes a freshly-staled row and
+            # commits on its own (this is what runs on deploy).
+            import hdc.extensions as hdc_ext
+            live[0].cost = 2000.0
+            db.session.commit()
+            stale_id = live[0].id
+            hdc_ext._USAGE_COST_REPAIR_DONE = False
+            hdc_ext._repair_stale_usage_costs_once()
+            db.session.expire_all()
+            self.assertEqual(db.session.get(UsageLogV2, stale_id).cost, 2400.0)
 
 
 if __name__ == '__main__':
