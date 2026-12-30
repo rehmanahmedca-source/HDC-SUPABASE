@@ -82,6 +82,16 @@ class NewTransactionTestCase(unittest.TestCase):
         db.session.add(self.project)
         from hdc.services.cashflow_register import save_cf_party
         self.party, _ = save_cf_party('Zubair Transport', party_type='supplier')
+        # Labour & Wages posts name a worker now (Record Money wage flow);
+        # seed one for the tests that post on that category.
+        from hdc.models.workforce import Worker, WorkerTrade
+        if not WorkerTrade.query.filter_by(name='Mason').first():
+            db.session.add(WorkerTrade(name='Mason', active_status=True))
+            db.session.flush()
+        self.worker = Worker(worker_code='NT-W1', name='NT Form Worker',
+                             role_type='Mason', wage_type='daily',
+                             base_daily_wage=1500, active_status=True)
+        db.session.add(self.worker)
         db.session.commit()
 
     def tearDown(self):
@@ -327,6 +337,7 @@ class NewTransactionTestCase(unittest.TestCase):
             'direction': 'out', 'date': '2026-09-22', 'amount': '100',
             'account_id': self.cash.id, 'category_id': category.id,
             'subcategory_ids': [labour_items['Mason'].id, labour_items['Labor'].id],
+            'worker_id': self.worker.id,
         }, follow=True)
         self.assertIn('accepts one item at a time', self._error_text(response))
         self.assertEqual(CashFlowEntry.query.count(), before)
@@ -436,6 +447,7 @@ class NewTransactionTestCase(unittest.TestCase):
         self._submit({
             'direction': 'out', 'date': '2026-09-21', 'amount': '900',
             'account_id': self.cash.id, 'category_id': cat.id, 'subcategory_id': sub.id,
+            'worker_id': self.worker.id,
         })
         entry = CashFlowEntry.query.order_by(CashFlowEntry.id.desc()).first()
         self.assertEqual(entry.subcategory_id, sub.id)

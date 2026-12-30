@@ -22,6 +22,20 @@
 
 /* Itemised cash purchases; narrow screens stack fields without overflow. */
 .hdc-txn-scope { margin-bottom: 14px; }
+
+/* Labour & Wages: the chosen worker's payable, and the tip/advance split
+   when the amount goes past what is owed. */
+.hdc-txn-worker-panel {
+    margin: 0 0 14px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-color, #dee2e6);
+    border-radius: var(--txn-radius);
+    background: var(--surface-2, rgba(0, 0, 0, .02));
+}
+.hdc-txn-worker-panel[hidden] { display: none !important; }
+.hdc-worker-payable { font-weight: 600; font-size: .88rem; }
+.hdc-worker-payable:empty { display: none; }
+.hdc-txn-worker-split { margin-top: 10px; }
 .hdc-txn-material-items { margin: 0 0 12px; }
 .hdc-txn-material-heading {
     display: flex;
