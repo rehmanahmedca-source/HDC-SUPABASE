@@ -36,9 +36,10 @@ from hdc.services.cashflow_register import (
     day_positions,
     day_totals,
     lock_cash_day,
+    register_filtered_count,
     register_row_dicts,
     register_rows,
-    register_summary,
+    register_summary_for_filters,
     restore_manual_cash_flow_entry,
     save_cf_category,
     save_cf_party,
@@ -191,18 +192,23 @@ def register(app):
 
         flt = _register_filters()
         draft_values, draft_error = pop_entry_form()
-        all_rows = register_rows(
-            date_from=flt['date_from'], date_to=flt['date_to'], account_id=flt['account_id'],
-            direction=flt['direction'], category_id=flt['category_id'], project_id=flt['project_id'],
-            search=flt['search'], include_void=True, limit=None,
-        )
-        summary = register_summary(all_rows)
-        visible = all_rows if flt['show_void'] else [r for r in all_rows if not r.is_void]
-
-        total_items = len(visible)
+        # Totals and pagination happen in SQL.  This page used to load every
+        # matching entry (limit=None) and total/paginate in Python, so it got
+        # slower with every recorded transaction until it timed out (500) on
+        # the production server.  Only the visible page is fetched now; the
+        # summary still spans the full filtered set including cancelled rows,
+        # exactly as before.
+        _flt = dict(date_from=flt['date_from'], date_to=flt['date_to'],
+                    account_id=flt['account_id'], direction=flt['direction'],
+                    category_id=flt['category_id'], project_id=flt['project_id'],
+                    search=flt['search'])
+        summary = register_summary_for_filters(**_flt)
+        total_items = register_filtered_count(include_void=flt['show_void'], **_flt)
         total_pages = max(1, (total_items + PER_PAGE - 1) // PER_PAGE)
         page = max(1, min(request.args.get('page', type=int) or 1, total_pages))
-        page_rows = visible[(page - 1) * PER_PAGE: page * PER_PAGE]
+        page_rows = register_rows(
+            include_void=flt['show_void'], limit=PER_PAGE,
+            offset=(page - 1) * PER_PAGE, **_flt)
 
         pg_query = _register_filter_query(flt)
         return render_template(
