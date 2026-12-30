@@ -19,10 +19,11 @@ from hdc.models.office import OfficeStaff
 from hdc.models.projects import Project, Stage
 from hdc.models.subcontract import Subcontractor
 from hdc.models.workforce import Worker
-from hdc.services.accounts import ACCOUNT_SOURCE_LABELS, _ACCOUNT_LOAN_INTENTS, account_source_label, _ACCOUNT_TXN_CATEGORIES, _ACCOUNT_TXN_FORM_OPTIONS, _ACCOUNT_TXN_TYPES, _ACCOUNT_TYPES, _account_dashboard_kpis, _account_dashboard_subgroups, _account_entity_label, _account_group_mode_for_row, _account_intent_field_matrix, _account_kpi_detail_context, _account_ledger_page, _account_ledger_rows, _account_reverse_transaction_group, _account_running_balance_rows, _account_transaction_history, _account_tx_direction_for_type, _account_txn_group_rows, _accounts_reconciliation_findings, _accounts_set_void_by_source, _accounts_toggle_transaction_void_state, _accounts_update_manual_transaction, _create_account, _create_accounts_transaction_with_sync, _list_accounts_with_balances, _resolve_account_type
+from hdc.services.accounts import ACCOUNT_SOURCE_LABELS, _ACCOUNT_LOAN_INTENTS, account_source_label, _ACCOUNT_TXN_CATEGORIES, _ACCOUNT_TXN_FORM_OPTIONS, _ACCOUNT_TXN_TYPES, _ACCOUNT_TYPES, _account_dashboard_kpis, _account_dashboard_subgroups, _account_entity_label, _account_group_mode_for_row, _account_intent_field_matrix, _account_kpi_detail_context, _account_ledger_page, _account_ledger_rows, _account_reverse_transaction_group, _account_running_balance_rows, _account_transaction_history, _account_tx_direction_for_type, _account_txn_group_rows, _accounts_reconciliation_findings, _accounts_set_void_by_source, _accounts_toggle_transaction_void_state, _accounts_update_manual_transaction, _create_account, _supplier_payable_by_id, _create_accounts_transaction_with_sync, _list_accounts_with_balances, _resolve_account_type
 from hdc.services.accounts_manage import delete_account
 from hdc.services.aggregation import _running_projects_receivable_rows
-from hdc.services.ledger import _office_staff_ledger_snapshot, _office_staff_ledger_snapshots, _personal_expense_month, _personal_expense_total
+from hdc.services.ledger import _office_staff_ledger_snapshot, _office_staff_ledger_snapshots, _worker_payable_snapshots, _personal_expense_month, _personal_expense_total
+from hdc.services.subcontract import subcontractor_pending_map
 from hdc.services.receipts import _account_receipt_recent_entries, _receipt_company_profile, cash_flow_receipt_details
 from hdc.utils.dates import _pkt_now_naive, _pkt_today
 from hdc.utils.format import _amount_to_words, _flt, _parse_date
@@ -334,18 +335,26 @@ def register(app):
         office_staff_list = OfficeStaff.query.filter(OfficeStaff.active_status == True).order_by(OfficeStaff.name.asc()).all()
         suppliers_list = Supplier.query.filter(Supplier.is_void == False, func.lower(func.coalesce(func.trim(Supplier.status), 'active')) == 'active').order_by(Supplier.name.asc()).all()
         subcontractors_list = Subcontractor.query.filter(Subcontractor.active_status == True).options(joinedload(Subcontractor.stage_rel).joinedload(Stage.project)).order_by(Subcontractor.name.asc()).all()
+        # Picker amounts: what is payable to each person, shown next to his
+        # name in the list so the operator pays the right amount/person.
+        _picker_worker_snaps = _worker_payable_snapshots([int(w.id) for w in workers_list])
+        _picker_supplier_pay = _supplier_payable_by_id()
+        _picker_sub_pending = subcontractor_pending_map()
         worker_option_rows = []
         for w in workers_list:
             worker_option_rows.append({
                 'id': int(w.id),
                 'label': f'{w.worker_code or ("W-" + str(w.id))} | {w.name} | {w.role_type or "Worker"}'
-                         + (' [Suspended]' if not bool(getattr(w, 'active_status', True)) else '')
+                         + (' [Suspended]' if not bool(getattr(w, 'active_status', True)) else ''),
+                'amount': f"Payable: Rs {float((_picker_worker_snaps.get(int(w.id)) or {}).get('payable') or 0):,.0f}",
             })
         supplier_option_rows = []
         for s in suppliers_list:
             supplier_option_rows.append({
                 'id': int(s.id),
-                'label': f'{s.name}'
+                'label': f'{s.name}',
+                'amount': (f"Payable: Rs {_picker_supplier_pay[int(s.id)]:,.0f}"
+                           if int(s.id) in _picker_supplier_pay else None),
             })
         subcontractor_option_rows = []
         for s in subcontractors_list:
@@ -364,6 +373,8 @@ def register(app):
                 'label': f'{code} | {s.name}' + (f' | {scope}' if scope else ''),
                 'project_id': (project_id_for_option or None),
                 'stage_id': (stage_id_for_option or None),
+                'amount': (f"Pending: Rs {float((_picker_sub_pending.get(int(s.id)) or {}).get('pending') or 0):,.0f}"
+                           if int(s.id) in _picker_sub_pending else None),
             })
         office_staff_option_rows = []
         _staff_snaps = _office_staff_ledger_snapshots([s.id for s in office_staff_list])
@@ -372,7 +383,8 @@ def register(app):
             pending_amt = max(0.0, float(snap.get('balance') or 0.0))
             office_staff_option_rows.append({
                 'id': int(s.id),
-                'label': f'{s.staff_code or ("OFF-" + str(s.id))} | {s.name} | Pending: {pending_amt:,.0f}',
+                'label': f'{s.staff_code or ("OFF-" + str(s.id))} | {s.name}',
+                'amount': f'Pending: Rs {pending_amt:,.0f}',
             })
         project_owner_names = sorted({
             _normalize_name_ci(p.client or '')
@@ -847,6 +859,10 @@ def register(app):
         suppliers_list = Supplier.query.filter(Supplier.is_void == False, func.lower(func.coalesce(func.trim(Supplier.status), 'active')) == 'active').order_by(Supplier.name.asc()).all()
         subcontractors_list = Subcontractor.query.filter(Subcontractor.active_status == True).options(joinedload(Subcontractor.stage_rel).joinedload(Stage.project)).order_by(Subcontractor.name.asc()).all()
         office_staff_list = OfficeStaff.query.filter(OfficeStaff.active_status == True).order_by(OfficeStaff.name.asc()).all()
+        # Picker amounts: what is payable to each person (see workspace page).
+        _picker_worker_snaps = _worker_payable_snapshots([int(w.id) for w in workers_for_filter])
+        _picker_supplier_pay = _supplier_payable_by_id()
+        _picker_sub_pending = subcontractor_pending_map()
 
         worker_option_rows = []
         for w in workers_for_filter:
@@ -854,13 +870,16 @@ def register(app):
                 continue
             worker_option_rows.append({
                 'id': int(w.id),
-                'label': f'{w.worker_code or ("W-" + str(w.id))} | {w.name} | {w.role_type or "Worker"}'
+                'label': f'{w.worker_code or ("W-" + str(w.id))} | {w.name} | {w.role_type or "Worker"}',
+                'amount': f"Payable: Rs {float((_picker_worker_snaps.get(int(w.id)) or {}).get('payable') or 0):,.0f}",
             })
         supplier_option_rows = []
         for s in suppliers_list:
             supplier_option_rows.append({
                 'id': int(s.id),
-                'label': f'{s.name}'
+                'label': f'{s.name}',
+                'amount': (f"Payable: Rs {_picker_supplier_pay[int(s.id)]:,.0f}"
+                           if int(s.id) in _picker_supplier_pay else None),
             })
         subcontractor_option_rows = []
         for s in subcontractors_list:
@@ -879,6 +898,8 @@ def register(app):
                 'label': f'{code} | {s.name}' + (f' | {scope}' if scope else ''),
                 'project_id': (project_id_for_option or None),
                 'stage_id': (stage_id_for_option or None),
+                'amount': (f"Pending: Rs {float((_picker_sub_pending.get(int(s.id)) or {}).get('pending') or 0):,.0f}"
+                           if int(s.id) in _picker_sub_pending else None),
             })
         office_staff_option_rows = []
         _staff_snaps = _office_staff_ledger_snapshots([s.id for s in office_staff_list])
@@ -887,7 +908,8 @@ def register(app):
             pending_amt = max(0.0, float(snap.get('balance') or 0.0))
             office_staff_option_rows.append({
                 'id': int(s.id),
-                'label': f'{s.staff_code or ("OFF-" + str(s.id))} | {s.name} | Pending: {pending_amt:,.0f}',
+                'label': f'{s.staff_code or ("OFF-" + str(s.id))} | {s.name}',
+                'amount': f'Pending: Rs {pending_amt:,.0f}',
             })
 
         pg_query = {

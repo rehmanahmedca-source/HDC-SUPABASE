@@ -2614,6 +2614,27 @@ def _account_reverse_transaction_group(txn_id, reason=''):
         return False, f'Reversal save failed: {ex}', created
 
 
+def _supplier_payable_by_id():
+    """``{supplier_id: payable}`` — bulk form of the supplier pending snapshot
+    (ledger debits minus credits, floored at zero), for picker lists."""
+    out = {}
+    for supplier_id, debit_sum, credit_sum in (
+            db.session.query(
+                SupplierLedger.supplier_id,
+                func.coalesce(func.sum(case(
+                    (func.lower(SupplierLedger.entry_type) == 'debit',
+                     SupplierLedger.amount), else_=0.0)), 0.0),
+                func.coalesce(func.sum(case(
+                    (func.lower(SupplierLedger.entry_type) == 'credit',
+                     SupplierLedger.amount), else_=0.0)), 0.0))
+            .filter(SupplierLedger.is_void == False)  # noqa: E712
+            .group_by(SupplierLedger.supplier_id).all()):
+        if supplier_id:
+            out[int(supplier_id)] = max(
+                0.0, float(debit_sum or 0.0) - float(credit_sum or 0.0))
+    return out
+
+
 def _account_pending_snapshot(tx_type, related_entity_type=None, related_entity_id=None, project_id=None, stage_id=None):
     tx_type = _normalize_account_tx_type(tx_type)
     et = _normalize_related_entity_type(related_entity_type)

@@ -44,9 +44,16 @@ from hdc.extensions import db
 from hdc.models.accounts import Account
 from hdc.models.cashflow import CashFlowCategory, CashFlowEntry, CashFlowSubcategory
 from hdc.models.projects import Project, Stage
+from hdc.models.materials import Supplier
+from hdc.models.office import OfficeStaff
 from hdc.models.subcontract import Subcontractor
 from hdc.models.workforce import Worker
-from hdc.services.accounts import _compute_excess_split, _create_account
+from hdc.services.accounts import (
+    _compute_excess_split,
+    _create_account,
+    _list_accounts_with_balances,
+    _supplier_payable_by_id,
+)
 from hdc.services.cashflow_register import (
     MAX_CASH_FLOW_ENTRY_ITEMS,
     _cf_apply_worker_effect,
@@ -579,6 +586,77 @@ def _entry_parties():
     return parties
 
 
+def _entry_party_amounts(parties, workers):
+    """``{party_id: {'text', 'projects', 'stages'}}`` picker amounts.
+
+    The figure shown next to a party's name in the picker list: what is
+    payable to him right now — worker payable, supplier ledger payable,
+    subcontractor pending, staff pending — using the same snapshots the
+    pending-context API reports after selection.  Subcontractor parties
+    also carry per-project / per-stage pendings (one party can hold
+    several stage assignments), which the form swaps in as the operator
+    picks a project/stage.  Parties with no master record behind them get
+    no amount.
+    """
+    from hdc.services.ledger import _office_staff_ledger_snapshots
+    from hdc.services.parties import party_name_key
+    from hdc.services.subcontract import subcontractor_pending_map
+
+    worker_pay = {
+        party_name_key(w.get('name')): float(w.get('payable') or 0.0)
+        for w in (workers or [])
+    }
+    staff_pay = {}
+    staff_rows = OfficeStaff.query.all()
+    if staff_rows:
+        staff_snaps = _office_staff_ledger_snapshots(
+            [int(s.id) for s in staff_rows])
+        for s in staff_rows:
+            staff_pay[party_name_key(s.name)] = max(
+                0.0, float((staff_snaps.get(int(s.id)) or {}).get('balance') or 0.0))
+    supplier_pay = {}
+    supplier_by_id = _supplier_payable_by_id()
+    if supplier_by_id:
+        for s in Supplier.query.filter(Supplier.id.in_(list(supplier_by_id))).all():
+            supplier_pay[party_name_key(s.name)] = supplier_by_id[int(s.id)]
+
+    sub_agg = {}
+    for info in subcontractor_pending_map().values():
+        agg = sub_agg.setdefault(party_name_key(info['name']),
+                                 {'total': 0.0, 'stages': {}, 'projects': {}})
+        pending = float(info['pending'] or 0.0)
+        agg['total'] += pending
+        for sid in info['stage_ids']:
+            agg['stages'][sid] = agg['stages'].get(sid, 0.0) + pending
+        for pid in info['project_ids']:
+            agg['projects'][pid] = agg['projects'].get(pid, 0.0) + pending
+
+    def _fmt(kind, amount):
+        return f'{kind}: Rs {float(amount or 0.0):,.0f}'
+
+    out = {}
+    for party in parties or []:
+        ptype = (getattr(party, 'party_type', '') or '').strip().lower()
+        key = party_name_key(party.name)
+        text = None
+        projects = {}
+        stages = {}
+        if ptype == 'worker' and key in worker_pay:
+            text = _fmt('Payable', worker_pay[key])
+        elif ptype == 'staff' and key in staff_pay:
+            text = _fmt('Pending', staff_pay[key])
+        elif ptype == 'supplier' and key in supplier_pay:
+            text = _fmt('Payable', supplier_pay[key])
+        elif ptype == 'subcontractor' and key in sub_agg:
+            agg = sub_agg[key]
+            text = _fmt('Pending', agg['total'])
+            projects = {str(k): _fmt('Pending', v) for k, v in agg['projects'].items()}
+            stages = {str(k): _fmt('Pending', v) for k, v in agg['stages'].items()}
+        if text is not None:
+            out[int(party.id)] = {'text': text, 'projects': projects, 'stages': stages}
+    return out
+
+
 def subcontractor_party_assignments(parties):
     """``{party_id: {'stage_ids': [...], 'project_ids': [...]}}`` for the picker.
 
@@ -665,6 +743,7 @@ def entry_form_context(form_values=None, error=None):
     _categories = category_options()
     _category_rules = {int(c.id): category_field_rules(c) for c in _categories}
     _parties = _entry_parties()
+    _workers = worker_options(include_id=_payload_int(values, 'worker_id'))
     return {
         # A fresh key per render: the engine turns the second post of the same
         # key into a no-op, so a double-click can never post the money twice.
@@ -688,10 +767,17 @@ def entry_form_context(form_values=None, error=None):
         # Which project/stage each subcontractor party is assigned to, so the
         # picker can shorten itself to the chosen stage's subcontractors.
         'party_assignments': subcontractor_party_assignments(_parties),
+        # Live balances / payables shown next to names in the pickers, so the
+        # operator picks the paying account and the amount with eyes open.
+        'account_balances': {
+            int(a['id']): float(a.get('current_balance') or 0.0)
+            for a in _list_accounts_with_balances()
+        },
+        'party_amounts': _entry_party_amounts(_parties, _workers),
         # The Labour & Wages picker: ACTIVE workers with their current
         # payables, so choosing who is being paid immediately shows what is
         # owed to them.  Suspended workers are not offered at all.
-        'txn_workers': worker_options(include_id=_payload_int(values, 'worker_id')),
+        'txn_workers': _workers,
         # Active projects only: money cannot be booked against a project that
         # is finished or cancelled, and offering them is how it happens by accident.
         'projects': active_projects(),

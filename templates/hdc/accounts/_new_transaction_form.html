@@ -139,9 +139,11 @@
                 <select name="account_id" id="txnAccount" class="form-select" required>
                     <option value="">Choose account…</option>
                     {% for a in accounts %}
-                    <option value="{{ a.id }}" {% if sel.get('account_id') == a.id %}selected{% endif %}>{{ a.name }} ({{ 'Bank' if (a.type or '')|lower == 'bank' else 'Cash' }})</option>
+                    {% set _bal = (account_balances or {}).get(a.id) %}
+                    <option value="{{ a.id }}" {% if _bal is not none %}data-hdc-amount="Rs {{ '{:,.0f}'.format(_bal) }}"{% if _bal < 0 %} data-hdc-amount-tone="neg"{% endif %} data-balance="{{ _bal }}"{% endif %} {% if sel.get('account_id') == a.id %}selected{% endif %}>{{ a.name }} ({{ 'Bank' if (a.type or '')|lower == 'bank' else 'Cash' }})</option>
                     {% endfor %}
                 </select>
+                <div class="hdc-field-hint" id="txnAccountBalanceHint" hidden></div>
                 <div class="hdc-field-error" data-error-for="account_id" hidden></div>
             </div>
 
@@ -153,9 +155,11 @@
                 <select name="destination_account_id" id="txnToAccount" class="form-select" disabled>
                     <option value="">Choose account…</option>
                     {% for a in accounts %}
-                    <option value="{{ a.id }}" {% if sel.get('destination_account_id') == a.id %}selected{% endif %}>{{ a.name }} ({{ 'Bank' if (a.type or '')|lower == 'bank' else 'Cash' }})</option>
+                    {% set _bal = (account_balances or {}).get(a.id) %}
+                    <option value="{{ a.id }}" {% if _bal is not none %}data-hdc-amount="Rs {{ '{:,.0f}'.format(_bal) }}"{% if _bal < 0 %} data-hdc-amount-tone="neg"{% endif %} data-balance="{{ _bal }}"{% endif %} {% if sel.get('destination_account_id') == a.id %}selected{% endif %}>{{ a.name }} ({{ 'Bank' if (a.type or '')|lower == 'bank' else 'Cash' }})</option>
                     {% endfor %}
                 </select>
+                <div class="hdc-field-hint" id="txnToAccountBalanceHint" hidden></div>
                 <div class="hdc-field-error" data-error-for="destination_account_id" hidden></div>
             </div>
         </div>
@@ -221,7 +225,9 @@
                         <option value="">Choose person or business…</option>
                         {% for p in parties %}
                         {% set _party_scope = (party_assignments or {}).get(p.id) %}
+                        {% set _party_amt = (party_amounts or {}).get(p.id) %}
                         <option value="{{ p.name }}" data-party-type="{{ p.party_type or 'other' }}"
+                                {% if _party_amt %}data-hdc-amount="{{ _party_amt.text }}" data-amount-total="{{ _party_amt.text }}"{% if _party_amt.projects %} data-amount-projects="{{ _party_amt.projects|tojson|forceescape }}"{% endif %}{% if _party_amt.stages %} data-amount-stages="{{ _party_amt.stages|tojson|forceescape }}"{% endif %}{% endif %}
                                 {% if _party_scope %}data-stage-ids="{{ _party_scope.stage_ids|join(',') }}" data-project-ids="{{ _party_scope.project_ids|join(',') }}"{% endif %}
                                 {% if v.get('party_name') == p.name %}selected{% endif %}>{{ p.name }}</option>
                         {% endfor %}
@@ -246,6 +252,7 @@
                         <option value="">Choose worker…</option>
                         {% for w in txn_workers %}
                         <option value="{{ w.id }}"
+                                data-hdc-amount="Payable: Rs {{ '{:,.0f}'.format(w.payable or 0) }}"
                                 data-payable="{{ w.payable }}" data-earned="{{ w.earned }}"
                                 data-paid="{{ w.paid }}" data-advanced="{{ w.advanced }}"
                                 data-settled="{{ w.settled }}"

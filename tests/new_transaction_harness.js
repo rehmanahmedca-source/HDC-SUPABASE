@@ -399,9 +399,11 @@ const accountInput = node('input', 'txnAccountInput');
 accountField.appendChild(accountInput);
 const accountSelect = node('select', 'txnAccount', { name: 'account_id' });
 option(accountSelect, '', 'Choose…');
-option(accountSelect, '1', 'MCB 1109 (Bank)');
-option(accountSelect, '2', 'Company Cash (Cash)');
+option(accountSelect, '1', 'MCB 1109 (Bank)', { 'data-hdc-amount': 'Rs 1,250,000', 'data-balance': '1250000' });
+option(accountSelect, '2', 'Company Cash (Cash)', { 'data-hdc-amount': 'Rs 320,000', 'data-balance': '320000' });
 accountField.appendChild(accountSelect);
+const accountBalanceHint = node('div', 'txnAccountBalanceHint', { hidden: true });
+accountField.appendChild(accountBalanceHint);
 const accountError = node('div', 'txnAccountError');
 accountError.classList.add('hdc-field-error');
 accountError.setAttribute('data-error-for', 'account_id');
@@ -413,9 +415,11 @@ const toInput = node('input', 'txnToAccountInput');
 toField.appendChild(toInput);
 const toSelect = node('select', 'txnToAccount', { name: 'destination_account_id' });
 option(toSelect, '', 'Choose…');
-option(toSelect, '1', 'MCB 1109 (Bank)');
-option(toSelect, '2', 'Company Cash (Cash)');
+option(toSelect, '1', 'MCB 1109 (Bank)', { 'data-hdc-amount': 'Rs 1,250,000', 'data-balance': '1250000' });
+option(toSelect, '2', 'Company Cash (Cash)', { 'data-hdc-amount': 'Rs 320,000', 'data-balance': '320000' });
 toField.appendChild(toSelect);
+const toAccountBalanceHint = node('div', 'txnToAccountBalanceHint', { hidden: true });
+toField.appendChild(toAccountBalanceHint);
 const toError = node('div', 'txnToError');
 toError.classList.add('hdc-field-error');
 toError.setAttribute('data-error-for', 'destination_account_id');
@@ -506,10 +510,10 @@ whoBlock.appendChild(partyInput);
 const partySelect = node('select', 'txnParty', { name: 'party_name' });
 option(partySelect, '', 'Choose…');
 option(partySelect, 'Ahmed Cement Supplier', 'Ahmed Cement Supplier');
-option(partySelect, 'Stage Five Sub', 'Stage Five Sub', { 'data-party-type': 'subcontractor', 'data-stage-ids': '50', 'data-project-ids': '5' });
-option(partySelect, 'Other Stage Sub', 'Other Stage Sub', { 'data-party-type': 'subcontractor', 'data-stage-ids': '51', 'data-project-ids': '5' });
-option(partySelect, 'Second Project Sub', 'Second Project Sub', { 'data-party-type': 'subcontractor', 'data-stage-ids': '60', 'data-project-ids': '6' });
-option(partySelect, 'Unassigned Sub', 'Unassigned Sub', { 'data-party-type': 'subcontractor' });
+option(partySelect, 'Stage Five Sub', 'Stage Five Sub', { 'data-party-type': 'subcontractor', 'data-stage-ids': '50', 'data-project-ids': '5', 'data-hdc-amount': 'Pending: Rs 90,000', 'data-amount-total': 'Pending: Rs 90,000', 'data-amount-projects': JSON.stringify({ '5': 'Pending: Rs 90,000' }), 'data-amount-stages': JSON.stringify({ '50': 'Pending: Rs 90,000' }) });
+option(partySelect, 'Other Stage Sub', 'Other Stage Sub', { 'data-party-type': 'subcontractor', 'data-stage-ids': '51', 'data-project-ids': '5', 'data-hdc-amount': 'Pending: Rs 40,000', 'data-amount-total': 'Pending: Rs 40,000', 'data-amount-projects': JSON.stringify({ '5': 'Pending: Rs 40,000' }), 'data-amount-stages': JSON.stringify({ '51': 'Pending: Rs 40,000' }) });
+option(partySelect, 'Second Project Sub', 'Second Project Sub', { 'data-party-type': 'subcontractor', 'data-stage-ids': '60', 'data-project-ids': '6', 'data-hdc-amount': 'Pending: Rs 60,000', 'data-amount-total': 'Pending: Rs 60,000', 'data-amount-projects': JSON.stringify({ '6': 'Pending: Rs 60,000' }), 'data-amount-stages': JSON.stringify({ '60': 'Pending: Rs 60,000' }) });
+option(partySelect, 'Unassigned Sub', 'Unassigned Sub', { 'data-party-type': 'subcontractor', 'data-hdc-amount': 'Pending: Rs 10,000', 'data-amount-total': 'Pending: Rs 10,000' });
 whoBlock.appendChild(partySelect);
 const partyType = node('input', 'txnPartyType', { name: 'party_type' });
 whoBlock.appendChild(partyType);
@@ -517,6 +521,8 @@ const partyError = node('div', 'txnPartyError');
 partyError.classList.add('hdc-field-error');
 partyError.setAttribute('data-error-for', 'party_name');
 whoBlock.appendChild(partyError);
+const partyHint = node('div', 'txnPartyHint', { hidden: true });
+whoBlock.appendChild(partyHint);
 const projectInput = node('input', 'txnProjectInput');
 whoBlock.appendChild(projectInput);
 const projectSelect = node('select', 'txnProject', { name: 'project_id' });
@@ -1000,6 +1006,59 @@ check('subcontractor parties shorten to the assigned project and stage', () => {
   change(stageSelect);
   assert.equal(opt('Stage Five Sub').disabled, false);
 });
+
+check('picker lists show balances and payables, and selections keep them visible', () => {
+  const popt = (name) => partySelect.options.find(o => o.value === name);
+  direction.value = 'out';
+  change(direction);
+  categorySelect.value = '12';
+  change(categorySelect);
+  projectSelect.value = '';
+  change(projectSelect);
+  stageSelect.value = '';
+  change(stageSelect);
+  // The paying-account list shows each balance in its amount column.
+  accountInput.focus();
+  type(accountInput, '');
+  assert.match(menuHtml('txnAccount_menu'), /Rs 1,250,000/, 'account balance shown in the list');
+  assert.match(menuHtml('txnAccount_menu'), /Rs 320,000/, 'second account balance shown in the list');
+  press(accountInput, 'Escape');
+  // Picking an account keeps its balance visible under the field.
+  accountSelect.value = '1';
+  change(accountSelect);
+  assert.equal(accountBalanceHint.hidden, false, 'balance hint appears after picking the account');
+  assert.match(accountBalanceHint.textContent, /Balance: Rs 1,250,000/);
+  // The party list shows pending next to each subcontractor's name; with no
+  // project/stage chosen that is his total pending.
+  partyInput.focus();
+  type(partyInput, 'Stage Five');
+  assert.match(menuHtml('txnParty_menu'), /Pending: Rs 90,000/, 'total pending shown in the party list');
+  press(partyInput, 'Escape');
+  assert.equal(popt('Stage Five Sub').getAttribute('data-hdc-amount'), 'Pending: Rs 90,000');
+  // Picking the stage swaps in that stage-assignment's pending.
+  projectSelect.value = '5';
+  change(projectSelect);
+  stageSelect.value = '50';
+  change(stageSelect);
+  assert.equal(popt('Stage Five Sub').getAttribute('data-hdc-amount'), 'Pending: Rs 90,000');
+  // The picked party's amount stays visible under the party field.
+  partySelect.value = 'Stage Five Sub';
+  change(partySelect);
+  assert.equal(partyHintEl().hidden, false, 'party amount hint appears after picking the party');
+  assert.match(partyHintEl().textContent, /Pending: Rs 90,000/);
+  // Moving to another stage clears the out-of-scope pick and its amount,
+  // and the category guidance returns.
+  stageSelect.value = '51';
+  change(stageSelect);
+  assert.equal(partySelect.value, '', 'out-of-scope pick cleared');
+  assert.doesNotMatch(partyHintEl().textContent, /Pending: Rs 90,000/);
+  assert.equal(popt('Other Stage Sub').getAttribute('data-hdc-amount'), 'Pending: Rs 40,000',
+    'the newly chosen stage\'s pending is the amount shown');
+});
+
+function partyHintEl() {
+  return documentStub.getElementById('txnPartyHint');
+}
 
 // ── run ─────────────────────────────────────────────────────────────────────
 

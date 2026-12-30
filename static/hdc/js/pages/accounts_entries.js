@@ -374,7 +374,9 @@ function updateTxnUI() {
             options.forEach(function (r) {
                 var o = document.createElement('option');
                 o.value = String(r.id || '');
-                o.textContent = r.label || ('#' + r.id);
+                /* Native select: no amount column, so the payable rides in
+                   the label text right after the person's name. */
+                o.textContent = (r.label || ('#' + r.id)) + (r.amount ? ' — ' + r.amount : '');
                 relatedIdSelect.appendChild(o);
             });
             if (prevRelatedValue && options.some(function (r) { return String(r.id || '') === prevRelatedValue; })) {
@@ -392,6 +394,43 @@ function updateTxnUI() {
     if (pendingInfo) pendingInfo.classList.add('d-none');
     if (resetNotice) resetNotice.classList.add('d-none');
     refreshAccountBalancesRealtime(true);
+    fetchPendingInfo();
+}
+function fetchPendingInfo() {
+    if (!pendingInfo) return;
+    var t = txnType ? (txnType.value || '') : '';
+    var et = relatedTypeSelect ? (relatedTypeSelect.value || '') : '';
+    var eid = relatedIdSelect ? (relatedIdSelect.value || '') : '';
+    var pid = projectSelect ? (projectSelect.value || '') : '';
+    var sid = stageSelect ? (stageSelect.value || '') : '';
+    if (!t || !eid) {
+        pendingInfo.classList.add('d-none');
+        pendingInfo.textContent = '';
+        return;
+    }
+    var qs = new URLSearchParams({
+        type: t,
+        related_entity_type: et,
+        related_entity_id: eid,
+        project_id: pid,
+        stage_id: sid
+    });
+    fetch('/api/accounts/pending_context?' + qs.toString())
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+            var it = (j && j.item) ? j.item : null;
+            if (!it || (!it.message && !(it.pending > 0 || it.total > 0 || it.paid > 0))) {
+                pendingInfo.classList.add('d-none');
+                pendingInfo.textContent = '';
+                return;
+            }
+            pendingInfo.classList.remove('d-none');
+            pendingInfo.textContent = (it.message || 'Pending') + ' | Total: ' + Number(it.total || 0).toLocaleString() + ' | Paid: ' + Number(it.paid || 0).toLocaleString();
+        })
+        .catch(function () {
+            pendingInfo.classList.add('d-none');
+            pendingInfo.textContent = '';
+        });
 }
 function applyReceiveSourceKindUI() {
     var dir = txnDirection ? (txnDirection.value || '') : '';
@@ -425,6 +464,7 @@ function updateBankInfo(sel) {
     }
 }
 if (txnType) txnType.addEventListener('change', updateTxnUI);
+if (relatedIdSelect) relatedIdSelect.addEventListener('change', fetchPendingInfo);
 if (projectSelect) projectSelect.addEventListener('change', updateTxnUI);
 if (stageSelect) stageSelect.addEventListener('change', updateTxnUI);
 if (fromSel) fromSel.addEventListener('change', function () { updateBankInfo(fromSel); });

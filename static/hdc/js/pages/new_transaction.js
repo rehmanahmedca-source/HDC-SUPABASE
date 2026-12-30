@@ -154,6 +154,9 @@
         var toField = byId('txnToField');
         var toInput = byId('txnToAccountInput');
         var toSelect = byId('txnToAccount');
+        var accountBalanceHint = byId('txnAccountBalanceHint');
+        var toAccountBalanceHint = byId('txnToAccountBalanceHint');
+        var partyHintBase = '';
         var categoryBlock = byId('txnCategoryBlock');
         var categoryLabel = byId('txnCategoryLabel');
         var categorySelect = byId('txnCategory');
@@ -588,6 +591,70 @@
             }
         }
 
+        /* The amount column of the party picker follows the scope: a
+           subcontractor party shows total pending by default, its pending
+           for the chosen project once a project is picked, and for the
+           chosen stage once a stage is picked (one sub can hold several
+           stage assignments, each with its own pending). */
+        function refreshPartyAmounts() {
+            if (!partySelect) return;
+            var pid = projectSelect ? (projectSelect.value || '') : '';
+            var sid = stageSelect ? (stageSelect.value || '') : '';
+            Array.prototype.forEach.call(partySelect.options, function (option) {
+                if (!option.value) return;
+                var type = (option.getAttribute('data-party-type') || '').toLowerCase();
+                if (type !== 'subcontractor') return;
+                var text = option.getAttribute('data-amount-total') || '';
+                try {
+                    if (sid) {
+                        var stages = JSON.parse(option.getAttribute('data-amount-stages') || '{}');
+                        if (stages[sid]) text = stages[sid];
+                    } else if (pid) {
+                        var projects = JSON.parse(option.getAttribute('data-amount-projects') || '{}');
+                        if (projects[pid]) text = projects[pid];
+                    }
+                } catch (e) { /* keep the total */ }
+                if (text) option.setAttribute('data-hdc-amount', text);
+                else option.removeAttribute('data-hdc-amount');
+            });
+        }
+        /* After a party is picked, its amount stays visible under the field
+           (the category guidance returns when the pick has no amount). */
+        function syncPartyAmountHint() {
+            if (!partyHint) return;
+            var text = '';
+            if (partySelect && partySelect.selectedIndex >= 0) {
+                var option = partySelect.options[partySelect.selectedIndex];
+                if (option && option.value) text = option.getAttribute('data-hdc-amount') || '';
+            }
+            if (text) {
+                partyHint.textContent = text;
+                partyHint.hidden = false;
+            } else {
+                partyHint.textContent = partyHintBase || '';
+                partyHint.hidden = !partyHintBase;
+            }
+        }
+        /* The chosen paying account's balance stays visible under the field,
+           so the operator can tell whether to pay from it or switch. */
+        function syncAccountBalanceHint(selectEl, hintEl) {
+            if (!hintEl || !selectEl) return;
+            var idx = selectEl.selectedIndex;
+            var option = idx >= 0 ? selectEl.options[idx] : null;
+            var raw = option ? option.getAttribute('data-balance') : null;
+            if (!option || !option.value || raw === null || raw === '') {
+                hintEl.hidden = true;
+                hintEl.textContent = '';
+                hintEl.classList.remove('text-danger', 'text-success', 'text-muted');
+                return;
+            }
+            var bal = Number(raw) || 0;
+            hintEl.textContent = 'Balance: Rs ' + formatAmount(Math.round(bal * 100));
+            hintEl.hidden = false;
+            hintEl.classList.remove('text-danger', 'text-success', 'text-muted');
+            hintEl.classList.add(bal < 0 ? 'text-danger' : (bal > 0 ? 'text-success' : 'text-muted'));
+        }
+
         /* ── 2c. project receipt: the project names the owner ──────────────
            On a category tagged project_effect="receipt" the money is a
            project's owner paying for that project.  The owner is a fact the
@@ -739,6 +806,9 @@
             /* filterStages may have cleared a stale stage: re-apply the
                party scope so the list matches the stage actually held. */
             filterPartyTypes(currentAllowedPartyTypes);
+            partyHintBase = partyHint ? (partyHint.textContent || '') : '';
+            refreshPartyAmounts();
+            syncPartyAmountHint();
         }
 
         function materialItemRows() {
@@ -1544,6 +1614,8 @@
                 syncOwnerFromProject();
                 filterStages();
                 filterPartyTypes(currentAllowedPartyTypes);
+                refreshPartyAmounts();
+                syncPartyAmountHint();
             });
         }
         if (stageSelect) {
@@ -1551,6 +1623,21 @@
                assigned subcontractors. */
             stageSelect.addEventListener('change', function () {
                 filterPartyTypes(currentAllowedPartyTypes);
+                refreshPartyAmounts();
+                syncPartyAmountHint();
+            });
+        }
+        if (partySelect) {
+            partySelect.addEventListener('change', syncPartyAmountHint);
+        }
+        if (accountSelect) {
+            accountSelect.addEventListener('change', function () {
+                syncAccountBalanceHint(accountSelect, accountBalanceHint);
+            });
+        }
+        if (toSelect) {
+            toSelect.addEventListener('change', function () {
+                syncAccountBalanceHint(toSelect, toAccountBalanceHint);
             });
         }
         if (workerSelect) {
@@ -1658,6 +1745,8 @@
         ensureCombos();
         applyDirection();
         applyCategoryRules();
+        syncAccountBalanceHint(accountSelect, accountBalanceHint);
+        syncAccountBalanceHint(toSelect, toAccountBalanceHint);
         if (moreDetails && moreDetails.getAttribute('data-has-values') !== 'true') {
             var selected = selectedCategoryOption();
             var requiresMore = selected && (
