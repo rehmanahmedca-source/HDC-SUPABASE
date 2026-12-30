@@ -411,6 +411,11 @@ def register(app):
         date_from = _parse_date((request.args.get('date_from') or '').strip(), fallback=None)
         date_to = _parse_date((request.args.get('date_to') or '').strip(), fallback=None)
         category_id = _category_filter_arg()
+        # Project/Stage filters: a PO itself is company-level, its link to a
+        # project/stage comes from its deliveries — so these filters select
+        # POs that have a live delivery to the chosen scope.
+        filter_project_id = request.args.get('project_id', type=int)
+        filter_stage_id = request.args.get('stage_id', type=int)
         page = max(1, request.args.get('page', type=int) or 1)
         per_page = 25
         q = PurchaseV2.query.filter(PurchaseV2.is_void == False)
@@ -426,6 +431,16 @@ def register(app):
             q = q.filter(PurchaseV2.date >= date_from)
         if date_to:
             q = q.filter(PurchaseV2.date <= date_to)
+        if filter_project_id or filter_stage_id:
+            # Same delivery row must match both scope picks (a stage belongs
+            # to one project, so an inconsistent pair simply matches none).
+            scope_po_ids = (db.session.query(Delivery.purchase_id)
+                            .filter(Delivery.is_void == False))
+            if filter_project_id:
+                scope_po_ids = scope_po_ids.filter(Delivery.project_id == filter_project_id)
+            if filter_stage_id:
+                scope_po_ids = scope_po_ids.filter(Delivery.stage_id == filter_stage_id)
+            q = q.filter(PurchaseV2.id.in_(scope_po_ids.subquery()))
         pg_total_items = q.count()
         pg_total_pages = max(1, (pg_total_items + per_page - 1) // per_page)
         page = min(page, pg_total_pages)
@@ -435,17 +450,51 @@ def register(app):
         suppliers = Supplier.query.filter(Supplier.is_void == False).order_by(Supplier.name.asc()).all()
         materials = MaterialV2.query.filter(MaterialV2.is_void == False).order_by(MaterialV2.name.asc()).all()
         purchase_ids = [int(r.id) for r in rows]
+        from hdc.services.lookups import active_projects_query
+        projects = active_projects_query().order_by(Project.name.asc()).all()
+        stages = Stage.query.order_by(Stage.name.asc()).all()
         delivered_map = {}
+        # "Delivered to" per PO: the project/stage scopes of its live
+        # deliveries, shown on the row so the filter's answer is visible
+        # even before filtering.
+        delivered_to_map = {}
         if purchase_ids:
-            delivered_map = dict(
+            delivered_q = (
                 db.session.query(
                     Delivery.purchase_id,
                     func.coalesce(func.sum(Delivery.quantity), 0.0)
                 ).filter(
                     Delivery.is_void == False,
                     Delivery.purchase_id.in_(purchase_ids)
-                ).group_by(Delivery.purchase_id).all()
+                )
             )
+            # With a scope filter active, Qty Delivered means "delivered to
+            # the selected project/stage", not the PO's company total.
+            if filter_project_id:
+                delivered_q = delivered_q.filter(Delivery.project_id == filter_project_id)
+            if filter_stage_id:
+                delivered_q = delivered_q.filter(Delivery.stage_id == filter_stage_id)
+            delivered_map = dict(delivered_q.group_by(Delivery.purchase_id).all())
+            _proj_names = {int(p.id): p.name for p in projects}
+            _stage_names = {int(s.id): s.name for s in stages}
+            _scope_rows = (
+                db.session.query(Delivery.purchase_id, Delivery.project_id, Delivery.stage_id)
+                .filter(
+                    Delivery.is_void == False,
+                    Delivery.purchase_id.in_(purchase_ids)
+                ).distinct().all()
+            )
+            _missing_proj = {int(r[1] or 0) for r in _scope_rows} - set(_proj_names)
+            if _missing_proj:
+                for _p in Project.query.filter(Project.id.in_(_missing_proj)).all():
+                    _proj_names[int(_p.id)] = _p.name
+            for _pid, _proj_id, _stage_id in _scope_rows:
+                _label = _proj_names.get(int(_proj_id or 0)) or f'Project #{_proj_id}'
+                if _stage_id:
+                    _label += f' — {_stage_names.get(int(_stage_id)) or f"Stage #{_stage_id}"}'
+                delivered_to_map.setdefault(int(_pid), []).append(_label)
+            for _labels in delivered_to_map.values():
+                _labels.sort()
         # Grand total spans every row matching the filters, not just this page.
         total = float(q.with_entities(func.coalesce(func.sum(PurchaseV2.total_amount), 0.0)).scalar() or 0.0)
         pg_query = {}
@@ -457,6 +506,10 @@ def register(app):
             pg_query['material_id'] = material_id
         if category_id is not None:
             pg_query['category_id'] = category_id
+        if filter_project_id:
+            pg_query['project_id'] = filter_project_id
+        if filter_stage_id:
+            pg_query['stage_id'] = filter_stage_id
         if date_from:
             pg_query['date_from'] = date_from.isoformat()
         if date_to:
@@ -481,9 +534,14 @@ def register(app):
             suppliers=suppliers,
             materials=materials,
             delivered_map=delivered_map,
+            delivered_to_map=delivered_to_map,
             total=total,
             selected_supplier_id=supplier_id,
             selected_material_id=material_id,
+            projects=projects,
+            stages=stages,
+            selected_project_id=filter_project_id,
+            selected_stage_id=filter_stage_id,
             filter_po_number=po_raw,
             filter_date_from=(date_from.isoformat() if date_from else ''),
             filter_date_to=(date_to.isoformat() if date_to else ''),

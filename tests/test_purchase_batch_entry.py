@@ -591,6 +591,75 @@ class PurchaseBatchEntryTest(IsolatedAppTest):
             db.session.expire_all()
             self.assertEqual(db.session.get(UsageLogV2, stale_id).cost, 2400.0)
 
+    def test_purchases_list_filters_by_delivery_project_and_stage(self):
+        # Second project/stage + two extra POs: one delivered only there,
+        # one never delivered anywhere. PO A (setUp) is split across both.
+        with self.app.app_context():
+            proj_b = Project(name='Filter Site B', project_code='FLT-02')
+            db.session.add(proj_b)
+            db.session.flush()
+            stage_b = Stage(project_id=proj_b.id, name='Filter Stage B')
+            mat_b = MaterialV2(name='Filter Sand', unit='CFT')
+            mat_c = MaterialV2(name='Filter Steel', unit='KG')
+            db.session.add_all([stage_b, mat_b, mat_c])
+            db.session.flush()
+            po_b = PurchaseV2(supplier_id=self.sup_id, material_id=mat_b.id,
+                              quantity=5.0, unit_price=100.0, total_amount=500.0,
+                              payment_status='unpaid')
+            po_c = PurchaseV2(supplier_id=self.sup_id, material_id=mat_c.id,
+                              quantity=2.0, unit_price=50.0, total_amount=100.0,
+                              payment_status='unpaid')
+            db.session.add_all([po_b, po_c])
+            db.session.flush()
+            db.session.add_all([
+                Delivery(purchase_id=self.po_id, material_id=self.mat_id,
+                         project_id=self.proj_id, stage_id=self.stage_id, quantity=4.0),
+                Delivery(purchase_id=self.po_id, material_id=self.mat_id,
+                         project_id=proj_b.id, stage_id=stage_b.id, quantity=3.0),
+                Delivery(purchase_id=po_b.id, material_id=mat_b.id,
+                         project_id=proj_b.id, stage_id=stage_b.id, quantity=5.0),
+            ])
+            db.session.commit()
+            ids = {
+                'po_a': self.po_id, 'po_b': po_b.id, 'po_c': po_c.id,
+                'proj_a': self.proj_id, 'stage_a': self.stage_id,
+                'proj_b': proj_b.id, 'stage_b': stage_b.id,
+            }
+
+        def body(params):
+            resp = self.client.get('/hdc/purchase-v2/purchases?' + params)
+            self.assertEqual(resp.status_code, 200)
+            return resp.get_data(as_text=True)
+
+        def has_row(html, po_id):
+            return f'#{po_id}<' in html
+
+        # No filter: every PO renders; delivered-to scopes show on rows.
+        all_body = body('')
+        for key in ('po_a', 'po_b', 'po_c'):
+            self.assertTrue(has_row(all_body, ids[key]), key)
+        self.assertIn('Batch Site — Foundation', all_body)
+        self.assertIn('Filter Site B — Filter Stage B', all_body)
+
+        # Project A only: PO A (PO B never went there; PO C went nowhere).
+        proj_a_body = body(f"project_id={ids['proj_a']}")
+        self.assertTrue(has_row(proj_a_body, ids['po_a']))
+        self.assertFalse(has_row(proj_a_body, ids['po_b']))
+        self.assertFalse(has_row(proj_a_body, ids['po_c']))
+
+        # Project B + its stage: split PO A and PO B, not undelivered PO C.
+        proj_b_body = body(f"project_id={ids['proj_b']}&stage_id={ids['stage_b']}")
+        self.assertTrue(has_row(proj_b_body, ids['po_a']))
+        self.assertTrue(has_row(proj_b_body, ids['po_b']))
+        self.assertFalse(has_row(proj_b_body, ids['po_c']))
+
+        # Stage A alone (stage implies its project): only PO A.
+        stage_a_body = body(f"stage_id={ids['stage_a']}")
+        self.assertTrue(has_row(stage_a_body, ids['po_a']))
+        self.assertFalse(has_row(stage_a_body, ids['po_b']))
+        # Stage options carry their project for the dependent dropdown.
+        self.assertIn('data-project-id=', stage_a_body)
+
 
 if __name__ == '__main__':
     unittest.main()
