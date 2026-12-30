@@ -1283,6 +1283,23 @@ def _sync_source_row_void_state(source_type, source_id, make_void=True, reason='
     ok, msg = _set_void_state_row(row, make_void=make_void, reason=reason)
     if (not ok):
         return ok, msg
+    if st in ('labour_ledger_tip', 'labour_ledger_settlement') and row is not None:
+        # Tips/settlements are mirrored into hdc_expense. Voiding only the
+        # ledger row here would let the tip reconciler resurrect it on the
+        # next ledger view (the expense still looks live), so move the
+        # expense with the ledger row in both directions -- exactly like the
+        # worker ledger void/restore routes do.
+        try:
+            from hdc.services.ledger import _linked_expense_for_labour_ledger
+            linked_exp = _linked_expense_for_labour_ledger(row)
+        except Exception:
+            linked_exp = None
+        if linked_exp is not None and bool(getattr(linked_exp, 'is_void', False)) != bool(make_void):
+            linked_exp.is_void = bool(make_void)
+            if hasattr(linked_exp, 'void_reason'):
+                linked_exp.void_reason = ((reason or '').strip() if make_void else None)
+            if hasattr(linked_exp, 'voided_at'):
+                linked_exp.voided_at = (_pkt_now_naive() if make_void else None)
     if st in ('cash_flow_entry_in', 'cash_flow_entry_out', 'cash_flow_entry_transfer') and row is not None:
         # The register model also tracks who voided/restored; keep it in step
         # with the register's own void path so the audit trail stays complete.
@@ -1472,163 +1489,130 @@ def _accounts_toggle_transaction_void_state(txn_id, make_void=True, reason='', a
 
 
 def _accounts_reconciliation_snapshot(limit=50):
+    """Coverage audit: source rows that should have a live Accounts posting.
+
+    Every section used to run one existence query per source row (plus a
+    ``.get()`` per row in two sections), which made this snapshot -- run on
+    the Money Center page loads via the KPI feed -- one of the slowest calls
+    in the app.  Each section now resolves coverage with a single batched
+    query: fetch the source ids once, fetch their live postings' source
+    types once, diff in Python.  Keys, counts and ordering are unchanged.
+    """
     out = []
 
+    def _covered_bases(source_ids, like_prefixes):
+        """{source_id: {source_type bases}} over live postings for the ids."""
+        ids = [int(i) for i in source_ids if int(i or 0)]
+        if not ids:
+            return {}
+        clauses = [func.lower(func.coalesce(AccountTransaction.source_type, '')).like(f'{pfx}%')
+                   for pfx in like_prefixes]
+        found = {}
+        for sid, st in (db.session.query(AccountTransaction.source_id, AccountTransaction.source_type)
+                        .filter(AccountTransaction.is_void == False,
+                                AccountTransaction.source_id.in_(ids),
+                                or_(*clauses)).all()):
+            base = (st or '').strip().lower().split(':')[0]
+            found.setdefault(int(sid), set()).add(base)
+        return found
+
     # Paid purchases without active Accounts posting
-    paid_ids = [int(r.id) for r in PurchaseV2.query.filter(PurchaseV2.is_void == False, func.lower(PurchaseV2.payment_status) == 'paid').all()]
-    missing_paid = []
-    for pid in paid_ids:
-        has_acc = (db.session.query(AccountTransaction.id)
-                   .filter(
-                       AccountTransaction.is_void == False,
-                       AccountTransaction.source_id == pid,
-                       or_(
-                           func.lower(func.coalesce(AccountTransaction.source_type, '')) == 'purchase_v2_paid:direct',
-                           func.lower(func.coalesce(AccountTransaction.source_type, '')).like('purchase_v2_paid:%')
-                       )
-                   )
-                   .first() is not None)
-        if not has_acc:
-            missing_paid.append(pid)
+    paid_ids = [int(r.id) for r in PurchaseV2.query
+                .filter(PurchaseV2.is_void == False,
+                        func.lower(PurchaseV2.payment_status) == 'paid')
+                .order_by(PurchaseV2.id.asc()).all()]
+    covered = _covered_bases(paid_ids, ['purchase_v2_paid'])
+    missing_paid = [pid for pid in paid_ids if 'purchase_v2_paid' not in covered.get(pid, set())]
     out.append({'key': 'purchase_paid_missing_accounts', 'count': len(missing_paid), 'sample_ids': missing_paid[:limit]})
 
     # Unpaid/void purchases that still have active Accounts posting
+    candidate_rows = (db.session.query(AccountTransaction.id, AccountTransaction.source_id)
+                      .filter(
+                          AccountTransaction.is_void == False,
+                          or_(
+                              func.lower(func.coalesce(AccountTransaction.source_type, '')) == 'purchase_v2_paid:direct',
+                              func.lower(func.coalesce(AccountTransaction.source_type, '')).like('purchase_v2_paid:%')
+                          )
+                      )
+                      .order_by(AccountTransaction.id.asc()).all())
+    candidate_purchase_ids = {int(sid or 0) for _tid, sid in candidate_rows if int(sid or 0)}
+    purchase_map = {}
+    if candidate_purchase_ids:
+        for pid, pvoid, pstatus in db.session.query(
+                PurchaseV2.id, PurchaseV2.is_void, PurchaseV2.payment_status) \
+                .filter(PurchaseV2.id.in_(candidate_purchase_ids)).all():
+            purchase_map[int(pid)] = (bool(pvoid), pstatus)
     stale_paid = []
-    candidate_acc = (AccountTransaction.query
-                     .filter(
-                         AccountTransaction.is_void == False,
-                         or_(
-                             func.lower(func.coalesce(AccountTransaction.source_type, '')) == 'purchase_v2_paid:direct',
-                             func.lower(func.coalesce(AccountTransaction.source_type, '')).like('purchase_v2_paid:%')
-                         )
-                     )
-                     .all())
-    for a in candidate_acc:
-        pid = int(a.source_id or 0)
-        p = PurchaseV2.query.get(pid) if pid else None
-        if (not p) or p.is_void or ((p.payment_status or 'unpaid').strip().lower() != 'paid'):
-            stale_paid.append(int(a.id))
+    for tid, sid in candidate_rows:
+        info = purchase_map.get(int(sid or 0))
+        if info is None or info[0] or ((info[1] or 'unpaid').strip().lower() != 'paid'):
+            stale_paid.append(int(tid))
     out.append({'key': 'purchase_accounts_stale_active', 'count': len(stale_paid), 'sample_ids': stale_paid[:limit]})
 
     # Owner payments without active Accounts posting
-    owner_ids = [int(r.id) for r in OwnerPayment.query.filter(OwnerPayment.is_void == False).all()]
-    missing_owner = []
-    for oid in owner_ids:
-        has_acc = (db.session.query(AccountTransaction.id)
-                   .filter(
-                       AccountTransaction.is_void == False,
-                       AccountTransaction.source_id == oid,
-                       or_(
-                           func.lower(func.coalesce(AccountTransaction.source_type, '')) == 'owner_payment:direct',
-                           func.lower(func.coalesce(AccountTransaction.source_type, '')).like('owner_payment:%')
-                       )
-                   )
-                   .first() is not None)
-        if not has_acc:
-            missing_owner.append(oid)
+    owner_ids = [int(r.id) for r in OwnerPayment.query
+                 .filter(OwnerPayment.is_void == False)
+                 .order_by(OwnerPayment.id.asc()).all()]
+    covered = _covered_bases(owner_ids, ['owner_payment'])
+    missing_owner = [oid for oid in owner_ids if 'owner_payment' not in covered.get(oid, set())]
     out.append({'key': 'owner_payment_missing_accounts', 'count': len(missing_owner), 'sample_ids': missing_owner[:limit]})
 
     # Worker ledger (advance/payment/tip) without active Accounts posting
-    labour_ids = [
-        int(r.id) for r in LabourLedger.query.filter(
-            LabourLedger.is_void == False,
-            LabourLedger.entry_type.in_(('advance', 'payment', 'tip'))
-        ).all()
-    ]
-    missing_labour = []
-    for lid in labour_ids:
-        row = LabourLedger.query.get(lid)
-        st1 = f"labour_ledger_{(row.entry_type or '').strip().lower()}"
-        has_acc = (db.session.query(AccountTransaction.id)
+    labour_rows = [(int(rid), (etype or '').strip().lower()) for rid, etype in
+                   db.session.query(LabourLedger.id, LabourLedger.entry_type)
                    .filter(
-                       AccountTransaction.is_void == False,
-                       AccountTransaction.source_id == lid,
-                       or_(
-                           func.lower(func.coalesce(AccountTransaction.source_type, '')) == f'{st1}:direct',
-                           func.lower(func.coalesce(AccountTransaction.source_type, '')).like(f'{st1}:%'),
-                           func.lower(func.coalesce(AccountTransaction.source_type, '')) == 'worker_payment:direct',
-                           func.lower(func.coalesce(AccountTransaction.source_type, '')).like('worker_payment:%')
-                       )
+                       LabourLedger.is_void == False,
+                       LabourLedger.entry_type.in_(('advance', 'payment', 'tip'))
                    )
-                   .first() is not None)
-        if not has_acc:
-            missing_labour.append(lid)
+                   .order_by(LabourLedger.id.asc()).all()]
+    covered = _covered_bases([lid for lid, _et in labour_rows], ['labour_ledger_', 'worker_payment'])
+    missing_labour = [
+        lid for lid, et in labour_rows
+        if f'labour_ledger_{et}' not in covered.get(lid, set())
+        and 'worker_payment' not in covered.get(lid, set())
+    ]
     out.append({'key': 'labour_ledger_missing_accounts', 'count': len(missing_labour), 'sample_ids': missing_labour[:limit]})
 
     # Subcontract payments without active Accounts posting
-    sub_payment_ids = [
-        int(r.id) for r in SubcontractPayment.query.filter(
-            SubcontractPayment.is_void == False,
-            func.lower(func.coalesce(SubcontractPayment.entry_type, 'payment')).in_(('payment', 'tip'))
-        ).all()
-    ]
-    missing_sub_pay = []
-    for spid in sub_payment_ids:
-        has_acc = (db.session.query(AccountTransaction.id)
-                   .filter(
-                       AccountTransaction.is_void == False,
-                       AccountTransaction.source_id == spid,
-                       or_(
-                           func.lower(func.coalesce(AccountTransaction.source_type, '')) == 'subcontract_payment_payment:direct',
-                           func.lower(func.coalesce(AccountTransaction.source_type, '')).like('subcontract_payment_payment:%')
+    sub_payment_ids = [int(r.id) for r in SubcontractPayment.query
+                       .filter(
+                           SubcontractPayment.is_void == False,
+                           func.lower(func.coalesce(SubcontractPayment.entry_type, 'payment')).in_(('payment', 'tip'))
                        )
-                   )
-                   .first() is not None)
-        if not has_acc:
-            missing_sub_pay.append(spid)
+                       .order_by(SubcontractPayment.id.asc()).all()]
+    covered = _covered_bases(sub_payment_ids, ['subcontract_payment_payment'])
+    missing_sub_pay = [spid for spid in sub_payment_ids
+                       if 'subcontract_payment_payment' not in covered.get(spid, set())]
     out.append({'key': 'subcontract_payment_missing_accounts', 'count': len(missing_sub_pay), 'sample_ids': missing_sub_pay[:limit]})
 
     # Office staff ledger cash entries without active Accounts posting
-    office_ledger_ids = [
-        int(r.id) for r in OfficeStaffLedger.query.filter(
-            OfficeStaffLedger.is_void == False,
-            func.lower(func.coalesce(OfficeStaffLedger.entry_type, '')).in_(('advance', 'payment', 'tip'))
-        ).all()
-    ]
-    missing_office_ledger = []
-    for oid in office_ledger_ids:
-        row = OfficeStaffLedger.query.get(oid)
-        st1 = f"office_staff_ledger_{(row.entry_type or '').strip().lower()}"
-        has_acc = (db.session.query(AccountTransaction.id)
+    office_rows = [(int(rid), (etype or '').strip().lower()) for rid, etype in
+                   db.session.query(OfficeStaffLedger.id, OfficeStaffLedger.entry_type)
                    .filter(
-                       AccountTransaction.is_void == False,
-                       AccountTransaction.source_id == oid,
-                       or_(
-                           func.lower(func.coalesce(AccountTransaction.source_type, '')) == f'{st1}:direct',
-                           func.lower(func.coalesce(AccountTransaction.source_type, '')).like(f'{st1}:%')
-                       )
+                       OfficeStaffLedger.is_void == False,
+                       func.lower(func.coalesce(OfficeStaffLedger.entry_type, '')).in_(('advance', 'payment', 'tip'))
                    )
-                   .first() is not None)
-        if not has_acc:
-            missing_office_ledger.append(oid)
+                   .order_by(OfficeStaffLedger.id.asc()).all()]
+    covered = _covered_bases([oid for oid, _et in office_rows], ['office_staff_ledger_'])
+    missing_office_ledger = [
+        oid for oid, et in office_rows
+        if f'office_staff_ledger_{et}' not in covered.get(oid, set())
+    ]
     out.append({'key': 'office_staff_ledger_missing_accounts', 'count': len(missing_office_ledger), 'sample_ids': missing_office_ledger[:limit]})
 
     # Office expenses without active Accounts posting
-    office_expense_ids = [
-        int(r.id) for r in OfficeExpense.query.filter(
-            OfficeExpense.is_void == False,
-            OfficeExpense.office_staff_ledger_id.is_(None)
-        ).all()
-    ]
-    missing_office_exp = []
-    for oeid in office_expense_ids:
-        has_acc = (db.session.query(AccountTransaction.id)
-                   .filter(
-                       AccountTransaction.is_void == False,
-                       AccountTransaction.source_id == oeid,
-                       or_(
-                           func.lower(func.coalesce(AccountTransaction.source_type, '')) == 'office_expense:direct',
-                           func.lower(func.coalesce(AccountTransaction.source_type, '')).like('office_expense:%')
-                       )
-                   )
-                   .first() is not None)
-        if not has_acc:
-            missing_office_exp.append(oeid)
+    office_expense_ids = [int(r.id) for r in OfficeExpense.query
+                          .filter(
+                              OfficeExpense.is_void == False,
+                              OfficeExpense.office_staff_ledger_id.is_(None)
+                          )
+                          .order_by(OfficeExpense.id.asc()).all()]
+    covered = _covered_bases(office_expense_ids, ['office_expense'])
+    missing_office_exp = [oeid for oeid in office_expense_ids
+                          if 'office_expense' not in covered.get(oeid, set())]
     out.append({'key': 'office_expense_missing_accounts', 'count': len(missing_office_exp), 'sample_ids': missing_office_exp[:limit]})
 
     return out
-
-
 def _accounts_forensic_report(limit=100):
     limit = max(1, min(int(limit or 100), 1000))
     out = {

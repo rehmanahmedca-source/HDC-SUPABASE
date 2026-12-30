@@ -95,25 +95,25 @@ def _office_staff_ledger_snapshot(staff_id):
         'leave': 1.0,
     }
 
-    # Current month attendance for display purposes
-    this_month_rows = (OfficeStaffAttendance.query
-                       .filter(
-                           OfficeStaffAttendance.staff_id == staff_id,
-                           OfficeStaffAttendance.date >= month_start,
-                           OfficeStaffAttendance.date <= month_end
-                       )
-                       .all())
+    # Attendance rows fetched once: they serve both this month's display
+    # units below and the all-time earned loop further down (previously two
+    # separate full scans of the staff member's attendance).
+    all_att_rows = (OfficeStaffAttendance.query
+                    .filter(OfficeStaffAttendance.staff_id == staff_id)
+                    .all())
+    this_month_rows = [r for r in all_att_rows
+                       if getattr(r, 'date', None) is not None
+                       and month_start <= r.date <= month_end]
     attendance_units = float(sum(units_map.get((r.status or '').strip().lower(), 0.0) for r in this_month_rows))
     earned_basic = attendance_units * per_day_basic
     earned_allowances = attendance_units * per_day_allowances
     earned = earned_basic + earned_allowances
 
     # All-time total earned (all attendance records, using current salary rate per day in each month)
-    all_att_rows = (OfficeStaffAttendance.query
-                    .filter(OfficeStaffAttendance.staff_id == staff_id)
-                    .all())
     total_earned = 0.0
     for r in all_att_rows:
+        if getattr(r, 'date', None) is None:
+            continue
         units = units_map.get((r.status or '').strip().lower(), 0.0)
         if units > 0:
             row_month_days = float(pycal.monthrange(r.date.year, r.date.month)[1] or 30)
@@ -126,35 +126,20 @@ def _office_staff_ledger_snapshot(staff_id):
             row_allowance = (allowance_for_row / row_month_days)
             total_earned += (row_basic + row_allowance) * units
 
-    # All-time cumulative advances, payments, and settlements (not month-locked)
-    advanced = float(db.session.query(func.coalesce(func.sum(OfficeStaffLedger.amount), 0.0))
-                     .filter(
-                         OfficeStaffLedger.staff_id == staff_id,
-                         OfficeStaffLedger.entry_type == 'advance',
-                         OfficeStaffLedger.is_void == False
-                     )
-                     .scalar() or 0.0)
-    paid = float(db.session.query(func.coalesce(func.sum(OfficeStaffLedger.amount), 0.0))
-                 .filter(
-                     OfficeStaffLedger.staff_id == staff_id,
-                     OfficeStaffLedger.entry_type == 'payment',
-                     OfficeStaffLedger.is_void == False
-                 )
-                 .scalar() or 0.0)
-    tip = float(db.session.query(func.coalesce(func.sum(OfficeStaffLedger.amount), 0.0))
-                .filter(
-                    OfficeStaffLedger.staff_id == staff_id,
-                    OfficeStaffLedger.entry_type == 'tip',
-                    OfficeStaffLedger.is_void == False
-                )
-                .scalar() or 0.0)
-    settled = float(db.session.query(func.coalesce(func.sum(OfficeStaffLedger.amount), 0.0))
-                    .filter(
-                        OfficeStaffLedger.staff_id == staff_id,
-                        OfficeStaffLedger.entry_type == 'settlement',
-                        OfficeStaffLedger.is_void == False
-                    )
-                    .scalar() or 0.0)
+    # All-time cumulative advances, payments, tips and settlements (not
+    # month-locked) -- one grouped query instead of four separate SUM scans.
+    _ledger_sums = {}
+    for _etype, _amt in (db.session.query(OfficeStaffLedger.entry_type,
+                                          func.coalesce(func.sum(OfficeStaffLedger.amount), 0.0))
+                         .filter(OfficeStaffLedger.staff_id == staff_id,
+                                 OfficeStaffLedger.is_void == False,
+                                 OfficeStaffLedger.entry_type.in_(('advance', 'payment', 'tip', 'settlement')))
+                         .group_by(OfficeStaffLedger.entry_type).all()):
+        _ledger_sums[(_etype or '').strip().lower()] = float(_amt or 0.0)
+    advanced = _ledger_sums.get('advance', 0.0)
+    paid = _ledger_sums.get('payment', 0.0)
+    tip = _ledger_sums.get('tip', 0.0)
+    settled = _ledger_sums.get('settlement', 0.0)
     # Balance based on all-time earned vs all-time advances, payments, and write-offs.
     # Tip is gratis (above what was earned) and is tracked separately as a cash
     # expense — it does NOT reduce what the staff member is owed.

@@ -11,7 +11,6 @@ from datetime import date
 from flask import abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 from sqlalchemy import func
-from sqlalchemy.orm import selectinload
 
 from hdc.extensions import _money_write_required, db
 from hdc.models.accounts import Expense
@@ -20,7 +19,7 @@ from hdc.models.workforce import LabourLedger, LabourRateHistory, TimeEntry, Wor
 from hdc.services.accounts import _accounts_post_labour_ledger_row, _accounts_set_void_by_source, _accounts_upsert_labour_ledger_txn
 from hdc.services.ledger import (
     WORKER_LEDGER_ENTRY_TYPES, _linked_expense_for_labour_ledger,
-    _worker_payable_snapshot, worker_statement, worker_type_summary,
+    _worker_payable_snapshot, _worker_payable_snapshots, worker_statement, worker_type_summary,
 )
 from hdc.services.cashflow_register import sync_workers_as_parties
 from hdc.services.lookups import _ensure_expense_category, _trade_options
@@ -87,11 +86,14 @@ def register(app):
                 db.session.commit()
                 flash(f'Worker "{w.name}" added — also filed in Parties as a Worker party.', 'success')
             return redirect(url_for('hdc_workers'))
-        workers = (Worker.query.options(selectinload(Worker.time_entries),
-                                       selectinload(Worker.attendance),
-                                       selectinload(Worker.ledger))
+        # Money columns come from the grouped payable snapshots (three
+        # aggregate queries for every worker) instead of eager-loading every
+        # time entry and ledger row into Python just to sum them in the
+        # template -- on a large history that transfer dominated page time.
+        workers = (Worker.query
                    .order_by(Worker.active_status.desc(), Worker.created_at.desc(), Worker.id.desc()).all())
-        return render_template('workers/workers.html', workers=workers, trade_options=_trade_options())
+        payables = _worker_payable_snapshots([w.id for w in workers])
+        return render_template('workers/workers.html', workers=workers, payables=payables, trade_options=_trade_options())
 
 
     @app.route('/hdc/trades', methods=['GET', 'POST'])
@@ -194,14 +196,42 @@ def register(app):
             flash('Selected trade is not available. Please use Trades section.', 'warning')
             return redirect(url_for('hdc_workers'))
 
+        old_wage_type = w.wage_type or 'daily'
+        old_rate = float(w.base_daily_wage or 0) if old_wage_type == 'daily' else (
+            float(w.hourly_rate or 0) if old_wage_type == 'hourly' else float(w.rate_per_sqft or 0))
+        new_wage_type = wage_type if wage_type in ('daily', 'hourly', 'per_sqft') else 'daily'
+        new_daily_wage = _flt(request.form.get('daily_wage'))
+        new_hourly_rate = _flt(request.form.get('hourly_rate'))
+        new_rate_per_sqft = _flt(request.form.get('rate_per_sqft'))
+        new_rate = new_daily_wage if new_wage_type == 'daily' else (
+            new_hourly_rate if new_wage_type == 'hourly' else new_rate_per_sqft)
+
         w.worker_code = code
         w.name = name
         w.role_type = valid_trade.name
-        w.wage_type = wage_type if wage_type in ('daily', 'hourly', 'per_sqft') else 'daily'
-        w.base_daily_wage = _flt(request.form.get('daily_wage'))
-        w.hourly_rate = _flt(request.form.get('hourly_rate'))
-        w.rate_per_sqft = _flt(request.form.get('rate_per_sqft'))
+        w.wage_type = new_wage_type
+        w.base_daily_wage = new_daily_wage
+        w.hourly_rate = new_hourly_rate
+        w.rate_per_sqft = new_rate_per_sqft
         w.active_status = (active_status == 'active')
+        if (new_wage_type, float(new_rate or 0)) != (old_wage_type, old_rate):
+            # Record the change in rate history (like the Rate screen does) so
+            # backdated time entries keep resolving the rate that applied on
+            # their day instead of silently taking today's profile rate when
+            # an old entry is edited/recalculated.
+            if not WorkerRate.query.filter_by(worker_id=wid).first():
+                baseline_from = w.created_at.date() if w.created_at else _pkt_today()
+                db.session.add(WorkerRate(
+                    worker_id=wid, wage_type=old_wage_type, rate=old_rate,
+                    effective_from=baseline_from,
+                    reason='Initial baseline (auto snapshot)'))
+            db.session.add(WorkerRate(
+                worker_id=wid, wage_type=new_wage_type, rate=float(new_rate or 0),
+                effective_from=_pkt_today(), reason='Profile edit'))
+            if new_wage_type == 'daily':
+                db.session.add(LabourRateHistory(
+                    worker_id=wid, old_rate=old_rate, new_rate=float(new_rate or 0),
+                    effective_from=_pkt_today(), reason='Profile edit'))
         db.session.commit()
         _sync_worker_party(w)
         db.session.commit()
@@ -234,6 +264,16 @@ def register(app):
                        .all())
         if not filter_show_voided:
             full_ledger = [e for e in full_ledger if not bool(getattr(e, 'is_void', False))]
+        # Wage mirrored by each 'work' row, loaded in bulk: the per-row
+        # TimeEntry.query.get() below used to cost one round-trip per work
+        # row on every ledger page view.
+        _te_ids = [int(e.time_entry_id) for e in full_ledger
+                   if (e.entry_type or '').strip().lower() == 'work' and e.time_entry_id]
+        _te_wages = {}
+        for _chunk_start in range(0, len(_te_ids), 400):
+            for _tid, _wage, _voided in (db.session.query(TimeEntry.id, TimeEntry.wage_calculated, TimeEntry.is_void)
+                                         .filter(TimeEntry.id.in_(_te_ids[_chunk_start:_chunk_start + 400])).all()):
+                _te_wages[int(_tid)] = (0.0 if _voided else float(_wage or 0.0))
         running_balance_map = {}
         running_balance = 0.0
         for entry in full_ledger:
@@ -247,9 +287,7 @@ def register(app):
                     # the payable snapshot. Orphaned or duplicated 'work' rows
                     # used to inflate/deflate this column while the "Balance"
                     # KPI stayed correct (LABOUR_AUDIT #10).
-                    te = (TimeEntry.query.get(entry.time_entry_id)
-                          if entry.time_entry_id else None)
-                    delta = 0.0 if (te is None or te.is_void) else float(te.wage_calculated or 0.0)
+                    delta = _te_wages.get(int(entry.time_entry_id), 0.0) if entry.time_entry_id else 0.0
                 elif et in ('advance', 'payment', 'settlement'):
                     delta = -amt
                 # tip → delta stays 0 (gratis cash, neutral on the worker's
@@ -386,6 +424,9 @@ def register(app):
         w = Worker.query.get_or_404(wid)
         projects = Project.query.all()
         if request.method == 'POST':
+            if not w.active_status:
+                flash(f'Worker "{w.name}" is suspended. Reactivate the worker before recording an advance.', 'danger')
+                return redirect(url_for('hdc_worker_ledger', wid=wid))
             entry_date = _parse_date(request.form.get('date'))
             amount = _flt(request.form.get('amount'))
             if amount <= 0:
@@ -439,6 +480,9 @@ def register(app):
         stages = Stage.query.all()
         snap = _worker_payable_snapshot(wid)
         if request.method == 'POST':
+            if not w.active_status:
+                flash(f'Worker "{w.name}" is suspended. Reactivate the worker before recording a payment.', 'danger')
+                return redirect(url_for('hdc_worker_ledger', wid=wid))
             entry_date = _parse_date(request.form.get('date'))
             amount = _flt(request.form.get('amount'))
             project_id = request.form.get('project_id', type=int) or None

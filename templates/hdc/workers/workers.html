@@ -165,7 +165,7 @@
     </div>
 </div>
 
-{% macro render_worker_box(title, icon, badge_cls, box_workers, empty_msg, max_h='420px') %}
+{% macro render_worker_box(title, icon, badge_cls, box_workers, empty_msg, max_h='420px', payables=None) %}
 <div class="card hdc-card mb-3">
 <div class="card-header hdc-card-header d-flex justify-content-between align-items-center">
     <span><i class="fas {{ icon }} me-2"></i>{{ title }}</span>
@@ -178,6 +178,7 @@
         <th>Code</th><th>Name</th><th>Role</th><th>Daily Wage</th><th>Hourly Rate</th>
         <th class="text-success">Total Earned</th>
         <th class="text-warning">Advanced</th>
+        <th>Paid</th>
         <th class="text-info">Balance Due</th>
         <th>Status</th><th></th>
     </tr></thead>
@@ -208,12 +209,17 @@
         <td class="text-muted">{{ w.role_type or '—' }}</td>
         <td>{{ "{:,.0f}".format(w.base_daily_wage) }} PKR</td>
         <td class="text-muted small">{{ "{:,.1f}".format(w.hourly_wage) }} PKR/hr</td>
-        <td class="text-success fw-bold">{{ "{:,.0f}".format(w.total_earned) }}</td>
-        <td class="text-warning">{{ "{:,.0f}".format(w.total_advanced) }}</td>
-        <td class="fw-bold {% if w.balance_due > 0 %}text-info{% else %}text-muted{% endif %}">
-            {{ "{:,.0f}".format(w.balance_due) }} PKR
-            {%- if (w.total_tips or 0) > 0 %}
-            <div><small class="text-success" title="Tips are gratis cash on top of earnings and do not reduce the balance due">Tips: {{ "{:,.0f}".format(w.total_tips) }}</small></div>
+        {% set snap = (payables or {}).get(w.id, {}) %}
+        <td class="text-success fw-bold">{{ "{:,.0f}".format(snap.get('earned') or 0) }}</td>
+        <td class="text-warning">{{ "{:,.0f}".format(snap.get('advanced') or 0) }}</td>
+        <td class="fw-bold">{{ "{:,.0f}".format(snap.get('paid') or 0) }}</td>
+        <td class="fw-bold {% if (snap.get('balance') or 0) > 0 %}text-info{% else %}text-muted{% endif %}">
+            {{ "{:,.0f}".format(snap.get('balance') or 0) }} PKR
+            {%- if (snap.get('tip_paid') or 0) > 0 %}
+            <div><small class="text-success" title="Tips are gratis cash on top of earnings and do not reduce the balance due">Tips: {{ "{:,.0f}".format(snap.get('tip_paid') or 0) }}</small></div>
+            {%- endif %}
+            {%- if (snap.get('settled') or 0) > 0 %}
+            <div><small class="text-muted" title="Shortfall written off (settled) -- already deducted in Balance Due">Settled: {{ "{:,.0f}".format(snap.get('settled') or 0) }}</small></div>
             {%- endif %}
         </td>
         <td>
@@ -245,7 +251,7 @@
         </td>
     </tr>
     {% else %}
-    <tr><td colspan="10" class="text-center text-muted py-3">{{ empty_msg }}</td></tr>
+    <tr><td colspan="11" class="text-center text-muted py-3">{{ empty_msg }}</td></tr>
     {% endfor %}
     </tbody>
 </table>
@@ -256,8 +262,8 @@
 {% set active_workers = workers|selectattr('active_status')|list %}
 {% set suspended_workers = workers|rejectattr('active_status')|list %}
 
-{{ render_worker_box('Active Workers', 'fa-user-check text-success', 'bg-success', active_workers, 'No active workers.', '420px') }}
-{{ render_worker_box('Suspended Workers', 'fa-user-slash text-warning', 'bg-warning text-dark', suspended_workers, 'No suspended workers.', '300px') }}
+{{ render_worker_box('Active Workers', 'fa-user-check text-success', 'bg-success', active_workers, 'No active workers.', '420px', payables) }}
+{{ render_worker_box('Suspended Workers', 'fa-user-slash text-warning', 'bg-warning text-dark', suspended_workers, 'No suspended workers.', '300px', payables) }}
 {% endblock %}
 {% block extra_js %}
 <script>

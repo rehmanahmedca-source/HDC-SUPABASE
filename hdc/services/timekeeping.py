@@ -142,50 +142,59 @@ def _reconcile_worker_tip_ledger(worker):
             LabourLedger.notes.ilike(f'%{exp_tag}/%'),
             LabourLedger.notes.ilike(f'%{exp_tag}-%'),
         ]
-        exists = (LabourLedger.query
-                  .filter(
-                      LabourLedger.worker_id == worker.id,
-                      LabourLedger.entry_type == 'tip',
-                      LabourLedger.is_void == False,
-                      or_(*exp_tag_clauses)
-                  )
-                  .first())
-        if exists:
-            continue
-        # Belt-and-suspenders (2026-04-25): also block if there is already an
-        # active tip ledger row for this worker on the same date and amount,
-        # even if it doesn't carry the TIP_EXPENSE_ID tag yet (legacy rows
-        # written by the accounts payment flow before the bug fix). Without
-        # this guard the reconciler would write a second tip row and the
-        # worker's balance would silently go over-paid by the tip amount.
-        legacy = (LabourLedger.query
-                  .filter(
-                      LabourLedger.worker_id == worker.id,
-                      LabourLedger.entry_type == 'tip',
-                      LabourLedger.is_void == False,
-                      LabourLedger.date == exp.date,
-                      LabourLedger.amount == float(exp.amount or 0.0),
-                  )
-                  .first())
-        if legacy:
-            # Backfill the tag on the legacy row so future reconciler runs
-            # find it via the primary check above.
-            existing_notes = (legacy.notes or '').strip()
-            if f'TIP_EXPENSE_ID:{exp.id}' not in existing_notes:
-                legacy.notes = (existing_notes + ' | ' if existing_notes else '') + f'TIP_EXPENSE_ID:{exp.id}'
-            continue
-        notes = (exp.remarks or '') + f' | TIP_EXPENSE_ID:{exp.id}'
-        db.session.add(LabourLedger(
-            worker_id=worker.id,
-            entry_type='tip',
-            amount=float(exp.amount or 0.0),
-            date=exp.date,
-            activity_at=exp.activity_at or _activity_at_for(exp.date),
-            project_id=exp.project_id,
-            stage_id=exp.stage_id,
-            notes=notes
-        ))
-
+        matched_row = (LabourLedger.query
+                       .filter(
+                           LabourLedger.worker_id == worker.id,
+                           LabourLedger.entry_type == 'tip',
+                           LabourLedger.is_void == False,
+                           or_(*exp_tag_clauses)
+                       )
+                       .first())
+        if matched_row is None:
+            # Belt-and-suspenders (2026-04-25): also block if there is already an
+            # active tip ledger row for this worker on the same date and amount,
+            # even if it doesn't carry the TIP_EXPENSE_ID tag yet (legacy rows
+            # written by the accounts payment flow before the bug fix). Without
+            # this guard the reconciler would write a second tip row and the
+            # worker's balance would silently go over-paid by the tip amount.
+            matched_row = (LabourLedger.query
+                           .filter(
+                               LabourLedger.worker_id == worker.id,
+                               LabourLedger.entry_type == 'tip',
+                               LabourLedger.is_void == False,
+                               LabourLedger.date == exp.date,
+                               LabourLedger.amount == float(exp.amount or 0.0),
+                           )
+                           .first())
+            if matched_row is not None:
+                # Backfill the tag on the legacy row so future reconciler runs
+                # find it via the primary check above.
+                existing_notes = (matched_row.notes or '').strip()
+                if f'TIP_EXPENSE_ID:{exp.id}' not in existing_notes:
+                    matched_row.notes = (existing_notes + ' | ' if existing_notes else '') + f'TIP_EXPENSE_ID:{exp.id}'
+            else:
+                notes = (exp.remarks or '') + f' | TIP_EXPENSE_ID:{exp.id}'
+                matched_row = LabourLedger(
+                    worker_id=worker.id,
+                    entry_type='tip',
+                    amount=float(exp.amount or 0.0),
+                    date=exp.date,
+                    activity_at=exp.activity_at or _activity_at_for(exp.date),
+                    project_id=exp.project_id,
+                    stage_id=exp.stage_id,
+                    notes=notes
+                )
+                db.session.add(matched_row)
+        # Keep the cash leg in step with the ledger row.  Previously a tip
+        # row (re)created here had NO Accounts transaction: when the
+        # original tip row was voided, its cash posting was voided with it,
+        # and this reconciler brought the ledger row back without the cash,
+        # so the cash book silently overstated cash by the tip amount.
+        # Upserting here makes void -> reconcile -> restore return the tip
+        # to exactly its previous state in all three books.
+        db.session.flush()
+        from hdc.services.accounts import _accounts_upsert_labour_ledger_txn
+        _accounts_upsert_labour_ledger_txn(worker, matched_row)
 
 def _worker_rate_on(worker, on_date=None):
     """
@@ -317,6 +326,48 @@ def _repair_worker_work_ledger_links(worker_id):
 def _reconcile_worker_time_entries(worker_id):
     if readonly_exact_request():
         return 0
+    # Perf: _sync_work_ledger_for_time_entry used to run one query per time
+    # entry, so opening a worker ledger with a few hundred entries meant a
+    # few hundred extra round-trips on every page view.  Preload the
+    # worker's 'work' ledger rows once and sync against that map instead;
+    # the merge/dedupe behaviour below is unchanged.
+    _work_map = {}
+    for _r in (LabourLedger.query
+               .filter(LabourLedger.worker_id == worker_id,
+                       LabourLedger.entry_type == 'work',
+                       LabourLedger.time_entry_id.isnot(None))
+               .all()):
+        _work_map.setdefault(int(_r.time_entry_id), _r)
+
+    def _sync_batched(te):
+        if not te:
+            return
+        row = _work_map.get(int(te.id))
+        if te.is_void:
+            if row and not row.is_void:
+                row.is_void = True
+                row.void_reason = te.void_reason or 'Time entry voided'
+                row.voided_at = te.voided_at or _pkt_now_naive()
+            return
+        if not row:
+            row = LabourLedger(
+                worker_id=te.worker_id,
+                entry_type='work',
+                time_entry_id=te.id
+            )
+            db.session.add(row)
+            _work_map[int(te.id)] = row
+        row.worker_id = te.worker_id
+        row.project_id = te.project_id
+        row.stage_id = te.stage_id
+        row.amount = float(te.wage_calculated or 0.0)
+        row.date = te.check_in.date()
+        row.activity_at = te.check_in
+        row.notes = f'Time entry {te.check_in.date()}'
+        row.is_void = False
+        row.void_reason = None
+        row.voided_at = None
+
     day_entries = (TimeEntry.query
                    .filter(TimeEntry.worker_id == worker_id, TimeEntry.is_void == False)
                    .order_by(TimeEntry.check_in.asc(), TimeEntry.id.asc())
@@ -340,11 +391,11 @@ def _reconcile_worker_time_entries(worker_id):
         base.hours = float(base.hours or 0.0) + float(ot.hours or 0.0)
         base.overtime = float(base.overtime or 0.0) + float(ot.overtime or 0.0)
         base.wage_calculated = float(base.wage_calculated or 0.0) + float(ot.wage_calculated or 0.0)
-        _sync_work_ledger_for_time_entry(base)
+        _sync_batched(base)
         ot.is_void = True
         ot.void_reason = 'Auto-merged with same project/stage base entry'
         ot.voided_at = _pkt_now_naive()
-        _sync_work_ledger_for_time_entry(ot)
+        _sync_batched(ot)
         _void_orphan_work_ledgers_for_time_entry(ot, reason=ot.void_reason)
 
     entries = (TimeEntry.query
@@ -356,14 +407,13 @@ def _reconcile_worker_time_entries(worker_id):
         key = (te.worker_id, te.project_id, te.stage_id, te.check_in)
         if key not in keep_map:
             keep_map[key] = te
-            _sync_work_ledger_for_time_entry(te)
+            _sync_batched(te)
             continue
         te.is_void = True
         te.void_reason = 'Auto-void duplicate time entry (same worker/project/stage/start time)'
         te.voided_at = _pkt_now_naive()
-        _sync_work_ledger_for_time_entry(te)
+        _sync_batched(te)
         _void_orphan_work_ledgers_for_time_entry(te, reason=te.void_reason)
-
 
 def _reconcile_all_time_entries_once():
     if _runtime_flag_get('time_entry_dedupe_done') == '1':
