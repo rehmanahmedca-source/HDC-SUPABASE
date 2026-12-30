@@ -585,7 +585,7 @@ def get_pending_payables_detailed(worker_snapshots=None):
     # Subcontractors
     subs_pending = []
     try:
-        subs = Subcontractor.query.order_by(Subcontractor.name.asc()).all()
+        subs = Subcontractor.query.filter(Subcontractor.active_status == True).order_by(Subcontractor.name.asc()).all()
         if subs:
             # Batched equivalents of the per-row properties (payable_amount,
             # total_cleared, logged progress): three grouped queries instead
@@ -670,7 +670,7 @@ def get_pending_payables_detailed(worker_snapshots=None):
                 func.lower(SupplierLedger.entry_type) == "credit"
             ).group_by(SupplierLedger.supplier_id).all()
         )
-        suppliers = Supplier.query.filter(Supplier.is_void == False).order_by(Supplier.name.asc()).all()
+        suppliers = Supplier.query.filter(Supplier.is_void == False, func.lower(func.coalesce(func.trim(Supplier.status), 'active')) == 'active').order_by(Supplier.name.asc()).all()
         for s in suppliers:
             debit = float(debit_map.get(s.id, 0.0) or 0.0)
             credit = float(credit_map.get(s.id, 0.0) or 0.0)
@@ -692,7 +692,7 @@ def get_pending_payables_detailed(worker_snapshots=None):
     # Office Staff
     office_pending = []
     try:
-        staff_list = OfficeStaff.query.filter(OfficeStaff.is_void == False).order_by(OfficeStaff.name.asc()).all()
+        staff_list = OfficeStaff.query.filter(OfficeStaff.active_status == True).order_by(OfficeStaff.name.asc()).all()
         _staff_snaps = _office_staff_ledger_snapshots([st.id for st in staff_list])
         for st in staff_list:
             snap = _staff_snaps.get(int(st.id)) or _office_staff_ledger_snapshot(st.id)

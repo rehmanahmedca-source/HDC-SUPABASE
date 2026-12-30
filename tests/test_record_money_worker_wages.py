@@ -160,10 +160,22 @@ class RecordMoneyWorkerWagesTest(unittest.TestCase):
         for needle in ('id="txnWorker"', 'id="txnWorkerPanel"', 'id="txnWorkerTip"',
                        'id="txnWorkerAdvance"', 'data-worker-wage="true"',
                        'data-worker-wage="false"', 'RMW Active Worker',
-                       'RMW Suspended Worker', 'data-payable="10000.0"',
-                       'data-payable="7000.0"', 'data-active="false"',
-                       'data-active="true"'):
+                       'data-payable="10000.0"', 'data-active="true"'):
             self.assertIn(needle, html, needle)
+        # Payment pickers list ACTIVE workers only: the suspended worker
+        # (and their payable) must not be offered at all.
+        self.assertNotIn('RMW Suspended Worker', html)
+        self.assertNotIn('data-payable="7000.0"', html)
+
+    def test_page_offers_only_active_projects(self):
+        finished = Project(project_code='RMW-DONE', name='RMW Finished Project',
+                           client='RMW Client', status='Completed',
+                           contract_type='lump_sum', owner_lump_sum=1000)
+        db.session.add(finished)
+        db.session.commit()
+        html = self.client.get(MONEY_CENTER_URL).get_data(as_text=True)
+        self.assertIn('RMW Project', html)
+        self.assertNotIn('RMW Finished Project', html)
 
     # ── posting ──────────────────────────────────────────────────────────────
 

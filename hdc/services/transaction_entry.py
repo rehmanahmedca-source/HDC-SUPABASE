@@ -403,28 +403,34 @@ def clear_entry_form():
 CLOSED_PROJECT_STATUSES = ('completed', 'closed', 'cancelled', 'canceled', 'inactive')
 
 
-def open_projects():
-    """Projects that may still be booked against (the picker's list).
+def active_projects():
+    """Active projects only — the payment picker's list.
 
-    A finished or cancelled project accepting a payment is a data-entry
-    accident, not a workflow — the same statuses the receivable report skips.
-    A project already selected on a replayed draft is still resolved by id, so
-    correcting a rejected submission never loses it.
+    Money screens offer *active* projects (status active/running, the same
+    definition as :func:`hdc.services.lookups.active_projects_query`):
+    booking a payment against a finished, cancelled or on-hold project is
+    a data-entry accident, not a workflow.  A project already selected on
+    a replayed draft is still resolved by id, so correcting a rejected
+    submission never loses it.
     """
-    rows = Project.query.order_by(Project.name.asc(), Project.id.asc()).all()
-    return [p for p in rows
-            if str(getattr(p, 'status', '') or '').strip().lower()
-            not in CLOSED_PROJECT_STATUSES]
+    return Project.query.filter(
+        func.lower(func.trim(func.coalesce(Project.status, 'active'))).in_(('active', 'running'))
+    ).order_by(Project.name.asc(), Project.id.asc()).all()
 
 
-def open_project_stages():
-    """Stages of open projects, for the form's Stage picker.
+# Backwards-compatible alias (older imports referenced the picker list by
+# its previous name; the list itself is now active-projects-only).
+open_projects = active_projects
+
+
+def active_project_stages():
+    """Stages of active projects, for the form's Stage picker.
 
     The engine validates a submitted stage against its project (a stage of
     another project is rejected); this is the picker's data — every stage of
-    every open project, qualified with its project name for the no-JS list.
+    every active project, qualified with its project name for the no-JS list.
     """
-    projects = open_projects()
+    projects = active_projects()
     if not projects:
         return []
     project_ids = [int(p.id) for p in projects]
@@ -434,6 +440,9 @@ def open_project_stages():
     return [{'id': int(s.id), 'project_id': int(s.project_id),
              'label': (f"{names.get(int(s.project_id))} — {s.name or ''}").strip(' — ')}
             for s in rows]
+
+
+open_project_stages = active_project_stages
 
 
 def project_client_map():
@@ -462,16 +471,24 @@ def money_accounts(active_only=True):
     return q.order_by(Account.name.asc(), Account.id.asc()).all()
 
 
-def worker_options():
-    """Every worker with what is payable to them right now (the wage picker).
+def worker_options(include_id=None):
+    """Active workers only, each with what is payable right now (wage picker).
 
-    Suspended workers stay listed — flagged inactive, so the form can warn
-    and the server can refuse — because seeing that wages are owed is still
-    useful; *paying* one is not allowed (the same rule as the worker
-    screens).  Amounts come from the grouped payable snapshots, so this is
-    three queries however long the worker list grows.
+    Payment screens list *active* workers only, so a suspended worker
+    cannot be picked by mistake.  ``include_id`` keeps one specific worker
+    in the list even when suspended — used only to replay an already-chosen
+    worker on a rejected/edit form (still flagged inactive, and the server
+    still refuses to pay a suspended worker).  Amounts come from the
+    grouped payable snapshots, so this is three queries however long the
+    worker list grows.
     """
     workers = Worker.query.order_by(Worker.name.asc(), Worker.id.asc()).all()
+    try:
+        include_id = int(include_id or 0)
+    except (TypeError, ValueError):
+        include_id = 0
+    workers = [w for w in workers
+               if bool(getattr(w, 'active_status', True)) or int(w.id) == include_id]
     snapshots = _worker_payable_snapshots([int(w.id) for w in workers])
     out = []
     for w in workers:
@@ -526,15 +543,23 @@ def _entry_parties():
     Best-effort: any failure leaves the (empty) picker untouched.
     """
     parties = party_options()
-    if parties:
-        return parties
-    try:
-        seed_cashflow_party_directory()
-        db.session.commit()
-    except Exception:
-        db.session.rollback()
-        return parties
-    return party_options()
+    if not parties:
+        try:
+            seed_cashflow_party_directory()
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            return parties
+        parties = party_options()
+    # Suspended workers are never offered for payment — not even as a
+    # free-text party name, although their synced directory party exists.
+    from hdc.services.parties import party_name_key, suspended_worker_name_keys
+    suspended_keys = suspended_worker_name_keys()
+    if suspended_keys:
+        parties = [party for party in parties
+                   if not ((party.party_type or '').strip().lower() == 'worker'
+                           and party_name_key(party.name) in suspended_keys)]
+    return parties
 
 
 def entry_form_context(form_values=None, error=None):
@@ -593,13 +618,14 @@ def entry_form_context(form_values=None, error=None):
         # form asks exactly what the selected category justifies.
         'category_rules': category_rules_map(),
         'parties': _entry_parties(),
-        # The Labour & Wages picker: workers with their current payables, so
-        # choosing who is being paid immediately shows what is owed to them.
-        'txn_workers': worker_options(),
-        # Open projects only: money cannot be booked against a project that is
-        # finished or cancelled, and offering them is how it happens by accident.
-        'projects': open_projects(),
-        'stages': open_project_stages(),
+        # The Labour & Wages picker: ACTIVE workers with their current
+        # payables, so choosing who is being paid immediately shows what is
+        # owed to them.  Suspended workers are not offered at all.
+        'txn_workers': worker_options(include_id=_payload_int(values, 'worker_id')),
+        # Active projects only: money cannot be booked against a project that
+        # is finished or cancelled, and offering them is how it happens by accident.
+        'projects': active_projects(),
+        'stages': active_project_stages(),
         # {project_id: client name} so the form can show the owner it will use
         # for a project receipt instead of asking the user to retype it.
         'project_clients': project_client_map(),

@@ -26,6 +26,7 @@ Routes:
 """
 
 from flask import flash, jsonify, redirect, render_template, request, url_for
+from sqlalchemy import func
 from flask_login import current_user, login_required
 
 from hdc.extensions import _admin_only, db
@@ -385,7 +386,7 @@ def register(app):
             return jsonify(ok=False, message='Admin access required.'), 403
         try:
             from hdc.models.materials import Supplier
-            suppliers = Supplier.query.filter(Supplier.is_void == False).order_by(Supplier.name.asc()).limit(500).all()
+            suppliers = Supplier.query.filter(Supplier.is_void == False, func.lower(func.coalesce(func.trim(Supplier.status), 'active')) == 'active').order_by(Supplier.name.asc()).limit(500).all()
             items = []
             for s in suppliers:
                 code = s.phone or 'SUP-{}'.format(s.id)
@@ -402,7 +403,7 @@ def register(app):
             return jsonify(ok=False, message='Admin access required.'), 403
         try:
             from hdc.models.subcontract import Subcontractor
-            subs = Subcontractor.query.order_by(Subcontractor.name.asc()).limit(500).all()
+            subs = Subcontractor.query.filter(Subcontractor.active_status == True).order_by(Subcontractor.name.asc()).limit(500).all()
             items = []
             for s in subs:
                 code = s.subcontractor_code or 'SUB-{}'.format(s.id)

@@ -484,6 +484,18 @@ def link_project_to_party(project, party):
     return project
 
 
+def suspended_worker_name_keys():
+    """``party_name_key`` of every suspended worker.
+
+    Payment pickers exclude these names even where a worker is offered as
+    a free-text party: a suspended worker must never be pickable for a
+    payment, whichever field would carry the name.
+    """
+    from hdc.models.workforce import Worker
+    return {party_name_key(w.name)
+            for w in Worker.query.filter(Worker.active_status == False).all()}  # noqa: E712
+
+
 def known_party_names():
     """Distinct party names for combo suggestions (add form / entries filter)."""
     names = []

@@ -94,6 +94,14 @@ class MoneyCenterOptionsTestCase(unittest.TestCase):
             with self.subTest(family=family):
                 self.assertEqual(self._feed(family)['items'], [])
 
+    def test_inactive_subcontractors_and_inactive_status_suppliers_are_excluded(self):
+        self.rows['subcontractors'].active_status = False
+        self.rows['suppliers'].status = 'inactive'
+        db.session.commit()
+        for family in ('subcontractors', 'suppliers'):
+            with self.subTest(family=family):
+                self.assertEqual(self._feed(family)['items'], [])
+
     # ── the page: one form, one posting path ────────────────────────────────
 
     def _form_tokens(self):
