@@ -546,13 +546,38 @@
 
         /* Hide the parties the chosen category is not for — the list shortens
            itself to the people who make sense, and "other" always stays. */
+        var currentAllowedPartyTypes = [];
+        /* A subcontractor party is only offered for the project/stage it is
+           assigned to in the Subcontractor master.  Once a stage is chosen
+           the list shortens to that stage's subcontractors, so a payment
+           cannot be booked to whoever happens to be on the books instead of
+           the sub actually working that stage.  With no stage chosen, the
+           project alone narrows it (parties with no assignment on record
+           stay visible until a stage is picked). */
+        function subcontractorScopeAllows(option) {
+            var type = (option.getAttribute('data-party-type') || '').toLowerCase();
+            if (type !== 'subcontractor') return true;
+            var sid = stageSelect ? (stageSelect.value || '') : '';
+            if (sid) {
+                var stageIds = (option.getAttribute('data-stage-ids') || '').split(',').filter(Boolean);
+                return stageIds.indexOf(sid) !== -1;
+            }
+            var pid = projectSelect ? (projectSelect.value || '') : '';
+            if (pid) {
+                var projectIds = (option.getAttribute('data-project-ids') || '').split(',').filter(Boolean);
+                return !projectIds.length || projectIds.indexOf(pid) !== -1;
+            }
+            return true;
+        }
         function filterPartyTypes(allowed) {
             if (!partySelect) return;
+            currentAllowedPartyTypes = allowed || [];
             var selectedOption = partySelect.options[partySelect.selectedIndex];
             Array.prototype.forEach.call(partySelect.options, function (option) {
                 if (!option.value) return;
                 var type = (option.getAttribute('data-party-type') || 'other').toLowerCase();
-                var keep = !allowed.length || allowed.indexOf(type) !== -1 || type === 'other';
+                var keep = (!allowed.length || allowed.indexOf(type) !== -1 || type === 'other')
+                    && subcontractorScopeAllows(option);
                 if (option.style) option.style.display = keep ? '' : 'none';
                 option.disabled = !keep;
             });
@@ -711,6 +736,9 @@
             }
             updateWorkerPanel();
             filterStages();
+            /* filterStages may have cleared a stale stage: re-apply the
+               party scope so the list matches the stage actually held. */
+            filterPartyTypes(currentAllowedPartyTypes);
         }
 
         function materialItemRows() {
@@ -1070,7 +1098,13 @@
             if (!combos.party && partyInput && partySelect) {
                 combos.party = attachCombo('txnPartyInput', 'txnParty', {
                     strict: true, maxItems: 50, includeEmpty: true,
-                    emptyText: 'No parties found.',
+                    emptyText: function () {
+                        var sid = stageSelect ? (stageSelect.value || '') : '';
+                        if (sid && currentAllowedPartyTypes.indexOf('subcontractor') !== -1) {
+                            return 'No subcontractor is assigned to this stage. Clear the stage or add a new party.';
+                        }
+                        return 'No parties found.';
+                    },
                     addLabel: '+ Add New Party',
                     onAdd: function () { openAddModal('party'); }
                 });
@@ -1504,10 +1538,19 @@
             });
         }
         if (projectSelect) {
-            /* Changing the project on a receipt changes who is paying. */
+            /* Changing the project on a receipt changes who is paying, and
+               narrows the subcontractor list to the new project's subs. */
             projectSelect.addEventListener('change', function () {
                 syncOwnerFromProject();
                 filterStages();
+                filterPartyTypes(currentAllowedPartyTypes);
+            });
+        }
+        if (stageSelect) {
+            /* Picking a stage shortens the party list to that stage's
+               assigned subcontractors. */
+            stageSelect.addEventListener('change', function () {
+                filterPartyTypes(currentAllowedPartyTypes);
             });
         }
         if (workerSelect) {

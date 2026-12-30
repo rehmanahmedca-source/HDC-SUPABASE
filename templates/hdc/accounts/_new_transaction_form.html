@@ -220,7 +220,9 @@
                     <select name="party_name" id="txnParty" class="form-select" {% if worker_wage_active %}disabled{% endif %}>
                         <option value="">Choose person or business…</option>
                         {% for p in parties %}
+                        {% set _party_scope = (party_assignments or {}).get(p.id) %}
                         <option value="{{ p.name }}" data-party-type="{{ p.party_type or 'other' }}"
+                                {% if _party_scope %}data-stage-ids="{{ _party_scope.stage_ids|join(',') }}" data-project-ids="{{ _party_scope.project_ids|join(',') }}"{% endif %}
                                 {% if v.get('party_name') == p.name %}selected{% endif %}>{{ p.name }}</option>
                         {% endfor %}
                     </select>

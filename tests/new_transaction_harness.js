@@ -429,6 +429,7 @@ option(categorySelect, '', 'Choose…');
 option(categorySelect, '10', 'Material & Purchase', { 'data-direction': 'out', 'data-party-mode': 'required', 'data-project-mode': 'required', 'data-multiple-subcategories': 'true' });
 option(categorySelect, '11', 'Labour & Wages', { 'data-direction': 'out', 'data-party-mode': 'optional', 'data-project-mode': 'optional', 'data-multiple-subcategories': 'false' });
 option(categorySelect, '20', 'Owner / Client Receipt', { 'data-direction': 'in', 'data-party-mode': 'optional', 'data-project-mode': 'required', 'data-project-effect': 'receipt', 'data-party-types': 'client' });
+option(categorySelect, '12', 'Subcontractor Payment', { 'data-direction': 'out', 'data-party-mode': 'required', 'data-project-mode': 'required', 'data-party-types': 'subcontractor' });
 categoryBlock.appendChild(categorySelect);
 const subcategorySelect = node('select', 'txnSubcategory', { name: 'subcategory_id' });
 option(subcategorySelect, '', 'Choose…');
@@ -505,6 +506,10 @@ whoBlock.appendChild(partyInput);
 const partySelect = node('select', 'txnParty', { name: 'party_name' });
 option(partySelect, '', 'Choose…');
 option(partySelect, 'Ahmed Cement Supplier', 'Ahmed Cement Supplier');
+option(partySelect, 'Stage Five Sub', 'Stage Five Sub', { 'data-party-type': 'subcontractor', 'data-stage-ids': '50', 'data-project-ids': '5' });
+option(partySelect, 'Other Stage Sub', 'Other Stage Sub', { 'data-party-type': 'subcontractor', 'data-stage-ids': '51', 'data-project-ids': '5' });
+option(partySelect, 'Second Project Sub', 'Second Project Sub', { 'data-party-type': 'subcontractor', 'data-stage-ids': '60', 'data-project-ids': '6' });
+option(partySelect, 'Unassigned Sub', 'Unassigned Sub', { 'data-party-type': 'subcontractor' });
 whoBlock.appendChild(partySelect);
 const partyType = node('input', 'txnPartyType', { name: 'party_type' });
 whoBlock.appendChild(partyType);
@@ -517,11 +522,24 @@ whoBlock.appendChild(projectInput);
 const projectSelect = node('select', 'txnProject', { name: 'project_id' });
 option(projectSelect, '', 'Choose…');
 option(projectSelect, '5', 'JPS KhanPur 5 Marla');
+option(projectSelect, '6', 'Second Project');
 whoBlock.appendChild(projectSelect);
 const projectError = node('div', 'txnProjectError');
 projectError.classList.add('hdc-field-error');
 projectError.setAttribute('data-error-for', 'project_id');
 whoBlock.appendChild(projectError);
+const stageField = node('div', 'txnStageField', { hidden: true });
+const stageSelect = node('select', 'txnStage', { name: 'stage_id' });
+option(stageSelect, '', 'No specific stage');
+option(stageSelect, '50', 'Foundation', { 'data-project': '5' });
+option(stageSelect, '51', 'Frame', { 'data-project': '5' });
+option(stageSelect, '60', 'Finishing', { 'data-project': '6' });
+stageField.appendChild(stageSelect);
+const stageError = node('div', 'txnStageError');
+stageError.classList.add('hdc-field-error');
+stageError.setAttribute('data-error-for', 'stage_id');
+stageField.appendChild(stageError);
+whoBlock.appendChild(stageField);
 body.appendChild(whoBlock);
 
 const referenceInput = node('input', 'txnReference', { name: 'reference' });
@@ -930,6 +948,57 @@ check('a failed create keeps the modal open and reports the reason', async () =>
   assert.equal(noteInput.value, 'keep me');
   assert.equal(categorySelect.value, '10');
   assert.equal(subcategorySelect.value, '101');
+});
+
+// ── 6. Subcontractor parties follow the chosen project/stage ───────────────
+
+check('subcontractor parties shorten to the assigned project and stage', () => {
+  const opt = (name) => partySelect.options.find(o => o.value === name);
+  direction.value = 'out';
+  change(direction);
+  projectSelect.value = '';
+  change(projectSelect);
+  stageSelect.value = '';
+  change(stageSelect);
+  categorySelect.value = '12';
+  change(categorySelect);
+  // No project/stage yet: every subcontractor is offered.
+  assert.equal(opt('Stage Five Sub').disabled, false);
+  assert.equal(opt('Other Stage Sub').disabled, false);
+  assert.equal(opt('Second Project Sub').disabled, false);
+  assert.equal(opt('Unassigned Sub').disabled, false);
+  // The project alone narrows to its own subcontractors; a party with no
+  // assignment on record stays until a stage is picked.
+  projectSelect.value = '5';
+  change(projectSelect);
+  assert.equal(opt('Stage Five Sub').disabled, false);
+  assert.equal(opt('Second Project Sub').disabled, true, 'another project\'s sub is hidden');
+  assert.equal(opt('Unassigned Sub').disabled, false, 'unassigned party stays before a stage is picked');
+  // The stage narrows strictly to that stage's assigned subcontractors.
+  stageSelect.value = '50';
+  change(stageSelect);
+  assert.equal(opt('Stage Five Sub').disabled, false);
+  assert.equal(opt('Other Stage Sub').disabled, true, 'sub of another stage is hidden');
+  assert.equal(opt('Unassigned Sub').disabled, true, 'unassigned party is hidden once a stage is picked');
+  // A pick that falls out of scope is cleared when the stage changes.
+  partySelect.value = 'Stage Five Sub';
+  stageSelect.value = '51';
+  change(stageSelect);
+  assert.equal(partySelect.value, '', 'out-of-scope pick is cleared');
+  assert.equal(opt('Other Stage Sub').disabled, false);
+  assert.equal(opt('Stage Five Sub').disabled, true);
+  // The searchable combo offers only the in-scope subcontractors.
+  partyInput.focus();
+  type(partyInput, 'Sub');
+  const html = menuHtml('txnParty_menu');
+  assert.match(html, /Other Stage Sub/, 'in-scope sub is offered in the combo');
+  assert.doesNotMatch(html, /Stage Five Sub/, 'out-of-stage sub is not offered in the combo');
+  assert.doesNotMatch(html, /Second Project Sub/, 'out-of-project sub is not offered in the combo');
+  press(partyInput, 'Escape');
+  // Clearing the stage widens back to the project list.
+  stageSelect.value = '';
+  change(stageSelect);
+  assert.equal(opt('Stage Five Sub').disabled, false);
 });
 
 // ── run ─────────────────────────────────────────────────────────────────────
