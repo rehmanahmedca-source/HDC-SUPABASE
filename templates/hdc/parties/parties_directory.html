@@ -340,6 +340,11 @@
                             </td>
                         </tr>
                         {% endif %}
+                        {% if rows_truncated %}
+                        <tr><td colspan="12" class="text-center text-muted py-2">
+                            Showing the first {{ rows|length }} of {{ rows_matched }} matching parties — use the search box above to find the rest.
+                        </td></tr>
+                        {% endif %}
                         {% for row in rows %}
                         <tr {{ row|hdc_row_attrs }} {% if not row.party.is_active %}class="table-secondary text-muted" style="opacity:.65"{% endif %}>
                             <td class="text-center">

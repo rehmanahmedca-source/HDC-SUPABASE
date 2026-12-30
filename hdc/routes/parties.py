@@ -249,6 +249,8 @@ def register(app):
         return render_template(
             'parties/parties_directory.html',
             rows=directory['rows'],
+            rows_matched=directory.get('rows_matched') or 0,
+            rows_truncated=bool(directory.get('rows_truncated')),
             counts=directory['counts'],
             categories=categories,
             category=category,

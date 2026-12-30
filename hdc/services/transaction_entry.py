@@ -51,6 +51,7 @@ from hdc.services.cashflow_register import (
     _cf_apply_worker_effect,
     _cf_category_is_worker_wage,
     _cf_normalize_direction,
+    category_field_rules,
     category_options,
     category_rules_map,
     party_options,
@@ -613,6 +614,8 @@ def entry_form_context(form_values=None, error=None):
         for row in zip_longest(item_ids, *[_form_list(values, name)
                                            for name in ENTRY_FORM_LIST_FIELDS[1:]], fillvalue='')
     ][:MAX_CASH_FLOW_ENTRY_ITEMS]
+    _categories = category_options()
+    _category_rules = {int(c.id): category_field_rules(c) for c in _categories}
     return {
         # A fresh key per render: the engine turns the second post of the same
         # key into a no-op, so a double-click can never post the money twice.
@@ -626,12 +629,12 @@ def entry_form_context(form_values=None, error=None):
         # The pickers' vocabulary.  Everything comes from the register tables —
         # the form never hard-codes a category, subcategory or party type.
         'accounts': money_accounts(),
-        'categories': category_options(),
+        'categories': _categories,
         # Which fields each category needs (party / project: none | optional |
         # required, plus the party types it is for).  The template renders them
         # as data attributes and the script reveals fields from them, so the
         # form asks exactly what the selected category justifies.
-        'category_rules': category_rules_map(),
+        'category_rules': _category_rules,
         'parties': _entry_parties(),
         # The Labour & Wages picker: ACTIVE workers with their current
         # payables, so choosing who is being paid immediately shows what is

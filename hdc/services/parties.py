@@ -476,6 +476,49 @@ def sync_staff_as_parties(*, reactivate=False):
                            else 'Office staff'))
 
 
+def _parties_sync_probe():
+    """``{key: (missing_names, distinct_names, master_rows)}`` anti-join probe.
+
+    The directory sync matches people by normalized name across all party
+    types, so "nothing to file" is exactly "no master name is absent from
+    the directory".  Five LEFT JOIN ... IS NULL counts answer that without
+    loading every master row into Python (the steady-state cost that made
+    the Parties page and the money pickers slow on the production server).
+    SQL ``lower(trim(...))`` vs Python's whitespace-collapsing
+    normalization can only disagree by reporting a name *missing* -- which
+    safely falls back to the full sync.
+    """
+    from hdc.models.materials import Supplier
+    from hdc.models.office import OfficeStaff
+    from hdc.models.projects import Project
+    from hdc.models.subcontract import Subcontractor
+    from hdc.models.workforce import Worker
+
+    def _probe(model, name_col, filters=()):
+        name_key = func.lower(func.trim(name_col))
+        masters = (db.session.query(name_key.label('n'))
+                   .filter(*filters, name_col.isnot(None), func.trim(name_col) != '')
+                   .distinct().subquery())
+        missing = int(db.session.query(func.count(masters.c.n))
+                      .outerjoin(CashFlowParty,
+                                 func.lower(func.trim(CashFlowParty.name)) == masters.c.n)
+                      .filter(CashFlowParty.id.is_(None))
+                      .scalar() or 0)
+        distinct = int(db.session.query(func.count())
+                       .select_from(masters).scalar() or 0)
+        rows = int(db.session.query(func.count(model.id))
+                   .filter(*filters).scalar() or 0)
+        return missing, distinct, rows
+
+    return {
+        'workers': _probe(Worker, Worker.name),
+        'clients': _probe(Project, Project.client),
+        'suppliers': _probe(Supplier, Supplier.name, (Supplier.is_void == False,)),  # noqa: E712
+        'subcontractors': _probe(Subcontractor, Subcontractor.name),
+        'staff': _probe(OfficeStaff, OfficeStaff.name),
+    }
+
+
 def sync_all_master_parties():
     """File **every** master person into the Parties directory, in one pass.
 
@@ -487,7 +530,25 @@ def sync_all_master_parties():
     directory" pass the Parties page, the seed and the Accounts party picker
     all share.  Idempotent and non-destructive — safe on every page load.
     Returns per-source ``(created, reactivated, total[, linked])`` tuples.
+
+    Steady state (every master name already filed) is detected with a cheap
+    anti-join probe (:func:`_parties_sync_probe`) and skips the five
+    full-table syncs entirely -- scanning thousands of masters in Python on
+    every picker/page render was timing pages out (500).  The probe matches
+    the syncs' create-by-name semantics, so a genuinely new person (new
+    distinct name in any master table) still triggers the full sync on the
+    next render; only a same-count rename/swap waits for the next divergence
+    (the manual Add Party path covers that case immediately).
     """
+    probes = _parties_sync_probe()
+    if all(missing == 0 for missing, _distinct, _rows in probes.values()):
+        return {
+            'workers': (0, 0, probes['workers'][2]),
+            'clients': (0, 0, probes['clients'][1], 0),
+            'suppliers': (0, 0, probes['suppliers'][2]),
+            'subcontractors': (0, 0, probes['subcontractors'][2]),
+            'staff': (0, 0, probes['staff'][2]),
+        }
     from hdc.services.cashflow_register import sync_workers_as_parties
     return {
         'workers': sync_workers_as_parties(),
@@ -657,8 +718,11 @@ def known_party_names():
     """Distinct party names for combo suggestions (add form / entries filter)."""
     names = []
     seen = set()
-    for party in CashFlowParty.query.order_by(CashFlowParty.name.asc()).all():
-        name = _normalize_name_ci(party.name)
+    # Column-only query: the directory can hold thousands of parties and
+    # only their names are read here.
+    for (raw_name,) in (db.session.query(CashFlowParty.name)
+                        .order_by(CashFlowParty.name.asc()).all()):
+        name = _normalize_name_ci(raw_name)
         key = name.lower()
         if name and key not in seen:
             seen.add(key)
@@ -670,11 +734,11 @@ def known_client_party_names():
     """Distinct client party names for project forms — searchable combo."""
     names = []
     seen = set()
-    q = CashFlowParty.query.filter(
-        func.lower(CashFlowParty.party_type) == 'client'
-    ).order_by(CashFlowParty.name.asc()).all()
-    for party in q:
-        name = _normalize_name_ci(party.name)
+    q = (db.session.query(CashFlowParty.name)
+         .filter(func.lower(CashFlowParty.party_type) == 'client')
+         .order_by(CashFlowParty.name.asc()).all())
+    for (raw_name,) in q:
+        name = _normalize_name_ci(raw_name)
         key = name.lower()
         if name and key not in seen:
             seen.add(key)
@@ -730,7 +794,7 @@ def party_id_by_name():
     return mapping
 
 
-def build_party_directory(*, search='', category='', party_id=None, status=''):
+def build_party_directory(*, search='', category='', party_id=None, status='', row_limit=250):
     """Assemble the ledger-style directory rows + category KPI cards.
 
     Categories come from ``hdc_party_category`` — a category created on the
@@ -768,6 +832,7 @@ def build_party_directory(*, search='', category='', party_id=None, status=''):
     })
 
     rows = []
+    matched = 0
     for party in parties:
         cat = effective_party_category(party, by_id=by_id, by_key=by_key)
         cat_key = (cat.key or '').strip().lower() if cat is not None else 'uncategorised'
@@ -787,6 +852,13 @@ def build_party_directory(*, search='', category='', party_id=None, status=''):
             ]).lower()
             if needle not in hay:
                 continue
+        matched += 1
+        # Rendering is capped: a directory of thousands of parties made one
+        # multi-megabyte page that timed out (500) on the production server.
+        # Counts/KPI cards above still cover everyone; the template says
+        # when the list was cut and the search box narrows it.
+        if row_limit and len(rows) >= int(row_limit):
+            continue
         key = party_name_key(party.name)
         cash = money.get(key, {'in': 0.0, 'out': 0.0, 'count': 0, 'balance': 0.0})
         rent = rental_stats.get(key, {'count': 0, 'paid': 0.0, 'due': 0.0})
@@ -816,6 +888,8 @@ def build_party_directory(*, search='', category='', party_id=None, status=''):
 
     return {
         'rows': rows,
+        'rows_matched': matched,
+        'rows_truncated': matched > len(rows),
         'counts': counts,
         'categories': cards,
         'parties': parties,
