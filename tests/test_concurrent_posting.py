@@ -60,12 +60,13 @@ class ConcurrentPostingTest(IsolatedAppTest):
         from hdc.models.auth import HDCUser
         supplier=self.api('/api/v2/purchase/suppliers',{'name':'Race supplier'})['id']
         material=self.api('/api/v2/purchase/materials',{'name':'Race material','unit':'KG'})['id']
-        purchase=self.api('/api/v2/purchase/purchases',dict(supplier_id=supplier,material_id=material,unit_price=10,quantity=10))['id']
         with self.app.app_context():
             p=Project(project_code='RACE',name='Race site',client='QA');db.session.add(p);db.session.flush()
             stage=Stage(project_id=p.id,name='Race stage');db.session.add(stage);db.session.commit()
+            race_project_id,race_stage_id=p.id,stage.id
             admin_id=HDCUser.query.filter_by(username='admin').one().id
-            payload=dict(purchase_id=purchase,project_id=p.id,stage_id=stage.id,quantity=6)
+        purchase=self.api('/api/v2/purchase/purchases',dict(supplier_id=supplier,material_id=material,project_id=race_project_id,stage_id=race_stage_id,unit_price=10,quantity=10))['id']
+        payload=dict(purchase_id=purchase,project_id=race_project_id,stage_id=race_stage_id,quantity=6)
         barrier=Barrier(2)
         def submit(i):
             client=self.app.test_client()

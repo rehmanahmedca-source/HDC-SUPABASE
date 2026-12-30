@@ -9,7 +9,7 @@ from hdc.extensions import db
 from hdc.models.materials import (Delivery, Material, MaterialCategory, MaterialUsage, MaterialV2, Purchase,
                               PurchaseV2, Supplier, SupplierCategory, SupplierLedger, SupplierSite,
                               UsageLogV2)
-from hdc.models.projects import Project
+from hdc.models.projects import Project, Stage
 from hdc.services.material_categories import (
     _material_category_by_id,
     _material_category_label,
@@ -690,6 +690,79 @@ def repair_stale_usage_costs():
     return updated, delta
 
 
+def resolve_purchase_scope(project_id, stage_id):
+    """Validate a purchase's bound project/stage pair.
+
+    Returns (project, stage, error). A purchase must always name the
+    project and stage it is bought for, and the stage must belong to the
+    project.
+    """
+    project = db.session.get(Project, int(project_id)) if project_id else None
+    if not project:
+        return None, None, 'Valid project is required for purchase.'
+    stage = db.session.get(Stage, int(stage_id)) if stage_id else None
+    if not stage:
+        return None, None, 'Valid stage is required for purchase.'
+    if int(stage.project_id or 0) != int(project.id):
+        return None, None, 'Selected stage does not belong to selected project.'
+    return project, stage, None
+
+
+def delivery_scope_error(purchase, project, stage):
+    """Refusal message when a delivery scope disagrees with the purchase's
+    bound project/stage, else None. Legacy purchases bound to nothing (and
+    Stock Shift transfer legs, which never pass through here) keep the old
+    free-choice behaviour."""
+    if not purchase or not getattr(purchase, 'project_id', None):
+        return None
+    if int(project.id) != int(purchase.project_id):
+        return 'This purchase is for a different project; delivery must go to the purchase’s project.'
+    if purchase.stage_id and (not stage or int(stage.id) != int(purchase.stage_id)):
+        return 'This purchase is for a different stage; delivery must go to the purchase’s stage.'
+    return None
+
+
+def backfill_purchase_project_scopes():
+    """Bind legacy purchases (created before project/stage were required)
+    to the single scope their live deliveries went to.
+
+    A purchase delivered to exactly one project gets that project; if all
+    its live deliveries also share one stage it gets that stage too.
+    Split purchases (several projects) and undelivered ones stay unbound —
+    their delivered-to history remains the source of truth for them.
+    Caller owns the transaction/commit. Returns rows bound.
+    """
+    unbound_ids = [pid for (pid,) in (
+        db.session.query(PurchaseV2.id)
+        .filter(PurchaseV2.is_void == False,  # noqa: E712
+                PurchaseV2.project_id.is_(None)).all())]
+    if not unbound_ids:
+        return 0
+    scope_rows = (
+        db.session.query(Delivery.purchase_id, Delivery.project_id, Delivery.stage_id)
+        .filter(Delivery.is_void == False,  # noqa: E712
+                Delivery.purchase_id.in_(unbound_ids))
+        .distinct().all()
+    )
+    scopes_by_po = {}
+    for po_id, proj_id, stage_id in scope_rows:
+        scopes_by_po.setdefault(int(po_id), []).append((proj_id, stage_id))
+    bound = 0
+    for po_id, scopes in scopes_by_po.items():
+        project_ids = {int(p) for p, _s in scopes if p}
+        if len(project_ids) != 1:
+            continue
+        po = db.session.get(PurchaseV2, po_id)
+        if not po or po.is_void:
+            continue
+        po.project_id = next(iter(project_ids))
+        stage_ids = {int(s) for _p, s in scopes if s}
+        if len(stage_ids) == 1:
+            po.stage_id = next(iter(stage_ids))
+        bound += 1
+    return bound
+
+
 def material_global_available(material_id, *, exclude_usage_id=None):
     """Sent minus used for one material across ALL scopes (may be negative).
 
@@ -836,6 +909,8 @@ def _purchase_v2_pending_rows(material_id=None, supplier_id=None, project_id=Non
             'date': p.date,
             'recorded': p.created_at,
             'supplier_id': int(p.supplier_id or 0),
+            'project_id': int(p.project_id or 0),
+            'stage_id': int(p.stage_id or 0),
             'supplier_name': (p.supplier.name if p.supplier else '-'),
             'material_id': int(p.material_id or 0),
             'material_name': (p.material.name if p.material else '-'),

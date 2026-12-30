@@ -228,6 +228,7 @@ class DialogServerResultTest(PurchaseEntryDialogFixture):
 
     def test_saved_purchase_reports_success(self):
         body = self.post(DIALOG_URL, supplier_id=str(self.supplier_id), payment_status='unpaid',
+                         project_id=str(self.project_id), stage_id=str(self.stage_id),
                          **{'material_id[]': [str(self.material_id)], 'quantity[]': ['10'],
                             'unit_price[]': ['250'], 'notes[]': ['']})
         self.assertEqual(kinds_and_text(payload_in(body)),
@@ -248,6 +249,7 @@ class DialogServerResultTest(PurchaseEntryDialogFixture):
         "Entry Saved" the operator would move on and the PO would not exist.
         """
         args = dict(supplier_id=str(self.supplier_id), payment_status='unpaid', date='2026-01-05',
+                    project_id=str(self.project_id), stage_id=str(self.stage_id),
                     **{'material_id[]': [str(self.material_id)], 'quantity[]': ['10'],
                        'unit_price[]': ['250'], 'notes[]': ['']})
         self.post(DIALOG_URL, **args)

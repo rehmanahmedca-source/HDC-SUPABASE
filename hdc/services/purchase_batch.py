@@ -9,6 +9,7 @@ from hdc.services.audit import log_action
 from hdc.services.purchase import (
     _purchase_v2_available_in_scope_qty,
     _purchase_v2_delivered_qty,
+    delivery_scope_error,
     lock_material_for_stock,
     validate_material_global_stock,
 )
@@ -83,6 +84,13 @@ def record_deliveries_batch(form, current_user):
                 if multi else 'Selected stage does not belong to selected project.',
                 'danger',
             )
+            return False
+        # A purchase bound to a project/stage (all purchases now) can only
+        # be delivered to that scope; moving stock elsewhere stays the job
+        # of Stock Shift transfers.
+        _scope_err = delivery_scope_error(purchase, project, stage)
+        if _scope_err:
+            flash(f'{_scope_err}{suffix}' if multi else _scope_err, 'danger')
             return False
         qty = max(0.0, _flt(qty_s, 0.0))
         if qty <= 0:

@@ -9,6 +9,7 @@ from qa_support import create_test_app, establish_test_session
 from hdc.extensions import db
 from hdc.models.auth import HDCUser
 from hdc.models.materials import MaterialV2, Supplier, PurchaseV2, SupplierLedger
+from hdc.models.projects import Project, Stage
 
 
 class PurchaseValidationTest(unittest.TestCase):
@@ -23,9 +24,14 @@ class PurchaseValidationTest(unittest.TestCase):
         self.client = self.app.test_client()
         with self.app.app_context():
             supplier, material = Supplier(name='QA supplier'), MaterialV2(name='QA material')
-            db.session.add_all([supplier, material])
+            project = Project(name='QA purchase site', project_code='QA-BIND')
+            db.session.add_all([supplier, material, project])
+            db.session.flush()
+            stage = Stage(name='QA purchase stage', project_id=project.id)
+            db.session.add(stage)
             db.session.commit()
             self.payload = dict(supplier_id=supplier.id, material_id=material.id,
+                                project_id=project.id, stage_id=stage.id,
                                 unit_price=125.5, quantity=4)
             uid = HDCUser.query.filter_by(username='admin').one().id
         establish_test_session(self.client, uid, csrf_token='qa-csrf')
@@ -48,6 +54,16 @@ class PurchaseValidationTest(unittest.TestCase):
 
     def post(self, payload, path='/api/v2/purchase/purchases'):
         return self.client.post(path, json=payload, headers={'X-CSRFToken': 'qa-csrf'})
+
+    def test_purchase_requires_project_and_stage(self):
+        before = self.snapshot()
+        for missing in ('project_id', 'stage_id'):
+            payload = dict(self.payload)
+            del payload[missing]
+            response = self.post(payload)
+            self.assertEqual(response.status_code, 400, missing)
+            self.assertFalse(response.json['ok'])
+        self.assertEqual(self.snapshot(), before, 'no purchase row may be created without its scope')
 
     def test_nonfinite_and_overflow_rejected_without_writes(self):
         for changes in ({'quantity': 'Infinity'}, {'unit_price': 'Infinity'},
@@ -98,7 +114,7 @@ class PurchaseValidationTest(unittest.TestCase):
             db.session.add(stage)
             db.session.commit()
             scope = dict(project_id=project.id, stage_id=stage.id)
-        purchase = self.post(self.payload).json['id']
+        purchase = self.post(dict(self.payload, **scope)).json['id']
         delivery = self.post(dict(scope, purchase_id=purchase, quantity=4),
                              '/api/v2/purchase/deliveries').json['id']
         usage = self.post(dict(scope, purchase_id=purchase, material_id=self.payload['material_id'], quantity=3),

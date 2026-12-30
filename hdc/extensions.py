@@ -71,13 +71,14 @@ def _repair_stale_usage_costs_once():
         return
     _USAGE_COST_REPAIR_DONE = True
     try:
-        from hdc.services.purchase import repair_stale_usage_costs
+        from hdc.services.purchase import backfill_purchase_project_scopes, repair_stale_usage_costs
+        bound = backfill_purchase_project_scopes()
         updated, delta = repair_stale_usage_costs()
-        if updated:
+        if updated or bound:
             db.session.commit()
             current_app.logger.info(
-                'Usage cost self-heal: repriced %s usage row(s), cost delta %.2f PKR',
-                updated, delta)
+                'Purchase self-heal: bound %s legacy purchase(s) to their delivered project/stage; repriced %s usage row(s), cost delta %.2f PKR',
+                bound, updated, delta)
     except Exception as ex:
         db.session.rollback()
         current_app.logger.error('Usage cost self-heal failed: %s', ex)

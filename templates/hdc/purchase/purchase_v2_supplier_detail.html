@@ -187,6 +187,20 @@
                         </div>
                         <div class="form-text">Use + to add material here without leaving this page.</div>
                     </div>
+                    <div class="col-md-3">
+                        <label class="form-label fw-semibold">Project <span class="text-danger">*</span></label>
+                        <select name="project_id" id="supPurProject" class="form-select" required>
+                            <option value="">Select project</option>
+                            {% for p in projects %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label fw-semibold">Stage <span class="text-danger">*</span></label>
+                        <select name="stage_id" id="supPurStage" class="form-select" required>
+                            <option value="">Select stage</option>
+                            {% for s in stages %}<option value="{{ s.id }}" data-project-id="{{ s.project_id }}">{{ s.name }}</option>{% endfor %}
+                        </select>
+                    </div>
                     <div class="col-6 col-md-2">
                         <label class="form-label fw-semibold">Qty <span class="text-danger">*</span></label>
                         <input type="number" step="0.01" min="0.01" name="quantity" id="supplierQty" class="form-control" required>
@@ -448,6 +462,24 @@
     if (qty)    qty.addEventListener('input', refreshTotal);
     if (rate)   rate.addEventListener('input', refreshTotal);
     refreshTotal();
+
+    // Stage options follow the chosen Project on the purchase form.
+    var purProj  = document.getElementById('supPurProject');
+    var purStage = document.getElementById('supPurStage');
+    function filterPurStages() {
+        if (!purProj || !purStage) return;
+        var pid = purProj.value || '';
+        for (var i = 0; i < purStage.options.length; i++) {
+            var opt = purStage.options[i];
+            if (!opt.value) { opt.hidden = false; continue; }
+            opt.hidden = !!pid && opt.getAttribute('data-project-id') !== pid;
+        }
+        if (purStage.selectedIndex >= 0 && purStage.options[purStage.selectedIndex].hidden) {
+            purStage.selectedIndex = 0;
+        }
+    }
+    if (purProj) purProj.addEventListener('change', filterPurStages);
+    filterPurStages();
 })();
 
 var quickMaterialModal;

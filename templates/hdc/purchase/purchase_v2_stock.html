@@ -14,6 +14,7 @@
     <span class="badge bg-primary">Sent: {{ "{:,.2f}".format(total_sent or 0) }}</span>
     <span class="badge bg-danger">Used: {{ "{:,.2f}".format(total_used or 0) }}</span>
     <span class="badge bg-success">Pending: {{ "{:,.2f}".format(total_pending or 0) }}</span>
+    <span class="badge bg-info text-dark">Balance Value: Rs {{ "{:,.0f}".format(total_balance_amount or 0) }}</span>
 </div>
 
 <div class="card hdc-card mb-4">
@@ -21,9 +22,13 @@
     <div class="card-body py-2">
         <div class="row g-2 small">
             <div class="col-md-3"><span class="text-muted">Total Purchased Qty:</span> <span class="fw-semibold">{{ "{:,.2f}".format(total_purchased_qty or 0) }}</span></div>
+            <div class="col-md-3"><span class="text-muted">Total Purchased Rs:</span> <span class="fw-semibold">Rs {{ "{:,.0f}".format(total_purchased_amount or 0) }}</span></div>
             <div class="col-md-3"><span class="text-muted">Total Sent:</span> <span class="fw-semibold">{{ "{:,.2f}".format(total_sent or 0) }}</span></div>
+            <div class="col-md-3"><span class="text-muted">Total Delivered Rs:</span> <span class="fw-semibold">Rs {{ "{:,.0f}".format(total_delivered_amount or 0) }}</span></div>
             <div class="col-md-3"><span class="text-muted">Total Used:</span> <span class="fw-semibold">{{ "{:,.2f}".format(total_used or 0) }}</span></div>
+            <div class="col-md-3"><span class="text-muted">Total Used Rs:</span> <span class="fw-semibold">Rs {{ "{:,.0f}".format(total_used_amount or 0) }}</span></div>
             <div class="col-md-3"><span class="text-muted">Balance:</span> <span class="fw-semibold">{{ "{:,.2f}".format(total_pending or 0) }}</span></div>
+            <div class="col-md-3"><span class="text-muted">Balance Rs (still at site):</span> <span class="fw-semibold text-success">Rs {{ "{:,.0f}".format(total_balance_amount or 0) }}</span></div>
             <div class="col-md-6"><span class="text-muted">Sent of Purchased:</span> <span class="fw-semibold">{{ "{:,.1f}".format(sent_of_purchased_pct or 0) }}%</span></div>
             <div class="col-md-6"><span class="text-muted">Used of Sent:</span> <span class="fw-semibold">{{ "{:,.1f}".format(used_of_sent_pct or 0) }}%</span></div>
         </div>
@@ -82,9 +87,14 @@
                     <th>Material</th>
                     <th>Item Category</th>
                     <th>Unit</th>
+                    <th class="text-end">Purchased Qty</th>
+                    <th class="text-end">Purchased Rs</th>
                     <th class="text-end">Sent to Project/Stage</th>
+                    <th class="text-end">Delivered Rs</th>
                     <th class="text-end">Used at Project/Stage</th>
+                    <th class="text-end">Used Rs</th>
                     <th class="text-end">Balance at Project/Stage</th>
+                    <th class="text-end">Balance Rs</th>
                 </tr>
             </thead>
             <tbody>
@@ -98,17 +108,33 @@
                         </a>
                     </td>
                     <td>{{ r.material.unit or '' }}</td>
+                    <td class="text-end">{{ "{:,.2f}".format(r.purchased_qty or 0) }}</td>
+                    <td class="text-end">Rs {{ "{:,.0f}".format(r.purchased_amount or 0) }}</td>
                     <td class="text-end">{{ "{:,.2f}".format(r.sent_qty or 0) }}</td>
+                    <td class="text-end">Rs {{ "{:,.0f}".format(r.delivered_amount or 0) }}</td>
                     <td class="text-end">{{ "{:,.2f}".format(r.used_qty or 0) }}</td>
+                    <td class="text-end">Rs {{ "{:,.0f}".format(r.used_cost or 0) }}</td>
                     <td class="text-end fw-bold {% if (r.pending_qty or 0) > 0 %}text-success{% else %}text-muted{% endif %}">
                         {{ "{:,.2f}".format(r.pending_qty or 0) }}
                     </td>
+                    <td class="text-end fw-bold {% if (r.pending_amount or 0) > 0 %}text-success{% else %}text-muted{% endif %}">
+                        Rs {{ "{:,.0f}".format(r.pending_amount or 0) }}
+                    </td>
                 </tr>
                 {% else %}
-                <tr {{ r|hdc_row_attrs }}><td colspan="6" class="text-center text-muted py-4">No stock/usage data for selected filters.</td></tr>
+                <tr {{ r|hdc_row_attrs }}><td colspan="11" class="text-center text-muted py-4">No stock/usage data for selected filters.</td></tr>
                 {% endfor %}
             </tbody>
         </table>
+    </div>
+    <div class="card-body py-2">
+        <p class="small text-muted mb-0">
+            <strong>How to read:</strong> Purchased = purchase orders bound to the selected project/stage (every new purchase requires them);
+            Delivered = quantity sent to the selected scope; Used = consumed at the scope.
+            <strong>Balance = still unused at site</strong> (qty and Rs). Balance Rs = Delivered Rs &minus; Used Rs, so each row reconciles exactly.
+            With no project/stage selected, Purchased counts all purchase orders and Delivered/Used count every scope.
+            Older purchases that were split across projects stay unassigned in Purchased until bound by their deliveries.
+        </p>
     </div>
 </div>
 

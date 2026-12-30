@@ -59,7 +59,7 @@ class BusinessAcceptanceTest(IsolatedAppTest):
             self.assertEqual(LabourLedger.query.filter_by(worker_id=wid, entry_type='payment', is_void=False).one().amount, 500)
         supplier = self.api('/api/v2/purchase/suppliers', {'name':'Release Supplier'})['id']
         material = self.api('/api/v2/purchase/materials', {'name':'QA Cement','unit':'KG'})['id']
-        purchase = self.api('/api/v2/purchase/purchases', dict(supplier_id=supplier,material_id=material,
+        purchase = self.api('/api/v2/purchase/purchases', dict(supplier_id=supplier,material_id=material,project_id=pid,stage_id=sid,
                             unit_price=100,quantity=10))['id']
         delivery = self.api('/api/v2/purchase/deliveries', dict(scope,purchase_id=purchase,quantity=6))['id']
         self.api('/api/v2/purchase/deliveries', dict(scope,purchase_id=purchase,quantity=5),expected=400)
