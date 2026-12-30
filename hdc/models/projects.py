@@ -113,6 +113,9 @@ class Project(db.Model):
 
     @property
     def total_tip_expense(self):
+        cached = getattr(self, '_agg_total_tip_expense', None)
+        if cached is not None:
+            return float(cached or 0.0)
         return sum(
             e.amount for e in self.expenses
             if not getattr(e, 'is_void', False)
@@ -341,9 +344,15 @@ class Stage(db.Model):
 
     @property
     def stage_tip_expense(self):
+        cached = getattr(self, '_agg_stage_tip_expense', None)
+        if cached is not None:
+            return float(cached or 0.0)
         from hdc.models.accounts import Expense
+        from sqlalchemy.orm import joinedload
         return sum(
-            e.amount for e in Expense.query.filter_by(stage_id=self.id, is_void=False).all()
+            e.amount for e in Expense.query
+            .options(joinedload(Expense.expense_category))
+            .filter_by(stage_id=self.id, is_void=False).all()
             if (e.category or '').strip().lower() == 'tip'
         )
 

@@ -29,7 +29,7 @@ identity true: ``owned == in store + out at sites + out with customers``.
 
 from datetime import datetime
 
-from sqlalchemy import func
+from sqlalchemy import func, or_
 
 from hdc.extensions import db
 from hdc.models.projects import Project, Stage
@@ -1107,6 +1107,23 @@ def plan_adjustments(audit, ledger=None):
     return plan
 
 
+def _candidate_serials_for(rental_ids):
+    """Candidate out-of-store serials for the given rentals, one query.
+
+    Write paths pass this into serials_at_holding(serial_rows=...) instead of
+    one ToolSerial query per holder line.
+    """
+    ids = {int(r) for r in (rental_ids or ())}
+    if not ids:
+        return []
+    return (ToolSerial.query
+            .filter(ToolSerial.current_rental_id.in_(ids),
+                    ToolSerial.is_in_store == False,  # noqa: E712
+                    or_(ToolSerial.is_scrapped == False, ToolSerial.is_scrapped.is_(None)),  # noqa: E712
+                    ToolSerial.status != 'scrapped')
+            .all())
+
+
 def _lift_pending(audit, entry, user_id, ledger=None):
     """Take lost pieces off the rental line still holding them.
 
@@ -1122,6 +1139,8 @@ def _lift_pending(audit, entry, user_id, ledger=None):
     touched = []
     serial_ids = []
     positions = ledger or tool_ledger()
+    _candidate_serials = _candidate_serials_for(
+        {int(h['item'].rental_id) for h in entry['holders']})
     for holder in entry['holders']:
         if remaining <= EPS:
             break
@@ -1132,7 +1151,7 @@ def _lift_pending(audit, entry, user_id, ledger=None):
         # Choose identities while the pre-adjustment holding is still intact.
         serial_ids.extend(int(s.id) for s in serials_at_holding(
             item, location_key=holder.get('key'), ledger=positions,
-            exclude_ids=serial_ids)[:int(round(take))])
+            exclude_ids=serial_ids, serial_rows=_candidate_serials)[:int(round(take))])
         item.qty_rented = max(0.0, _q2(_q2(item.qty_rented) - take))
         item.qty_returned = min(_q2(item.qty_returned), item.qty_rented)
         item.qty_pending = max(0.0, _q2(item.qty_rented - item.qty_returned))
@@ -1288,11 +1307,14 @@ def _return_loss_to_store(audit, entry, user_id, when, ledger=None):
 
     touched = set()
     positions = ledger or tool_ledger()
+    _candidate_serials = _candidate_serials_for(
+        {int(h['item'].rental_id) for h, _take in takes})
     claimed_serials = set()
     for holder, take in takes:
         item = holder['item']
         chosen = serials_at_holding(item, location_key=holder.get('key'),
-                                    ledger=positions, exclude_ids=claimed_serials)[:int(round(take))]
+                                    ledger=positions, exclude_ids=claimed_serials,
+                                    serial_rows=_candidate_serials)[:int(round(take))]
         claimed_serials.update(int(s.id) for s in chosen)
         item.qty_returned = _q2(_q2(item.qty_returned) + take)
         item.qty_pending = max(0.0, _q2(_q2(item.qty_rented) - _q2(item.qty_returned)))

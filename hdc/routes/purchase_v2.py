@@ -37,7 +37,7 @@ from hdc.services.material_categories import (
     purchase_resolved_category_name,
 )
 from hdc.services.record_permissions import integrity_message, integrity_query
-from hdc.services.purchase import validate_material_unit_change, REGISTER_SORT_MODES, validate_delivery_reduction, _MATERIAL_V2_UNITS, _ensure_material_v2, _ensure_supplier_quick, _material_v2_available, _material_v2_delivered, _material_v2_used, _material_v2_weighted_cost, _purchase_v2_available_in_scope_qty, _purchase_v2_delivered_qty, _purchase_v2_integrity_report, _purchase_v2_pending_rows, _repair_supplier_purchase_v2_ledger, _site_supplier_supplied_rows, _supplier_category_ids, _supplier_category_ids_map, _supplier_category_supplied_rows, _supplier_site_ids, _supplier_site_ids_map, _supplier_site_supplied_rows, _supplier_supplied_profile, _sync_purchase_category, _sync_purchase_v2_ledger, _sync_supplier_po_payment_status, _transfer_v2_material_between_scopes
+from hdc.services.purchase import validate_material_unit_change, REGISTER_SORT_MODES, validate_delivery_reduction, _MATERIAL_V2_UNITS, _ensure_material_v2, _ensure_supplier_quick, _material_v2_available, _material_v2_delivered, _material_v2_used, material_v2_qty_maps, _material_v2_weighted_cost, _purchase_v2_available_in_scope_qty, _purchase_v2_delivered_qty, _purchase_v2_integrity_report, _purchase_v2_pending_rows, _repair_supplier_purchase_v2_ledger, _site_supplier_supplied_rows, _supplier_category_ids, _supplier_category_ids_map, _supplier_category_supplied_rows, _supplier_site_ids, _supplier_site_ids_map, _supplier_site_supplied_rows, _supplier_supplied_profile, _sync_purchase_category, _sync_purchase_v2_ledger, _sync_supplier_po_payment_status, _transfer_v2_material_between_scopes
 from hdc.services.timekeeping import _has_recent_duplicate
 from hdc.utils.dates import _pkt_now_naive, _pkt_today
 from hdc.utils.format import _flt, _parse_date
@@ -183,6 +183,7 @@ def register(app):
                 ).group_by(PurchaseV2.material_id).all()
             )
         category_map = _material_category_map()
+        _delivered_map, _used_map = material_v2_qty_maps(material_ids)
         materials = []
         totals = {
             'purchased_qty': 0.0,
@@ -193,8 +194,8 @@ def register(app):
         }
         for m in rows:
             purchased = float(purchased_map.get(m.id, 0.0) or 0.0)
-            delivered = _material_v2_delivered(m.id)
-            used = _material_v2_used(m.id)
+            delivered = _delivered_map.get(int(m.id), 0.0)
+            used = _used_map.get(int(m.id), 0.0)
             available = max(0.0, delivered - used)
             in_store = max(0.0, purchased - delivered)
             materials.append({
@@ -1398,9 +1399,10 @@ def register(app):
         materials = MaterialV2.query.filter_by(is_void=False).order_by(MaterialV2.name.asc()).all()
         stock_rows = []
         material_available_map = {}
+        _delivered_map, _used_map = material_v2_qty_maps([m.id for m in materials])
         for m in materials:
-            delivered = _material_v2_delivered(m.id)
-            used = _material_v2_used(m.id)
+            delivered = _delivered_map.get(int(m.id), 0.0)
+            used = _used_map.get(int(m.id), 0.0)
             available = max(0.0, delivered - used)
             stock_rows.append({
                 'id': m.id,
@@ -1460,10 +1462,12 @@ def register(app):
         scope_stage_id = stage.id if stage else None
 
         category_map = _material_category_map()
+        _sent_map, _used_scope_map = material_v2_qty_maps(
+            [m.id for m in materials], project_id=scope_project_id, stage_id=scope_stage_id)
         summary_rows = []
         for m in materials:
-            sent_qty = _material_v2_delivered(m.id, scope_project_id, scope_stage_id)
-            used_qty = _material_v2_used(m.id, scope_project_id, scope_stage_id)
+            sent_qty = _sent_map.get(int(m.id), 0.0)
+            used_qty = _used_scope_map.get(int(m.id), 0.0)
             pending_qty = max(0.0, sent_qty - used_qty)
             row = {
                 'material': m,

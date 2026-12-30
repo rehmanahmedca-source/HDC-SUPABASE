@@ -12,7 +12,7 @@ from hdc.extensions import _money_write_required, db
 from hdc.models.office import AllowanceCategory, OfficeExpense, OfficeExpenseCategory, OfficeStaff, OfficeStaffAttendance, OfficeStaffLedger, StaffAllowance
 from hdc.models.projects import Project, Stage
 from hdc.services.accounts import _accounts_set_void_by_source, _accounts_upsert_office_expense_txn, _accounts_upsert_office_staff_ledger_txn
-from hdc.services.ledger import _get_all_office_expense_categories, _get_all_office_expense_category_rows, _is_linked_office_salary_expense, _office_expense_total, _office_staff_ledger_snapshot, _remove_office_salary_expense_for_ledger, _sync_office_staff_expense_from_ledger
+from hdc.services.ledger import _get_all_office_expense_categories, _get_all_office_expense_category_rows, _is_linked_office_salary_expense, _office_expense_total, _office_staff_ledger_snapshot, _office_staff_ledger_snapshots, _remove_office_salary_expense_for_ledger, _sync_office_staff_expense_from_ledger
 from hdc.services.lookups import _next_office_staff_code
 from hdc.services.receipts import _receipt_company_profile
 from hdc.services.timekeeping import _has_recent_duplicate
@@ -116,7 +116,7 @@ def register(app):
             return _create_office_staff_from_form()
 
         staff_rows = OfficeStaff.query.order_by(OfficeStaff.created_at.desc(), OfficeStaff.id.desc()).all()
-        snapshots = {int(s.id): _office_staff_ledger_snapshot(s.id) for s in staff_rows}
+        snapshots = _office_staff_ledger_snapshots([s.id for s in staff_rows])
         return render_template('office/office_staff_ledger_list.html',
             staff_rows=staff_rows,
             snapshots=snapshots,

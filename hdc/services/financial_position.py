@@ -331,28 +331,42 @@ def unposted_source_rows(limit=50):
     except Exception:  # a forensic scan must never break the statement
         pass
 
+    # One batched fetch of linked (source_id, source_type) pairs for both
+    # families (was one existence query per expense row).  LIKE semantics
+    # (``_`` = single-char wildcard) are preserved exactly via regex.
+    import re as _re
+    from sqlalchemy import func as _func, or_ as _or
+    from sqlalchemy.orm import selectinload as _selectinload
+    _ALL_PREFIXES = ('expense', 'office_expense')
+    _filters = []
+    for _p in _ALL_PREFIXES:
+        _filters.append(_func.lower(_func.coalesce(AccountTransaction.source_type, '')) == _p)
+        _filters.append(_func.lower(_func.coalesce(AccountTransaction.source_type, '')).like(f'{_p}:%'))
+    _types_by_sid = {}
+    for _sid, _st in (db.session.query(AccountTransaction.source_id, AccountTransaction.source_type)
+                      .filter(_or(*_filters)).all()):
+        if _sid:
+            _types_by_sid.setdefault(int(_sid), set()).add((_st or '').lower())
+    _prefix_rx = {p: _re.compile('^' + _re.escape(p).replace('_', '.') + ':') for p in _ALL_PREFIXES}
+
     def _posted(prefixes, source_id):
         """True when the ledger already carries a row for this source."""
-        from sqlalchemy import func, or_
-        filters = [
-            func.lower(func.coalesce(AccountTransaction.source_type, '')) == p
-            for p in prefixes
-        ]
-        filters += [
-            func.lower(func.coalesce(AccountTransaction.source_type, '')).like(f'{p}:%')
-            for p in prefixes
-        ]
-        return db.session.query(AccountTransaction.id).filter(
-            AccountTransaction.source_id == int(source_id),
-            or_(*filters),
-        ).first() is not None
+        lowered = _types_by_sid.get(int(source_id or 0), ())
+        for p in prefixes:
+            rx = _prefix_rx[p]
+            for st in lowered:
+                if st == p or rx.match(st):
+                    return True
+        return False
 
     try:
         for label, prefixes, model, party_attr in (
             ('Expense', ('expense',), Expense, 'expense_category'),
             ('Office expense', ('office_expense',), OfficeExpense, 'category'),
         ):
-            q = model.query.filter(model.is_void == False)  # noqa: E712
+            q = (model.query
+                 .options(_selectinload(getattr(model, party_attr)))
+                 .filter(model.is_void == False))  # noqa: E712
             for r in q.all():
                 amount = float(getattr(r, 'amount', 0.0) or 0.0)
                 if amount <= 0:

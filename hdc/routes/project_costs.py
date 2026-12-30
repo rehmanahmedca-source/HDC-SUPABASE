@@ -28,7 +28,7 @@ from datetime import date, datetime, timedelta
 from flask import Response, flash, redirect, render_template, request, url_for
 from flask_login import login_required
 
-from hdc.models.projects import Project
+from hdc.models.projects import Project, Stage
 from hdc.models.materials import MaterialCategory, MaterialSubcategory
 from hdc.services.project_costs import (
     COST_HEADS,
@@ -163,9 +163,12 @@ def register(app):
                 # rather than showing an empty panel with no explanation
                 flash('That item has no entries in the current filter.', 'warning')
 
+        # Dropdown needs only id/name — a plain query here instead of a full
+        # project_stages() build (which recomputes every cost entry).
         stage_options = [
-            {'id': st['id'], 'name': st['name']}
-            for st in project_stages(project.id)['stages']
+            {'id': st.id, 'name': st.name}
+            for st in (Stage.query.filter(Stage.project_id == project.id)
+                       .order_by(Stage.name.asc(), Stage.id.asc()).all())
         ]
 
         def qs_with(**overrides):

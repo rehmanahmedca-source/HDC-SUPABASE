@@ -23,7 +23,7 @@ from hdc.services.material_categories import (
     _material_category_for_write,
 )
 from hdc.services.record_permissions import integrity_message, integrity_query
-from hdc.services.purchase import validate_material_unit_change, validate_delivery_reduction, _MATERIAL_V2_UNITS, _ensure_material_v2, _ensure_supplier_quick, _material_v2_available, _material_v2_delivered, _material_v2_scope_stock_rows, _material_v2_used, _purchase_v2_available_in_scope_qty, _purchase_v2_delivered_qty, _purchase_v2_delivered_to_scope_qty, _purchase_v2_scope_remaining_map, _purchase_v2_used_in_scope_qty, _supplier_balance, _sync_purchase_v2_ledger
+from hdc.services.purchase import material_v2_qty_maps, purchase_v2_delivered_map, supplier_balance_map, validate_material_unit_change, validate_delivery_reduction, _MATERIAL_V2_UNITS, _ensure_material_v2, _ensure_supplier_quick, _material_v2_available, _material_v2_scope_stock_rows, _purchase_v2_available_in_scope_qty, _purchase_v2_delivered_qty, _purchase_v2_delivered_to_scope_qty, _purchase_v2_scope_remaining_map, _purchase_v2_used_in_scope_qty, _supplier_balance, _sync_purchase_v2_ledger
 from hdc.utils.dates import _pkt_now_naive
 from hdc.utils.format import _flt, _payload_int
 from hdc.utils.normalize import _normalize_name_ci
@@ -77,6 +77,7 @@ def register(app):
             )
             .group_by(SupplierLedger.supplier_id, credit_kind)
             .all())
+        _balance_map = supplier_balance_map([r.id for r in rows])
         credit_map = {}
         for sid, rtype, amount in credit_rows:
             credit_map[(int(sid or 0), (rtype or 'payment'))] = float(amount or 0.0)
@@ -85,7 +86,7 @@ def register(app):
             'name': r.name,
             'phone': r.phone or '',
             'status': r.status or 'active',
-            'balance': _supplier_balance(r.id),
+            'balance': _balance_map.get(int(r.id), 0.0),
             'payment_total': float(credit_map.get((r.id, 'payment'), 0.0) or 0.0),
             'tip_total': float(credit_map.get((r.id, 'tip'), 0.0) or 0.0),
             'settlement_total': float(credit_map.get((r.id, 'settlement'), 0.0) or 0.0)
@@ -174,10 +175,11 @@ def register(app):
                            category_id=(int(category.id) if category else None),
                            category_name=(category.name if category else ''))
         rows = MaterialV2.query.filter_by(is_void=False).order_by(MaterialV2.name.asc()).all()
+        _delivered_map, _used_map = material_v2_qty_maps([r.id for r in rows])
         items = []
         for r in rows:
-            delivered = _material_v2_delivered(r.id)
-            used = _material_v2_used(r.id)
+            delivered = _delivered_map.get(int(r.id), 0.0)
+            used = _used_map.get(int(r.id), 0.0)
             items.append({
                 'id': r.id,
                 'name': r.name,
@@ -316,11 +318,14 @@ def register(app):
             )
             db.session.commit()
             return jsonify(ok=True, id=row.id, total_amount=total_amount)
+        from sqlalchemy.orm import joinedload as _joinedload
         rows = (PurchaseV2.query
+                .options(_joinedload(PurchaseV2.supplier), _joinedload(PurchaseV2.material))
                 .filter_by(is_void=False)
                 .order_by(PurchaseV2.created_at.asc(), PurchaseV2.id.asc())
                 .limit(400)
                 .all())
+        _delivered_map = purchase_v2_delivered_map([r.id for r in rows])
         return jsonify(ok=True, items=[{
             'id': r.id,
             'supplier_id': r.supplier_id,
@@ -332,7 +337,7 @@ def register(app):
             'quantity': float(r.quantity or 0.0),
             'total_amount': float(r.total_amount or 0.0),
             'payment_status': r.payment_status,
-            'delivered_qty': _purchase_v2_delivered_qty(r.id),
+            'delivered_qty': _delivered_map.get(int(r.id), 0.0),
             'created_at': (r.created_at.isoformat(sep=' ') if r.created_at else '')
         } for r in rows])
 
@@ -583,7 +588,11 @@ def register(app):
             )
             db.session.commit()
             return jsonify(ok=True, id=row.id)
+        from sqlalchemy.orm import joinedload as _joinedload
         rows = (Delivery.query
+                .options(_joinedload(Delivery.material),
+                         _joinedload(Delivery.project),
+                         _joinedload(Delivery.stage))
                 .filter_by(is_void=False)
                 .order_by(Delivery.created_at.asc(), Delivery.id.asc())
                 .limit(400)
@@ -681,7 +690,12 @@ def register(app):
             )
             db.session.commit()
             return jsonify(ok=True, id=row.id, cost=cost)
+        from sqlalchemy.orm import joinedload as _joinedload
         rows = (UsageLogV2.query
+                .options(_joinedload(UsageLogV2.material),
+                         _joinedload(UsageLogV2.project),
+                         _joinedload(UsageLogV2.stage),
+                         _joinedload(UsageLogV2.purchase))
                 .filter_by(is_void=False)
                 .order_by(UsageLogV2.created_at.asc(), UsageLogV2.id.asc())
                 .limit(400)
@@ -753,10 +767,11 @@ def register(app):
     @login_required
     def api_v2_material_stock_list():
         rows = MaterialV2.query.filter_by(is_void=False).order_by(MaterialV2.name.asc()).all()
+        _delivered_map, _used_map = material_v2_qty_maps([m.id for m in rows])
         items = []
         for m in rows:
-            delivered = _material_v2_delivered(m.id)
-            used = _material_v2_used(m.id)
+            delivered = _delivered_map.get(int(m.id), 0.0)
+            used = _used_map.get(int(m.id), 0.0)
             items.append({
                 'id': m.id,
                 'name': m.name,
@@ -806,10 +821,11 @@ def register(app):
     @_validated_purchase_input
     def api_v2_recalculate_stock():
         materials = MaterialV2.query.filter_by(is_void=False).all()
+        _delivered_map, _used_map = material_v2_qty_maps([m.id for m in materials])
         rows = []
         for m in materials:
-            delivered = _material_v2_delivered(m.id)
-            used = _material_v2_used(m.id)
+            delivered = _delivered_map.get(int(m.id), 0.0)
+            used = _used_map.get(int(m.id), 0.0)
             rows.append({'material_id': m.id, 'material': m.name, 'delivered': delivered, 'used': used, 'available': max(0.0, delivered - used)})
         log_action(current_user, 'update', f'{current_user.username.title()} recalculated stock ledger for {len(rows)} material(s).', 'stock', len(rows))
         db.session.commit()

@@ -107,7 +107,14 @@ def _cashflow_row_dict(txn, cls):
 
 def _cashflow_base_query(date_from=None, date_to=None, account_id=None,
                          category=None, project_id=None, party_name=None):
-    q = AccountTransaction.query.filter(AccountTransaction.is_void == False)
+    from sqlalchemy.orm import joinedload
+    q = (AccountTransaction.query
+         .options(joinedload(AccountTransaction.from_account),
+                  joinedload(AccountTransaction.to_account),
+                  joinedload(AccountTransaction.executed_by_account),
+                  joinedload(AccountTransaction.project),
+                  joinedload(AccountTransaction.stage))
+         .filter(AccountTransaction.is_void == False))
     if date_from:
         q = q.filter(AccountTransaction.date >= date_from)
     if date_to:

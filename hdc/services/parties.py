@@ -335,7 +335,6 @@ def sync_project_clients_as_parties(*, reactivate=False):
     """
     try:
         from hdc.models.projects import Project
-        from hdc.services.cashflow_register import ensure_party
     except Exception:
         return 0, 0, 0, 0
 
@@ -360,12 +359,14 @@ def sync_project_clients_as_parties(*, reactivate=False):
     reactivated = 0
     linked = 0
 
-    # Now ensure each distinct client name exists as a party
-    for key, nm in seen_keys.items():
-        existing = (CashFlowParty.query
-                    .filter(func.lower(func.trim(CashFlowParty.name)) == key)
-                    .first())
-        was_hidden = bool(existing and not existing.is_active)
+    # Now ensure each distinct client name exists as a party — batched
+    # (one name-map query for all clients instead of 2-3 queries per client;
+    # this sync runs on every Parties page load).
+    from hdc.services.cashflow_register import _ensure_parties_bulk
+    ordered = list(seen_keys.items())
+    specs = []
+    phones = []
+    for key, nm in ordered:
         # Find latest phone for this client
         latest_phone = None
         for pr in reversed(grouped.get(key, [])):
@@ -373,14 +374,18 @@ def sync_project_clients_as_parties(*, reactivate=False):
             if ph:
                 latest_phone = ph[:40]
                 break
+        phones.append(latest_phone)
+        specs.append({
+            'name': nm,
+            'party_type': 'client',
+            'phone': latest_phone,
+            'note': f"Client / Owner — {len(grouped.get(key, []))} project(s)",
+        })
+    results = _ensure_parties_bulk(specs, reactivate=reactivate)
+    for (key, _nm), latest_phone, (_party, is_new, was_hidden) in zip(ordered, phones, results):
+        if _party is None:
+            continue
         try:
-            _party, is_new = ensure_party(
-                nm,
-                party_type='client',
-                phone=latest_phone,
-                note=f"Client / Owner — {len(grouped.get(key, []))} project(s)",
-                reactivate=reactivate,
-            )
             # Enrich phone if missing
             if not is_new and latest_phone and not (_party.phone or '').strip():
                 _party.phone = latest_phone
@@ -666,7 +671,7 @@ def party_ledger(party, *, include_void=False):
     - Supplier / purchase history if party is supplier (optional)
     So you can answer "does this owner have any rent payment?" in one page.
     """
-    from hdc.services.accounts import _account_reference_links
+    from hdc.services.accounts import _account_reference_batches, _account_reference_links
 
     from hdc.models.projects import Project
     key = party_name_key(party.name)
@@ -702,6 +707,7 @@ def party_ledger(party, *, include_void=False):
     total_in = 0.0
     total_out = 0.0
     rows = []
+    _ref_labels, _ref_party_ids = _account_reference_batches(txns)
     for txn in txns:
         amount = float(txn.amount or 0.0)
         direction = _txn_direction(txn.type)
@@ -733,7 +739,7 @@ def party_ledger(party, *, include_void=False):
             'money_out': money_out,
             'running_balance': float(running),
             'is_void': is_void,
-            'references': _account_reference_links(txn),
+            'references': _account_reference_links(txn, labels=_ref_labels, party_ids=_ref_party_ids),
         })
 
     key = party_name_key(party.name)

@@ -19,7 +19,7 @@ from hdc.models.workforce import WorkerTrade
 from hdc.services.accounts import _accounts_post_subcontract_labour_payment_row, _accounts_post_subcontract_payment_row
 from hdc.services.lookups import _ensure_expense_category
 from hdc.services.receipts import _receipt_company_profile
-from hdc.services.subcontract import assign_subcontractors_from_form, selected_subcontractor_ids, _ensure_subcontract_baseline_events, _ensure_subcontract_labour_attendance_schema, _log_subcontract_event, _next_subcontractor_code, _subcontract_scope_stages, _subcontract_stage_snapshot, sub_labour_rollup, subcontract_scope_ids
+from hdc.services.subcontract import assign_subcontractors_from_form, selected_subcontractor_ids, _ensure_subcontract_baseline_events, _log_subcontract_event, _next_subcontractor_code, _subcontract_scope_stages, _subcontract_stage_snapshot, sub_labour_rollup, subcontract_scope_ids
 from hdc.services.timekeeping import _has_recent_duplicate
 from hdc.utils.dates import _pkt_now_naive, _pkt_today
 from hdc.utils.format import _activity_at_for, _amount_to_words, _flt, _parse_date
@@ -1396,7 +1396,9 @@ def register(app):
     @app.route('/hdc/subcontractor/<int:sid>/ledger')
     @login_required
     def hdc_subcontractor_ledger(sid):
-        _ensure_subcontract_labour_attendance_schema()
+        # NOTE: no per-request schema heal here — bootstrap heals the schema
+        # at startup; calling ensure_postgres_schema() on every page load
+        # cost ~300 catalog queries (measured).
         sub = Subcontractor.query.get_or_404(sid)
         event_type = (request.args.get('event_type') or '').strip().lower()
         stage_filter_id = request.args.get('stage_id', type=int)

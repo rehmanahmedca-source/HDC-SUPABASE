@@ -6,7 +6,7 @@ See MODULARIZATION_PLAN.md for the module map.
 from sqlalchemy import case, func
 
 from hdc.extensions import db
-from hdc.models.accounts import Expense, OwnerPayment
+from hdc.models.accounts import Expense, ExpenseCategory, OwnerPayment
 from hdc.models.materials import Purchase, UsageLogV2
 from hdc.models.projects import Project, Stage
 from hdc.models.subcontract import SubcontractPayment, Subcontractor
@@ -54,15 +54,20 @@ def _aggregate_stage_costs(stage_ids):
         .group_by(UsageLogV2.stage_id)
         .all()
     )
-    expense_map = dict(
+    _tip_case = case((func.lower(func.trim(ExpenseCategory.name)) == 'tip', Expense.amount), else_=0.0)
+    expense_rows = (
         db.session.query(
             Expense.stage_id,
-            func.coalesce(func.sum(Expense.amount), 0.0)
+            func.coalesce(func.sum(Expense.amount), 0.0),
+            func.coalesce(func.sum(_tip_case), 0.0)
         )
+        .outerjoin(ExpenseCategory, ExpenseCategory.id == Expense.category_id)
         .filter(Expense.stage_id.in_(stage_ids), Expense.is_void == False)
         .group_by(Expense.stage_id)
         .all()
     )
+    expense_map = {int(sid): float(a or 0.0) for sid, a, _tip in expense_rows if sid is not None}
+    expense_tip_map = {int(sid): float(tip or 0.0) for sid, _a, tip in expense_rows if sid is not None}
     stage_key = func.coalesce(SubcontractPayment.stage_id, Subcontractor.stage_id)
     subcontract_map = dict(
         db.session.query(
@@ -87,6 +92,7 @@ def _aggregate_stage_costs(stage_ids):
             'labour': labour,
             'material': material,
             'expense': expense,
+            'tip_expense': float(expense_tip_map.get(sid, 0.0) or 0.0),
             'subcontract': subcontract,
             'total': total
         }
@@ -108,6 +114,7 @@ def _apply_aggregated_stage_costs(stages):
         s._agg_stage_labour_cost = labour
         s._agg_stage_material_cost = material
         s._agg_stage_expense_cost = expense
+        s._agg_stage_tip_expense = float(m.get('tip_expense', 0.0) or 0.0)
         s._agg_stage_subcontract_cost = subcontract
         s._agg_stage_total_cost = total
         s._agg_stage_profit = float((s.contract_value or 0.0) - total)
@@ -165,15 +172,20 @@ def _aggregate_project_costs(project_ids):
         .group_by(UsageLogV2.project_id)
         .all()
     )
-    expense_map = dict(
+    _tip_case = case((func.lower(func.trim(ExpenseCategory.name)) == 'tip', Expense.amount), else_=0.0)
+    expense_rows = (
         db.session.query(
             Expense.project_id,
-            func.coalesce(func.sum(Expense.amount), 0.0)
+            func.coalesce(func.sum(Expense.amount), 0.0),
+            func.coalesce(func.sum(_tip_case), 0.0)
         )
+        .outerjoin(ExpenseCategory, ExpenseCategory.id == Expense.category_id)
         .filter(Expense.project_id.in_(project_ids), Expense.is_void == False)
         .group_by(Expense.project_id)
         .all()
     )
+    expense_map = {int(pid): float(a or 0.0) for pid, a, _tip in expense_rows if pid is not None}
+    expense_tip_map = {int(pid): float(tip or 0.0) for pid, _a, tip in expense_rows if pid is not None}
     subcontract_map = dict(
         db.session.query(
             Subcontractor.project_id,
@@ -213,6 +225,7 @@ def _aggregate_project_costs(project_ids):
             'labour': labour,
             'material': material,
             'expense': expense,
+            'tip_expense': float(expense_tip_map.get(pid, 0.0) or 0.0),
             'subcontract': subcontract,
             'received': received,
             'stage_contract': float(stage_contract_map.get(pid, 0.0) or 0.0)
@@ -237,6 +250,7 @@ def _apply_aggregated_project_costs(projects):
         p._agg_total_labour_cost = labour
         p._agg_total_material_cost = material
         p._agg_total_expense_cost = expense
+        p._agg_total_tip_expense = float(m.get('tip_expense', 0.0) or 0.0)
         p._agg_total_subcontract_cost = subcontract
         p._agg_total_cost = total
         p._agg_stage_contract_value = float(m.get('stage_contract', 0.0) or 0.0)

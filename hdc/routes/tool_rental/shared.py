@@ -22,7 +22,7 @@ from flask import (
 )
 from flask_login import current_user, login_required
 from sqlalchemy import func
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import joinedload, selectinload
 
 from hdc.extensions import _money_write_required, db
 from hdc.models.accounts import Account
@@ -49,7 +49,7 @@ from hdc.services.tool_rental import (
     post_tool_rental_payment_to_accounts, recalc_rental_totals,
     record_tool_purchase, record_tool_purchase_batch, record_tool_scrap,
     record_tool_rental_discount, rental_discount_rows, rental_transfer_chain,
-    rental_outcome_filter, rental_outcomes, search_rentals, tool_available_for_integrity, tool_kpis, tool_purchases,
+    rental_outcome_filter, rental_outcomes, search_rentals, tool_available_for_integrity, tool_availability_map, tool_kpis, tool_purchases,
     tool_scraps, tool_stock_aggregates, void_discounts_for_payment,
     void_tool_rental_discount, void_tool_rental_payment_in_accounts,
     # Serial management functions
@@ -940,14 +940,36 @@ def _new_rental_page_context(edit_rental=None):
     # Attach only pieces actually at this source, never fall back to a
     # different site on the same rental.  The ledger was already built
     # above; reuse it instead of synchronizing once per picker row.
+    # Prefetch every candidate serial for these lines in ONE query (was one
+    # ToolSerial query per source line inside serials_at_holding).
+    from sqlalchemy import or_ as _or
+    _line_pairs = set()
+    _items_by_id = {}
+    for _source in source_groups.values():
+        for _line in _source['lines_by_id'].values():
+            _it = db.session.get(ToolRentalItem, int(_line['item_id']))
+            if _it is not None:
+                _items_by_id[int(_line['item_id'])] = _it
+                _line_pairs.add((int(_it.tool_id), int(_it.rental_id)))
+    _candidate_serials = []
+    if _line_pairs:
+        _candidate_serials = (ToolSerial.query
+                              .filter(ToolSerial.tool_id.in_({p[0] for p in _line_pairs}),
+                                      ToolSerial.current_rental_id.in_({p[1] for p in _line_pairs}),
+                                      ToolSerial.is_in_store == False,  # noqa: E712
+                                      _or(ToolSerial.is_scrapped == False, ToolSerial.is_scrapped.is_(None)),  # noqa: E712
+                                      ToolSerial.status != 'scrapped')
+                              .all())
     for source in source_groups.values():
         for line in source['lines_by_id'].values():
-            item = db.session.get(ToolRentalItem, int(line['item_id']))
+            item = _items_by_id.get(int(line['item_id']))
+            if item is None:
+                continue
             for serial in serials_at_holding(
                     item, location_key=holding_key(
                         source['loc_type'], source['project_id'],
                         source['stage_id'], source['customer_name']),
-                    ledger=positions):
+                    ledger=positions, serial_rows=_candidate_serials):
                 line['serials'].append({
                     'id': int(serial.id), 'serial_number': serial.serial_number,
                     'condition': serial.condition or 'good',
@@ -1037,9 +1059,15 @@ def _new_rental_page_context(edit_rental=None):
     ]
     projects = Project.query.order_by(Project.name.asc()).all()
     stages = Stage.query.options(joinedload(Stage.project)).order_by(Stage.name.asc()).all()
-    all_tools = Tool.query.filter(Tool.is_void == False).order_by(Tool.name.asc()).all()
+    all_tools = (Tool.query
+                 .options(selectinload(Tool.serials), selectinload(Tool.category))
+                 .filter(Tool.is_void == False).order_by(Tool.name.asc()).all())
+    # Batched availability (was 2+ property queries per tool on this page).
+    _avail_map = tool_availability_map(all_tools)
     # For New Rental: only show tools that are currently IN STORE (available > 0)
-    tools = [t for t in all_tools if t.available_qty > 0.001 or len(t.issuable_serials) > 0]
+    tools = [t for t in all_tools
+             if _avail_map.get(int(t.id), {}).get('available', 0.0) > 0.001
+             or len(t.issuable_serials) > 0]
     categories = ToolCategory.query.order_by(ToolCategory.name.asc()).all()
 
     # Edit mode: the rental's own tools stay in the picker even when the
@@ -1056,10 +1084,12 @@ def _new_rental_page_context(edit_rental=None):
                                  - listed_ids)
         if rental_tool_ids:
             extra_tools = (Tool.query
+                           .options(selectinload(Tool.serials), selectinload(Tool.category))
                            .filter(Tool.id.in_(rental_tool_ids),
                                    Tool.is_void == False)
                            .order_by(Tool.name.asc()).all())
             tools = tools + extra_tools
+            _avail_map.update(tool_availability_map(extra_tools))
         for item in edit_rental.items:
             extra_pending_by_tool[int(item.tool_id)] = (
                 extra_pending_by_tool.get(int(item.tool_id), 0.0)
@@ -1099,6 +1129,9 @@ def _new_rental_page_context(edit_rental=None):
     for t in tools:
         cat_name = t.category.name if t.category else t.name
         in_store_list = t.issuable_serials
+        _av = _avail_map.get(int(t.id), {}).get('available')
+        if _av is None:
+            _av = float(t.available_qty or 0)
         in_store_tools_json.append({
             'id': t.id,
             'name': t.name,
@@ -1106,8 +1139,7 @@ def _new_rental_page_context(edit_rental=None):
             'category_id': t.category_id,
             'category_name': cat_name,
             'rate': float(t.rental_rate_per_day or 0.0),
-            'available_qty': float(t.available_qty)
-                             + extra_pending_by_tool.get(int(t.id), 0.0),
+            'available_qty': _av + extra_pending_by_tool.get(int(t.id), 0.0),
             'unit': t.unit or 'pcs',
             'serials': [
                 {
@@ -1125,6 +1157,7 @@ def _new_rental_page_context(edit_rental=None):
         'stages': stages,
         'stage_options': _tool_stage_combo_options(stages),
         'tools': tools,
+        'tool_availability': _avail_map,
         'categories': categories,
         'in_store_tools_json': in_store_tools_json,
         'known_customers': known_tool_customers(),

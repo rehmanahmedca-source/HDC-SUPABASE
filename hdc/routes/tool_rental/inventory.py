@@ -41,7 +41,7 @@ from hdc.services.tool_rental import (
     post_tool_rental_payment_to_accounts, recalc_rental_totals,
     record_tool_purchase, record_tool_purchase_batch, record_tool_scrap,
     record_tool_rental_discount, rental_discount_rows, rental_transfer_chain,
-    rental_outcome_filter, rental_outcomes, search_rentals, tool_available_for_integrity, tool_kpis, tool_purchases,
+    rental_outcome_filter, rental_outcomes, search_rentals, tool_available_for_integrity, tool_availability_map, tool_kpis, tool_purchases,
     tool_scraps, tool_stock_aggregates, void_discounts_for_payment,
     void_tool_rental_discount, void_tool_rental_payment_in_accounts,
     # Serial management functions
@@ -961,6 +961,7 @@ def register(app):
 
         return render_template('tool_rental/tool_inventory.html',
             tools=tools,
+            tool_availability=tool_availability_map(all_tool_models),
             filtered_totals=filtered_totals,
             all_tool_models=all_tool_models,
             all_tools_count=len(all_tools),

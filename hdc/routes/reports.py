@@ -318,7 +318,11 @@ def register(app):
         _apply_aggregated_project_costs(projects)
         stages = Stage.query.order_by(Stage.id.desc()).all()
         _apply_aggregated_stage_costs(stages)
-        subcontractors = Subcontractor.query.order_by(Subcontractor.id.desc()).all()
+        from sqlalchemy.orm import selectinload as _selectinload
+        subcontractors = (Subcontractor.query
+                          .options(_selectinload(Subcontractor.attendance_logs),
+                                   _selectinload(Subcontractor.payments))
+                          .order_by(Subcontractor.id.desc()).all())
         materials = Material.query.order_by(Material.name.asc(), Material.id.asc()).all()
 
         total_contract = float(sum(float(p.owner_contract_value or 0.0) for p in projects))

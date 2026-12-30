@@ -191,12 +191,13 @@ def effective_party_category(party, *, by_id=None, by_key=None):
             cat = category_by_id(party.category_id)
     if cat is not None:
         return cat
-    fallback = default_party_category_for_type(getattr(party, 'party_type', 'other'))
-    if fallback is None:
-        return None
     if by_key is not None:
-        return by_key.get(fallback.key)
-    return fallback
+        # Bulk callers must not pay a query per party: resolve the type's
+        # bucket key straight from the prefetched map.
+        from hdc.services.parties import party_category
+        key = (party_category(getattr(party, 'party_type', 'other')) or '').strip().lower()
+        return by_key.get(key) if key else None
+    return default_party_category_for_type(getattr(party, 'party_type', 'other'))
 
 
 def category_maps():

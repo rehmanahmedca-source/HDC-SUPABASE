@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from flask import flash, url_for
 from sqlalchemy import String, and_, case, cast, false, func, or_, text
+from sqlalchemy.orm import joinedload
 
 from hdc.core.flags import _runtime_flag_get, _runtime_flag_set
 from hdc.extensions import db
@@ -81,12 +82,24 @@ def _accounts_reconciliation_findings():
               .filter(AccountTransaction.source_id.isnot(None),
                       AccountTransaction.source_type.isnot(None))
               .all())
+    # Batch-prefetch every linked source row (one query per model family)
+    # instead of ``Model.query.get`` per transaction.
+    _src_ids = {}
+    for r in linked:
+        _b = _base_source_type(r.source_type)
+        if _b in SOURCE_MAP and r.source_id:
+            _src_ids.setdefault(_b, set()).add(int(r.source_id))
+    _src_by_base = {}
+    for _b, _ids in _src_ids.items():
+        _Model = SOURCE_MAP[_b][0]
+        _src_by_base[_b] = {int(m.id): m for m in
+                            _Model.query.filter(_Model.id.in_(sorted(_ids))).all()}
     for r in linked:
         base = _base_source_type(r.source_type)
         if base not in SOURCE_MAP:
             continue
         Model, label = SOURCE_MAP[base]
-        src = Model.query.get(int(r.source_id or 0)) if r.source_id else None
+        src = _src_by_base.get(base, {}).get(int(r.source_id or 0)) if r.source_id else None
         if not src:
             orphan_txns.append({
                 'id': int(r.id),
@@ -147,12 +160,19 @@ def _accounts_reconciliation_findings():
              )
              .having(func.count(AccountTransaction.id) > 1)
              .all())
+    _member_map = {}
+    _all_dup_ids = set()
+    for row in dup_q:
+        _all_dup_ids.update(int(x) for x in str(row.ids or '').split(',') if str(x).strip().isdigit())
+    if _all_dup_ids:
+        _member_map = {int(m.id): m for m in AccountTransaction.query
+                       .filter(AccountTransaction.id.in_(sorted(_all_dup_ids))).all()}
     for row in dup_q:
         # Skip rows that share a group_id (legitimate splits like step1/step2).
         ids = [int(x) for x in str(row.ids or '').split(',') if str(x).strip().isdigit()]
         if not ids:
             continue
-        member_rows = AccountTransaction.query.filter(AccountTransaction.id.in_(ids)).all()
+        member_rows = [_member_map[i] for i in ids if i in _member_map]
         gids = {(m.group_id or '') for m in member_rows if (m.group_id or '')}
         # If every duplicate sits in the same group_id, skip — that's a designed split.
         if len(gids) == 1 and all(((m.group_id or '') == next(iter(gids))) for m in member_rows):
@@ -175,10 +195,14 @@ def _accounts_reconciliation_findings():
              .group_by(AccountTransaction.group_id)
              .having(func.count(AccountTransaction.id) > 1)
              .all())
+    _gids = [g.group_id for g in grp_q if g.group_id]
+    _members_by_gid = {}
+    if _gids:
+        for _m in (AccountTransaction.query
+                   .filter(AccountTransaction.group_id.in_(_gids)).all()):
+            _members_by_gid.setdefault(_m.group_id, []).append(_m)
     for g in grp_q:
-        members = (AccountTransaction.query
-                   .filter(AccountTransaction.group_id == g.group_id)
-                   .all())
+        members = _members_by_gid.get(g.group_id) or []
         active = [m for m in members if not bool(getattr(m, 'is_void', False))]
         voided = [m for m in members if bool(getattr(m, 'is_void', False))]
         if active and voided:
@@ -201,15 +225,35 @@ def _accounts_reconciliation_findings():
                 })
 
     # ---- 4. Source rows without an account txn ----
+    # One batched fetch of every linked (source_id, source_type) pair for the
+    # families below; this was one existence query per source row (~1,300
+    # queries on a full ledger).  The original LIKE semantics are preserved
+    # exactly (``_`` in a prefix is a single-character wildcard), evaluated
+    # here with one compiled regex per prefix.
+    import re as _re
+    _STEP4_PREFIXES = ('labour_ledger_payment', 'labour_ledger_advance', 'labour_ledger_tip',
+                       'office_staff_ledger_payment', 'office_staff_ledger_advance',
+                       'office_staff_ledger_tip', 'owner_payment', 'office_expense')
+    _step4_filters = []
+    for _p in _STEP4_PREFIXES:
+        _step4_filters.append(func.lower(func.coalesce(AccountTransaction.source_type, '')) == _p)
+        _step4_filters.append(func.lower(func.coalesce(AccountTransaction.source_type, '')).like(f'{_p}:%'))
+    _types_by_sid = {}
+    for _sid, _st in (db.session.query(AccountTransaction.source_id, AccountTransaction.source_type)
+                      .filter(or_(*_step4_filters)).all()):
+        if _sid:
+            _types_by_sid.setdefault(int(_sid), set()).add((_st or '').lower())
+    _prefix_rx = {p: _re.compile('^' + _re.escape(p).replace('_', '.') + ':') for p in _STEP4_PREFIXES}
+
     def _has_txn_for(prefix, sid):
-        like_pat = f'{prefix}:%'
-        return db.session.query(AccountTransaction.id).filter(
-            AccountTransaction.source_id == int(sid),
-            or_(
-                func.lower(func.coalesce(AccountTransaction.source_type, '')) == prefix,
-                func.lower(func.coalesce(AccountTransaction.source_type, '')).like(like_pat),
-            )
-        ).first() is not None
+        rx = _prefix_rx.get(prefix)
+        for t in _types_by_sid.get(int(sid or 0), ()):
+            if t == prefix or (rx is not None and rx.match(t)):
+                return True
+        return False
+
+    _worker_names = {int(wid): nm for wid, nm in db.session.query(Worker.id, Worker.name).all()}
+    _staff_names = {int(_sid2): nm for _sid2, nm in db.session.query(OfficeStaff.id, OfficeStaff.name).all()}
 
     # Worker ledger payments / advances / tips — these always create a cash txn.
     for et, prefix, label in (
@@ -225,14 +269,14 @@ def _accounts_reconciliation_findings():
         for r in rows:
             if _has_txn_for(prefix, r.id):
                 continue
-            w = Worker.query.get(int(r.worker_id or 0))
+            _wname = _worker_names.get(int(r.worker_id or 0))
             orphan_sources.append({
                 'family': label,
                 'source_type': prefix,
                 'source_id': int(r.id),
                 'date': (r.date.isoformat() if r.date else ''),
                 'amount': float(r.amount or 0.0),
-                'party': (w.name if w else f'Worker #{r.worker_id}'),
+                'party': (_wname if _wname is not None else f'Worker #{r.worker_id}'),
             })
 
     # Office staff ledger.
@@ -249,14 +293,14 @@ def _accounts_reconciliation_findings():
         for r in rows:
             if _has_txn_for(prefix, r.id):
                 continue
-            s = OfficeStaff.query.get(int(r.staff_id or 0))
+            _sname = _staff_names.get(int(r.staff_id or 0))
             orphan_sources.append({
                 'family': label,
                 'source_type': prefix,
                 'source_id': int(r.id),
                 'date': (r.date.isoformat() if r.date else ''),
                 'amount': float(r.amount or 0.0),
-                'party': (s.name if s else f'Staff #{r.staff_id}'),
+                'party': (_sname if _sname is not None else f'Staff #{r.staff_id}'),
             })
 
     # Owner payments and standalone office expenses pair to one cash txn.
@@ -1050,7 +1094,14 @@ def _create_account_transaction(payload, commit=True):
 
 
 def _account_transaction_history(account_id=None, account_group=None, date_from=None, date_to=None, category=None, group_id=None, reference_id=None, limit=500, project_id=None, stage_id=None, tx_type=None, tx_direction=None, party_name=None, worker_id=None, return_query=False, include_void=False):
-    q = AccountTransaction.query
+    # Eager-load every relationship _account_txn_to_dict reads, so a 500-row
+    # history is one query instead of ~5 lazy loads per row.
+    q = (AccountTransaction.query
+         .options(joinedload(AccountTransaction.from_account),
+                  joinedload(AccountTransaction.to_account),
+                  joinedload(AccountTransaction.executed_by_account),
+                  joinedload(AccountTransaction.project),
+                  joinedload(AccountTransaction.stage)))
     if not include_void:
         q = q.filter(AccountTransaction.is_void == False)
     if account_id:
@@ -1968,7 +2019,41 @@ def _account_entity_label(entity_type, entity_id):
     return ''
 
 
-def _account_reference_links(txn_row):
+def _account_reference_batches(rows):
+    """Prefetched ``(labels, party_ids)`` maps for _account_reference_links.
+
+    One IN query per related-entity type present plus one party lookup,
+    instead of a ``.get()``/name query per ledger row.
+    """
+    labels = {}
+    by_type = {}
+    party_names = set()
+    for r in rows or []:
+        et = _normalize_related_entity_type(getattr(r, 'related_entity_type', ''))
+        eid = int(getattr(r, 'related_entity_id', 0) or 0)
+        if eid and et in ('worker', 'supplier', 'subcontractor', 'project', 'office_staff'):
+            by_type.setdefault(et, set()).add(eid)
+        pname = (getattr(r, 'party_name', '') or '').strip()
+        if pname:
+            party_names.add(pname.lower())
+    _MODELS = {'worker': Worker, 'supplier': Supplier, 'subcontractor': Subcontractor,
+               'project': Project, 'office_staff': OfficeStaff}
+    for et, ids in by_type.items():
+        Model = _MODELS[et]
+        for eid, nm in (db.session.query(Model.id, Model.name)
+                        .filter(Model.id.in_(sorted(ids))).all()):
+            labels[(et, int(eid))] = nm or ''
+    party_ids = {}
+    if party_names:
+        for pid, nm, _active in (db.session.query(CashFlowParty.id, CashFlowParty.name, CashFlowParty.is_active)
+                                 .order_by(CashFlowParty.is_active.desc(), CashFlowParty.id.asc()).all()):
+            k = (nm or '').strip().lower()
+            if k in party_names and k not in party_ids:
+                party_ids[k] = int(pid)
+    return labels, party_ids
+
+
+def _account_reference_links(txn_row, *, labels=None, party_ids=None):
     parts = []
     seen = set()
     def _push(label, url=''):
@@ -1983,29 +2068,39 @@ def _account_reference_links(txn_row):
         _push(f'Stage: {txn_row.stage.name}', url_for('hdc_project_detail', pid=txn_row.project_id) if txn_row.project_id else '')
     et = _normalize_related_entity_type(txn_row.related_entity_type)
     eid = int(txn_row.related_entity_id or 0)
+    def _label(kind, fallback):
+        if labels is not None:
+            return labels.get((et, eid)) or fallback
+        return _account_entity_label(et, eid) or fallback
+
     if et == 'worker' and eid:
-        nm = _account_entity_label(et, eid) or f'Worker #{eid}'
+        nm = _label(et, f'Worker #{eid}')
         _push(f'Worker: {nm}', url_for('hdc_worker_ledger', wid=eid))
     elif et == 'supplier' and eid:
-        nm = _account_entity_label(et, eid) or f'Supplier #{eid}'
+        nm = _label(et, f'Supplier #{eid}')
         _push(f'Supplier: {nm}', url_for('hdc_purchase_v2_supplier_detail', supplier_id=eid))
     elif et == 'subcontractor' and eid:
-        nm = _account_entity_label(et, eid) or f'Subcontractor #{eid}'
+        nm = _label(et, f'Subcontractor #{eid}')
         _push(f'Subcontractor: {nm}', url_for('hdc_subcontractor_ledger', sid=eid))
     elif et == 'project' and eid:
-        nm = _account_entity_label(et, eid) or f'Project #{eid}'
+        nm = _label(et, f'Project #{eid}')
         _push(f'Project: {nm}', url_for('hdc_project_detail', pid=eid))
     elif et == 'office_staff' and eid:
-        nm = _account_entity_label(et, eid) or f'Office Staff #{eid}'
+        nm = _label(et, f'Office Staff #{eid}')
         _push(f'Office Staff: {nm}', url_for('hdc_office_staff_ledger', sid=eid))
     elif (txn_row.party_name or '').strip():
         nm = (txn_row.party_name or '').strip()
-        party = (CashFlowParty.query
-                 .filter(func.lower(func.trim(CashFlowParty.name)) == nm.lower())
-                 .order_by(CashFlowParty.is_active.desc(), CashFlowParty.id.asc())
-                 .first())
-        party_url = (url_for('hdc_party_ledger', party_id=party.id) if party
-                     else url_for('hdc_parties', q=nm))
+        if party_ids is not None:
+            _pid = party_ids.get(nm.lower())
+            party_url = (url_for('hdc_party_ledger', party_id=_pid) if _pid
+                         else url_for('hdc_parties', q=nm))
+        else:
+            party = (CashFlowParty.query
+                     .filter(func.lower(func.trim(CashFlowParty.name)) == nm.lower())
+                     .order_by(CashFlowParty.is_active.desc(), CashFlowParty.id.asc())
+                     .first())
+            party_url = (url_for('hdc_party_ledger', party_id=party.id) if party
+                         else url_for('hdc_parties', q=nm))
         _push(f'Party: {nm}', party_url)
     if (txn_row.reference_id or '').strip():
         _push(f'Ref: {txn_row.reference_id}', '')
@@ -2019,8 +2114,14 @@ def _account_ledger_rows(account_id):
     if not account:
         return []
     rows = (AccountTransaction.query
+            .options(joinedload(AccountTransaction.from_account),
+                     joinedload(AccountTransaction.to_account),
+                     joinedload(AccountTransaction.executed_by_account),
+                     joinedload(AccountTransaction.project),
+                     joinedload(AccountTransaction.stage))
             .filter(or_(AccountTransaction.from_account_id == aid, AccountTransaction.to_account_id == aid))
             .all())
+    _ref_labels, _ref_party_ids = _account_reference_batches(rows)
     rows = sorted(
         rows,
         key=lambda r: (
@@ -2054,7 +2155,7 @@ def _account_ledger_rows(account_id):
             'debit': float(debit or 0.0),
             'credit': float(credit or 0.0),
             'running_balance': float(running),
-            'references': _account_reference_links(r),
+            'references': _account_reference_links(r, labels=_ref_labels, party_ids=_ref_party_ids),
             'is_void': bool(r.is_void)
         })
     return out
