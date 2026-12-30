@@ -249,6 +249,63 @@ class NewTransactionTestCase(unittest.TestCase):
         for category in ('Material & Purchase', 'Owner / Client Receipt'):
             self.assertHtmlContains(html, category, 'category option')
 
+    def test_general_expense_category_seeded_with_cost_hint(self):
+        """Phase-2 betterment: a shipped General Expense category whose rule
+        flags the Project+Stage guidance hint (never a validation block)."""
+        from hdc.models.cashflow import CashFlowCategory
+        from hdc.services.cashflow_register import category_field_rules
+        row = CashFlowCategory.query.filter_by(name='General Expense').first()
+        self.assertIsNotNone(row, 'General Expense category must be seeded')
+        self.assertTrue(category_field_rules(row)['cost_hint'])
+        misc = CashFlowCategory.query.filter_by(name='Miscellaneous').first()
+        self.assertTrue(category_field_rules(misc)['cost_hint'])
+        office = CashFlowCategory.query.filter_by(name='Office Expense').first()
+        self.assertFalse(category_field_rules(office)['cost_hint'])
+        html = self.client.get(NEW_TXN_URL).get_data(as_text=True)
+        self.assertHtmlContains(html, 'General Expense', 'general expense option')
+        self.assertHtmlContains(html, 'data-cost-hint="true"', 'cost hint flag')
+        self.assertHtmlContains(html, 'id="txnCostHint"', 'cost hint element')
+
+    def test_general_expense_seeded_into_existing_database_only_once(self):
+        """On a database that already has categories, the seed adds the new
+        category exactly once (and never duplicates it on later boots)."""
+        from hdc.models.cashflow import CashFlowCategory
+        from hdc.services.cashflow_register import ensure_cashflow_seed_data
+        row = CashFlowCategory.query.filter_by(name='General Expense').first()
+        self.assertIsNotNone(row)
+        row.name = 'General Expense Probe Renamed'
+        db.session.commit()
+        created = None
+        try:
+            ensure_cashflow_seed_data()
+            db.session.commit()
+            rows = CashFlowCategory.query.filter_by(name='General Expense').all()
+            self.assertEqual(len(rows), 1)
+            created = rows[0]
+            ensure_cashflow_seed_data()
+            db.session.commit()
+            self.assertEqual(
+                CashFlowCategory.query.filter_by(name='General Expense').count(), 1)
+        finally:
+            if created is not None:
+                db.session.delete(created)
+            row.name = 'General Expense'
+            db.session.commit()
+
+    def test_general_expense_posts_without_project_or_stage(self):
+        """The hint is guidance only: a General Expense entry with neither
+        Project nor Stage still saves exactly as it did before."""
+        from hdc.models.cashflow import CashFlowCategory, CashFlowEntry
+        cat = CashFlowCategory.query.filter_by(name='General Expense').first()
+        self.assertIsNotNone(cat)
+        before = CashFlowEntry.query.count()
+        self._submit({
+            'direction': 'out', 'date': '2026-09-21', 'amount': '4321',
+            'account_id': self.cash.id, 'category_id': cat.id,
+            'reference': 'GENEXP-PROBE-1',
+        }, follow=True)
+        self.assertEqual(CashFlowEntry.query.count(), before + 1)
+
     def test_subcategory_options_carry_their_parent_category(self):
         """The dependency the JS filters on comes from the DB relationship."""
         cats = self._categories()

@@ -179,6 +179,7 @@
                         data-project-effect="{{ rules.get('project_effect', '') }}"
                         data-multiple-subcategories="{{ 'true' if rules.get('multiple_subcategories') else 'false' }}"
                         data-worker-wage="{{ 'true' if rules.get('worker_wage') else 'false' }}"
+                        data-cost-hint="{{ 'true' if rules.get('cost_hint') else 'false' }}"
                         {% if sel.get('category_id') == c.id %}selected{% endif %}>{{ c.name }}</option>
                 {% endfor %}
             </select>
@@ -199,6 +200,7 @@
                         {% endfor %}
                     </select>
                     <div class="hdc-field-hint" id="txnProjectHint" hidden></div>
+                    <div class="hdc-field-hint" id="txnCostHint" hidden>Tip: choose Project + Stage so this expense appears stage-wise in Project Costs. (Optional — the entry still saves without them.)</div>
                     <div class="hdc-field-error" data-error-for="project_id" hidden></div>
                 </div>
 

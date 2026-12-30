@@ -434,6 +434,7 @@ option(categorySelect, '10', 'Material & Purchase', { 'data-direction': 'out', '
 option(categorySelect, '11', 'Labour & Wages', { 'data-direction': 'out', 'data-party-mode': 'optional', 'data-project-mode': 'optional', 'data-multiple-subcategories': 'false' });
 option(categorySelect, '20', 'Owner / Client Receipt', { 'data-direction': 'in', 'data-party-mode': 'optional', 'data-project-mode': 'required', 'data-project-effect': 'receipt', 'data-party-types': 'client' });
 option(categorySelect, '12', 'Subcontractor Payment', { 'data-direction': 'out', 'data-party-mode': 'required', 'data-project-mode': 'required', 'data-party-types': 'subcontractor' });
+option(categorySelect, '13', 'General Expense', { 'data-direction': 'out', 'data-party-mode': 'optional', 'data-project-mode': 'optional', 'data-cost-hint': 'true' });
 categoryBlock.appendChild(categorySelect);
 const subcategorySelect = node('select', 'txnSubcategory', { name: 'subcategory_id' });
 option(subcategorySelect, '', 'Choose…');
@@ -534,6 +535,8 @@ const projectError = node('div', 'txnProjectError');
 projectError.classList.add('hdc-field-error');
 projectError.setAttribute('data-error-for', 'project_id');
 whoBlock.appendChild(projectError);
+const costHint = node('div', 'txnCostHint', { hidden: true });
+whoBlock.appendChild(costHint);
 const stageField = node('div', 'txnStageField', { hidden: true });
 const stageSelect = node('select', 'txnStage', { name: 'stage_id' });
 option(stageSelect, '', 'No specific stage');
@@ -1054,6 +1057,30 @@ check('picker lists show balances and payables, and selections keep them visible
   assert.doesNotMatch(partyHintEl().textContent, /Pending: Rs 90,000/);
   assert.equal(popt('Other Stage Sub').getAttribute('data-hdc-amount'), 'Pending: Rs 40,000',
     'the newly chosen stage\'s pending is the amount shown');
+});
+
+check('expense categories hint to pick Project + Stage for Project Costs', () => {
+  direction.value = 'out';
+  change(direction);
+  stageSelect.value = '';
+  change(stageSelect);
+  projectSelect.value = '';
+  change(projectSelect);
+  categorySelect.value = '13';
+  change(categorySelect);
+  assert.equal(costHint.hidden, false, 'hint shows for a cost-hint category with no project/stage');
+  projectSelect.value = '5';
+  change(projectSelect);
+  assert.equal(costHint.hidden, false, 'hint stays while only the project is picked');
+  stageSelect.value = '50';
+  change(stageSelect);
+  assert.equal(costHint.hidden, true, 'hint hides once project and stage are both picked');
+  stageSelect.value = '';
+  change(stageSelect);
+  assert.equal(costHint.hidden, false, 'hint returns when the stage is cleared');
+  categorySelect.value = '11';
+  change(categorySelect);
+  assert.equal(costHint.hidden, true, 'hint hides for a category without the flag');
 });
 
 function partyHintEl() {

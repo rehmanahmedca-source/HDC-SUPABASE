@@ -39,7 +39,7 @@ from sqlalchemy.orm import joinedload, selectinload
 
 from hdc.extensions import db
 from hdc.models.accounts import Expense
-from hdc.models.materials import Material, MaterialV2, Purchase, UsageLogV2
+from hdc.models.materials import Material, MaterialV2, Purchase, PurchaseV2, UsageLogV2
 from hdc.models.projects import Project, Stage
 from hdc.models.subcontract import SubcontractPayment, Subcontractor
 from hdc.models.workforce import Attendance, TimeEntry
@@ -488,6 +488,41 @@ def project_stages(project_id, *, stage_id=None, head=None, date_from=None, date
 # ---------------------------------------------------------------------------
 # summary
 # ---------------------------------------------------------------------------
+def project_material_stock_value(project_id):
+    """Rs value of V2 material delivered to this project but not yet used.
+
+    Display only: site stock is not a cost until usage recognises it, which
+    is why Project Costs shows it as its own line instead of inside the
+    material head. Valued at each material's weighted purchase cost
+    (total purchase amount / total purchased quantity, batched).
+    """
+    from hdc.services.purchase import material_v2_qty_maps
+
+    delivered, used = material_v2_qty_maps(project_id=int(project_id))
+    if not delivered:
+        return 0.0
+    purchase_rows = (
+        db.session.query(
+            PurchaseV2.material_id,
+            func.coalesce(func.sum(PurchaseV2.quantity), 0.0),
+            func.coalesce(func.sum(PurchaseV2.total_amount), 0.0),
+        )
+        .filter(PurchaseV2.is_void == False)  # noqa: E712
+        .group_by(PurchaseV2.material_id)
+        .all()
+    )
+    total = 0.0
+    for material_id, qty, amount in purchase_rows:
+        qty = float(qty or 0.0)
+        if qty <= 0:
+            continue
+        available = (float(delivered.get(int(material_id), 0.0) or 0.0)
+                     - float(used.get(int(material_id), 0.0) or 0.0))
+        if available > 0:
+            total += available * (float(amount or 0.0) / qty)
+    return round(total, 2)
+
+
 def project_cost_summary(project, *, date_from=None, date_to=None):
     """The four KPIs above the table, plus the honesty notes."""
     items = project_items(project.id, date_from=date_from, date_to=date_to)
@@ -516,4 +551,9 @@ def project_cost_summary(project, *, date_from=None, date_to=None):
         'entry_count': items['entry_count'],
         'stage_count': stages['stage_count'],
         'material_scope_note': MATERIAL_SCOPE_NOTE,
+        # Display-only honesty figures: delivered-but-unused site stock, and
+        # expense booked to this project with no stage (unassigned bucket).
+        'materials_not_yet_used_value': project_material_stock_value(project.id),
+        'expense_without_stage': float(
+            (stages.get('unassigned_totals') or {}).get('expense', 0.0) or 0.0),
     }
