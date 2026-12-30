@@ -1,6 +1,7 @@
 """Tests for multi-item (batch) entry on Purchase V2 Delivery and Usage registers."""
 
 import unittest
+from datetime import date
 
 from hdc.extensions import db
 from hdc.models import (
@@ -309,6 +310,146 @@ class PurchaseBatchEntryTest(IsolatedAppTest):
                       resp.get_data(as_text=True))
         with self.app.app_context():
             self.assertEqual(db.session.get(UsageLogV2, usage_id).quantity, 3.0)
+
+
+    # ── Edit delivery: the full create form, prefilled ─────────────────────
+
+    def _plant_delivery_row(self, quantity, project_id=None, stage_id='__default__', **kw):
+        with self.app.app_context():
+            row = Delivery(
+                purchase_id=self.po_id, material_id=self.mat_id,
+                project_id=project_id or self.proj_id,
+                stage_id=self.stage_id if stage_id == '__default__' else stage_id,
+                quantity=float(quantity), is_void=False, **kw)
+            db.session.add(row)
+            db.session.commit()
+            return row.id
+
+    def _second_scope(self):
+        with self.app.app_context():
+            proj = Project(name='Edit Site B', project_code='EDIT-B01')
+            db.session.add(proj)
+            db.session.flush()
+            stage = Stage(project_id=proj.id, name='Edit Stage B')
+            db.session.add(stage)
+            db.session.commit()
+            return proj.id, stage.id
+
+    def _post_delivery_edit(self, delivery_id, **data):
+        data.setdefault('_csrf_token', self.token)
+        return self.client.post(
+            f'/hdc/purchase-v2/delivered/{delivery_id}/edit',
+            data=data, follow_redirects=True)
+
+    def test_edit_opens_create_form_prefilled_not_mini_modal(self):
+        did = self._plant_delivery_row(
+            4, date=date(2026, 1, 10), delivery_person='Ali', notes='first slip')
+        resp = self.client.get(f'/hdc/purchase-v2/delivered?edit_delivery_id={did}')
+        self.assertEqual(resp.status_code, 200)
+        html = resp.get_data(as_text=True)
+        # Same Record Delivery form, now in edit mode and prefilled.
+        self.assertIn(f'Edit Delivery #{did}', html)
+        self.assertIn(f'action="/hdc/purchase-v2/delivered/{did}/edit"', html)
+        self.assertIn('value="4.0"', html)
+        self.assertIn('value="2026-01-10"', html)
+        self.assertIn('value="Ali"', html)
+        self.assertIn('value="first slip"', html)
+        self.assertIn(f'<option value="{self.proj_id}" selected>', html)
+        self.assertIn(f'data-project="{self.proj_id}" selected>', html)
+        self.assertIn(f'<option value="{self.po_id}" selected>', html)
+        self.assertIn(f'<option value="{self.mat_id}" selected>', html)
+        self.assertIn('Update Delivery', html)
+        # The old mini edit popup is gone.
+        self.assertNotIn('id="delEditModal"', html)
+        self.assertNotIn('openDelEditModal', html)
+
+    def test_full_form_edit_updates_quantity_and_scope(self):
+        did = self._plant_delivery_row(4, date=date(2026, 1, 10))
+        proj_b, stage_b = self._second_scope()
+        resp = self._post_delivery_edit(
+            did,
+            **{
+                'item_purchase_id[]': [str(self.po_id)],
+                'item_quantity[]': ['6'],
+                'project_id': str(proj_b),
+                'stage_id': str(stage_b),
+                'date': '2026-01-12',
+                'delivery_person': 'Bilal',
+                'notes': 'moved slip',
+            },
+        )
+        self.assertIn(f'Delivery #{did} updated.', resp.get_data(as_text=True))
+        with self.app.app_context():
+            row = db.session.get(Delivery, did)
+            self.assertEqual(row.quantity, 6.0)
+            self.assertEqual(row.project_id, proj_b)
+            self.assertEqual(row.stage_id, stage_b)
+            self.assertEqual(row.date, date(2026, 1, 12))
+            self.assertEqual(row.delivery_person, 'Bilal')
+            self.assertEqual(row.notes, 'moved slip')
+
+    def test_full_form_edit_refusals_keep_row_unchanged(self):
+        did = self._plant_delivery_row(8)
+        with self.app.app_context():
+            db.session.add(UsageLogV2(
+                purchase_id=self.po_id, material_id=self.mat_id,
+                project_id=self.proj_id, stage_id=self.stage_id,
+                quantity=6.0, cost=3000.0, is_void=False))
+            db.session.commit()
+        proj_b, stage_b = self._second_scope()
+
+        # Quantity beyond the PO's remaining stock is refused.
+        resp = self._post_delivery_edit(
+            did,
+            **{
+                'item_purchase_id[]': [str(self.po_id)],
+                'item_quantity[]': ['11'],
+                'project_id': str(self.proj_id),
+                'stage_id': str(self.stage_id),
+                'date': '2026-01-12',
+            },
+        )
+        self.assertIn('Quantity exceeds remaining purchase qty (10.00).',
+                      resp.get_data(as_text=True))
+
+        # Moving the delivery out of a scope whose stock is already used
+        # (6 of 8 used here) is refused by the delivery reduction guard.
+        resp = self._post_delivery_edit(
+            did,
+            **{
+                'item_purchase_id[]': [str(self.po_id)],
+                'item_quantity[]': ['8'],
+                'project_id': str(proj_b),
+                'stage_id': str(stage_b),
+                'date': '2026-01-12',
+            },
+        )
+        self.assertIn('stock has already been used', resp.get_data(as_text=True))
+        with self.app.app_context():
+            row = db.session.get(Delivery, did)
+            self.assertEqual(row.quantity, 8.0)
+            self.assertEqual(row.project_id, self.proj_id)
+            self.assertEqual(row.stage_id, self.stage_id)
+
+    def test_transfer_delivery_cannot_open_edit_form(self):
+        did = self._plant_delivery_row(
+            3, delivery_person='Stock Transfer',
+            notes='Transfer in TRF-PROBE: P1 -> P2')
+        resp = self.client.get(f'/hdc/purchase-v2/delivered?edit_delivery_id={did}')
+        self.assertIn('cannot be edited here', resp.get_data(as_text=True))
+        resp = self._post_delivery_edit(
+            did,
+            **{
+                'item_purchase_id[]': [str(self.po_id)],
+                'item_quantity[]': ['2'],
+                'project_id': str(self.proj_id),
+                'stage_id': str(self.stage_id),
+                'date': '2026-01-12',
+            },
+        )
+        self.assertIn('cannot be edited here', resp.get_data(as_text=True))
+        with self.app.app_context():
+            self.assertEqual(db.session.get(Delivery, did).quantity, 3.0)
 
 
 if __name__ == '__main__':

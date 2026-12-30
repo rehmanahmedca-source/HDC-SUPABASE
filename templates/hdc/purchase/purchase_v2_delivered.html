@@ -36,14 +36,18 @@
         <div class="modal-content">
             <div class="modal-header">
                 <h5 class="modal-title" id="recordDeliveryModalLabel">
+                    {% if prefill_edit_row %}
+                    <i class="fas fa-edit me-2"></i>Edit Delivery #{{ prefill_edit_row.id }}
+                    {% else %}
                     <i class="fas fa-truck-fast me-2"></i>Record Delivery
+                    {% endif %}
                 </h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body">
         {# data-hdc-dialog: the save is validated and then confirmed by
            core/dialog.js (see the rules at the bottom of this block). #}
-        <form method="POST" id="deliveryForm" data-hdc-dialog>
+        <form method="POST" id="deliveryForm" data-hdc-dialog{% if prefill_edit_row %} action="{{ url_for('hdc_purchase_v2_delivery_edit', delivery_id=prefill_edit_row.id) }}"{% endif %}>
             <!-- Shared Delivery Details -->
             <div class="row g-3 mb-3 pb-3 border-bottom">
                 <div class="col-md-4">
@@ -52,7 +56,7 @@
                             onchange="filterStages(this)">
                         <option value="">Select project</option>
                         {% for p in projects %}
-                        <option value="{{ p.id }}">{{ p.name }}{% if p.client %} &mdash; {{ p.client }}{% endif %}</option>
+                        <option value="{{ p.id }}"{% if prefill_edit_row and prefill_edit_row.project_id == p.id %} selected{% endif %}>{{ p.name }}{% if p.client %} &mdash; {{ p.client }}{% endif %}</option>
                         {% endfor %}
                     </select>
                 </div>
@@ -61,7 +65,7 @@
                     <select name="stage_id" class="form-select delivery-stage-select" id="deliveryStageSelect">
                         <option value="">No specific stage</option>
                         {% for s in stages %}
-                        <option value="{{ s.id }}" data-project="{{ s.project_id }}">
+                        <option value="{{ s.id }}" data-project="{{ s.project_id }}"{% if prefill_edit_row and prefill_edit_row.stage_id == s.id %} selected{% endif %}>
                             {{ s.project.name if s.project else '' }} &rarr; {{ s.name }}
                         </option>
                         {% endfor %}
@@ -69,17 +73,17 @@
                 </div>
                 <div class="col-md-2">
                     <label class="form-label fw-semibold">Date</label>
-                    <input type="date" name="date" class="form-control delivery-date-input" value="{{ today }}">
+                    <input type="date" name="date" class="form-control delivery-date-input" value="{{ prefill_edit_row.date.isoformat() if prefill_edit_row and prefill_edit_row.date else today }}">
                 </div>
                 <div class="col-md-3">
                     <label class="form-label fw-semibold">Delivery Person</label>
-                    <input name="delivery_person" class="form-control delivery-person-input" placeholder="Driver / transporter">
+                    <input name="delivery_person" class="form-control delivery-person-input" placeholder="Driver / transporter" value="{{ prefill_edit_row.delivery_person if prefill_edit_row and prefill_edit_row.delivery_person else '' }}">
                 </div>
             </div>
 
             <div class="d-flex justify-content-between align-items-center mb-2">
                 <span class="fw-semibold small text-muted text-uppercase">Material Items</span>
-                <button type="button" class="btn btn-sm btn-outline-success" id="addDeliveryItem">
+                <button type="button" class="btn btn-sm btn-outline-success" id="addDeliveryItem"{% if prefill_edit_row %} style="display:none"{% endif %}>
                     <i class="fas fa-plus me-1"></i>Add item
                 </button>
             </div>
@@ -92,7 +96,7 @@
                     <select id="deliveryMaterialFilter" class="form-select delivery-material-filter" onchange="filterPOsByMaterial(this)">
                         <option value="">— Select a material —</option>
                         {% for m in all_materials %}
-                        <option value="{{ m.id }}"
+                        <option value="{{ m.id }}"{% if prefill_edit_row and prefill_edit_row.material_id == m.id %} selected{% endif %}
                             {% if m.id not in material_ids_with_stock %}disabled class="text-muted"{% endif %}>
                             {{ m.name }} ({{ m.unit or '' }})
                             {% if m.id not in material_ids_with_stock %} – no stock{% endif %}
@@ -111,7 +115,7 @@
                             onchange="refreshRemaining(this)">
                         <option value="">— Choose material first —</option>
                         {% for p in purchase_rows %}
-                        <option value="{{ p.id }}"
+                        <option value="{{ p.id }}"{% if prefill_edit_row and prefill_edit_row.purchase_id == p.id %} selected{% endif %}
                                 data-material-id="{{ p.material_id }}"
                                 data-remaining="{{ p.remaining_qty }}"
                                 data-unit="{{ p.unit }}"
@@ -128,7 +132,7 @@
                     <div class="input-group">
                         <input type="number" min="0.01" step="0.01" name="item_quantity[]"
                                id="deliveryQtyInput" class="form-control delivery-qty-input" required data-hdc-dialog-skip="true"
-                               placeholder="0.00" oninput="validateQty(this)">
+                               placeholder="0.00" oninput="validateQty(this)" value="{{ prefill_edit_row.quantity if prefill_edit_row and prefill_edit_row.quantity is not none else '' }}">
                         <span class="input-group-text delivery-unit-label" id="deliveryUnitLabel">—</span>
                     </div>
                     <div class="form-text text-danger d-none delivery-qty-error" id="deliveryQtyError">Exceeds remaining stock.</div>
@@ -146,11 +150,15 @@
             <div class="row g-3 align-items-end pt-2 border-top">
                 <div class="col-md-9">
                     <label class="form-label fw-semibold">Notes</label>
-                    <input name="notes" class="form-control delivery-notes-input" placeholder="Optional notes">
+                    <input name="notes" class="form-control delivery-notes-input" placeholder="Optional notes" value="{{ prefill_edit_row.notes if prefill_edit_row and prefill_edit_row.notes else '' }}">
                 </div>
                 <div class="col-md-3">
                     <button class="btn btn-mint w-100" type="submit" id="deliverySubmitBtn">
+                        {% if prefill_edit_row %}
+                        <i class="fas fa-save me-1"></i>Update Delivery
+                        {% else %}
                         <i class="fas fa-truck me-1"></i>Record Delivery
+                        {% endif %}
                     </button>
                 </div>
             </div>
@@ -392,15 +400,10 @@
                     <td class="small text-muted">{{ r.delivery_person or '-' }}</td>
                     <td class="small text-muted">{{ r.notes or '' }}</td>
                     <td>
-                        {% if (r.quantity or 0) > 0 %}
-                        <button class="btn btn-sm btn-outline-primary me-1" title="Edit"
-                            onclick="openDelEditModal({{ r.id }},
-                                '{{ r.date.strftime('%Y-%m-%d') if r.date else (r.created_at.strftime('%Y-%m-%d') if r.created_at else '') }}',
-                                '{{ r.quantity }}',
-                                '{{ (r.delivery_person or '')|replace("'","") }}',
-                                '{{ (r.notes or '')|replace("'","") }}')" aria-label="Edit">
+                        {% if (r.quantity or 0) > 0 and (r.delivery_person or '') != 'Stock Transfer' and not (r.notes or '').startswith('Transfer ') %}
+                        <a href="{{ url_for('hdc_purchase_v2_delivered', edit_delivery_id=r.id) }}" class="btn btn-sm btn-outline-primary me-1" title="Edit delivery (full form)" aria-label="Edit">
                             <i class="fas fa-edit"></i>
-                        </button>
+                        </a>
                         {% endif %}
                         <button class="btn btn-sm btn-outline-danger" title="Void"
                             onclick="openDelVoidModal({{ r.id }})" aria-label="Void">
@@ -576,42 +579,6 @@
                 <button type="button" class="btn btn-sm btn-outline-secondary" id="pendingResetFilters">Reset filters</button>
                 <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button>
             </div>
-        </div>
-    </div>
-</div>
-
-<!-- Edit Delivery Modal -->
-<div class="modal fade" id="delEditModal" tabindex="-1">
-    <div class="modal-dialog">
-        <div class="modal-content">
-            <div class="modal-header hdc-card-header">
-                <h5 class="modal-title"><i class="fas fa-edit me-2"></i>Edit Delivery</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-            </div>
-            <form method="POST" id="delEditForm" data-hdc-dialog>
-                <div class="modal-body">
-                    <div class="mb-3">
-                        <label class="form-label fw-semibold">Date</label>
-                        <input type="date" name="date" id="delEditDate" class="form-control">
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label fw-semibold">Quantity <span class="text-danger">*</span></label>
-                        <input type="number" step="0.01" min="0.01" name="quantity" id="delEditQty" class="form-control" required>
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label fw-semibold">Delivery Person</label>
-                        <input type="text" name="delivery_person" id="delEditPerson" class="form-control">
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label fw-semibold">Notes</label>
-                        <input type="text" name="notes" id="delEditNotes" class="form-control">
-                    </div>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-                    <button type="submit" class="btn btn-mint"><i class="fas fa-save me-1"></i>Update</button>
-                </div>
-            </form>
         </div>
     </div>
 </div>
@@ -1061,16 +1028,7 @@
     }
 })();
 
-// ── edit / void modal helpers ──────────────────────────────────────────────
-function openDelEditModal(id, date, qty, person, notes) {
-    var form = document.getElementById('delEditForm');
-    form.action = '/hdc/purchase-v2/delivered/' + id + '/edit';
-    document.getElementById('delEditDate').value   = date;
-    document.getElementById('delEditQty').value    = qty;
-    document.getElementById('delEditPerson').value = person;
-    document.getElementById('delEditNotes').value  = notes;
-    new bootstrap.Modal(document.getElementById('delEditModal')).show();
-}
+// ── void modal helper ───────────────────────────────────────────────────
 function openDelVoidModal(id) {
     var form = document.getElementById('delVoidForm');
     form.action = '/hdc/purchase-v2/delivered/' + id + '/void';
@@ -1116,17 +1074,27 @@ function usePendingPO(poId, materialId) {
 
 {% if prefill_edit_row %}
 window.addEventListener('load', function () {
-    // A failed edit comes back to this page with the row pre-filled *and* a
-    // verdict to read. Opening both dialogs would stack them, so the verdict
-    // goes first and the editor is left waiting behind it.
+    // Edit opens the exact Record Delivery form, prefilled server-side.
+    // A failed edit comes back to this page with the verdict to read;
+    // opening the form too would stack dialogs, so the verdict goes first
+    // and the operator reopens the editor from the row's Edit button.
     if (window.hdcDialog && hdcDialog.hasPendingResult()) return;
-    openDelEditModal(
-        {{ prefill_edit_row.id }},
-        '{{ prefill_edit_row.date.strftime('%Y-%m-%d') if prefill_edit_row.date else (prefill_edit_row.created_at.strftime('%Y-%m-%d') if prefill_edit_row.created_at else '') }}',
-        '{{ prefill_edit_row.quantity or 0 }}',
-        '{{ (prefill_edit_row.delivery_person or '')|replace("'","") }}',
-        '{{ (prefill_edit_row.notes or '')|replace("'","") }}'
-    );
+    var matFilter = document.getElementById('deliveryMaterialFilter');
+    var poSelect = document.getElementById('deliveryPurchaseSelect');
+    // Rebuilding the PO options for the material can drop the server-side
+    // selection, so set it again explicitly and refresh the remaining qty.
+    if (window.filterPOsByMaterial) window.filterPOsByMaterial(matFilter);
+    if (poSelect) {
+        poSelect.value = '{{ prefill_edit_row.purchase_id or "" }}';
+        if (window.refreshRemaining) window.refreshRemaining(poSelect);
+    }
+    if (window.filterStages) window.filterStages();
+    var modalEl = document.getElementById('recordDeliveryModal');
+    if (modalEl && window.bootstrap && bootstrap.Modal) {
+        new bootstrap.Modal(modalEl).show();
+    }
+    var qty = document.getElementById('deliveryQtyInput');
+    if (qty) qty.focus();
 });
 {% endif %}
 </script>
