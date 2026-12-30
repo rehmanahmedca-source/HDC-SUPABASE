@@ -23,7 +23,7 @@ from hdc.services.material_categories import (
     _material_category_for_write,
 )
 from hdc.services.record_permissions import integrity_message, integrity_query
-from hdc.services.purchase import material_v2_qty_maps, purchase_v2_delivered_map, supplier_balance_map, validate_material_unit_change, validate_delivery_reduction, lock_material_for_stock, validate_material_global_stock, _MATERIAL_V2_UNITS, _ensure_material_v2, _ensure_supplier_quick, _material_v2_available, _material_v2_scope_stock_rows, _purchase_v2_available_in_scope_qty, _purchase_v2_delivered_qty, _purchase_v2_delivered_to_scope_qty, _purchase_v2_scope_remaining_map, _purchase_v2_used_in_scope_qty, _supplier_balance, _sync_purchase_v2_ledger, sync_usage_costs_for_purchase
+from hdc.services.purchase import material_v2_qty_maps, purchase_v2_delivered_map, supplier_balance_map, validate_material_unit_change, validate_delivery_reduction, lock_material_for_stock, validate_material_global_stock, _MATERIAL_V2_UNITS, _ensure_material_v2, _ensure_supplier_quick, _material_v2_available, _material_v2_scope_stock_rows, _purchase_v2_available_in_scope_qty, _purchase_v2_delivered_qty, _purchase_v2_delivered_to_scope_qty, _purchase_v2_scope_remaining_map, _purchase_v2_used_in_scope_qty, _supplier_balance, _sync_purchase_v2_ledger, sync_usage_costs_for_purchase, delivery_scope_error, resolve_purchase_scope
 from hdc.utils.dates import _pkt_now_naive
 from hdc.utils.format import _flt, _payload_int
 from hdc.utils.normalize import _normalize_name_ci
@@ -287,12 +287,18 @@ def register(app):
                 return jsonify(ok=False, message='Valid material is required.'), 400
             if unit_price <= 0 or quantity <= 0:
                 return jsonify(ok=False, message='Unit price and quantity must be greater than 0.'), 400
+            scope_project, scope_stage, _scope_err = resolve_purchase_scope(
+                _payload_int(payload, 'project_id'), _payload_int(payload, 'stage_id'))
+            if _scope_err:
+                return jsonify(ok=False, message=_scope_err), 400
             total_amount = float(unit_price * quantity)
             if not math.isfinite(total_amount):
                 return jsonify(ok=False, message='Purchase total must be finite.'), 400
             row = PurchaseV2(
                 supplier_id=supplier.id,
                 material_id=material.id,
+                project_id=scope_project.id,
+                stage_id=scope_stage.id,
                 unit_price=unit_price,
                 quantity=quantity,
                 total_amount=total_amount,
@@ -330,6 +336,8 @@ def register(app):
             'id': r.id,
             'supplier_id': r.supplier_id,
             'material_id': r.material_id,
+            'project_id': r.project_id,
+            'stage_id': r.stage_id,
             'supplier': r.supplier.name if r.supplier else '-',
             'material': r.material.name if r.material else '-',
             'unit': (r.material.unit if r.material else ''),
@@ -372,6 +380,18 @@ def register(app):
                 return jsonify(ok=False, message=integrity_message('Cannot reduce quantity: deliveries already exist.', f'Cannot set quantity below delivered quantity ({delivered:.2f}).')), 400
             if row.material_id != material.id and delivered > 0:
                 return jsonify(ok=False, message='Cannot change material after deliveries are recorded for this purchase.'), 400
+            # Bound project/stage locks once deliveries exist (see web edit).
+            if _payload_int(payload, 'project_id') or _payload_int(payload, 'stage_id'):
+                scope_project, scope_stage, _scope_err = resolve_purchase_scope(
+                    _payload_int(payload, 'project_id') or row.project_id,
+                    _payload_int(payload, 'stage_id') or row.stage_id)
+                if _scope_err:
+                    return jsonify(ok=False, message=_scope_err), 400
+                if delivered > 0 and (int(scope_project.id) != int(row.project_id or 0)
+                                      or int(scope_stage.id) != int(row.stage_id or 0)):
+                    return jsonify(ok=False, message='Project/Stage cannot be changed after deliveries are recorded for this purchase.'), 400
+                row.project_id = scope_project.id
+                row.stage_id = scope_stage.id
             if not math.isfinite(unit_price * quantity):
                 return jsonify(ok=False, message='Purchase total must be finite.'), 400
             old_payment_status = (row.payment_status or 'unpaid').strip().lower()
@@ -569,6 +589,9 @@ def register(app):
                 return jsonify(ok=False, message='Valid project is required.'), 400
             if stage_id and ((not stage) or int(stage.project_id or 0) != int(project.id)):
                 return jsonify(ok=False, message='Selected stage does not belong to selected project.'), 400
+            _scope_err = delivery_scope_error(purchase, project, stage)
+            if _scope_err:
+                return jsonify(ok=False, message=_scope_err), 400
             if quantity <= 0:
                 return jsonify(ok=False, message='Quantity must be greater than 0.'), 400
             delivered_so_far = _purchase_v2_delivered_qty(purchase.id, integrity=True)

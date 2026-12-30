@@ -193,6 +193,7 @@ class PurchaseCategoryCase(IsolatedAppTest):
             material_id = self.material_ids['loose']
             steel_id = self.category_ids['steel']
         self.form('/hdc/purchase-v2/purchases', supplier_id=supplier_id,
+                  project_id=self.site_ids['a'], stage_id=self.stage_ids['a'],
                   material_id=[material_id], quantity=[5], unit_price=[10],
                   category_id=[steel_id], payment_status='unpaid')
         with self.app.app_context():
@@ -207,6 +208,7 @@ class PurchaseCategoryCase(IsolatedAppTest):
             material_id = self.material_ids['cement']
             cement_id = self.category_ids['cement']
         self.form('/hdc/purchase-v2/purchases', supplier_id=supplier_id,
+                  project_id=self.site_ids['a'], stage_id=self.stage_ids['a'],
                   material_id=[material_id], quantity=[7], unit_price=[100],
                   category_id=[''], payment_status='unpaid')
         with self.app.app_context():

@@ -14,6 +14,7 @@ from hdc.models import (
     UsageLogV2,
 )
 from hdc.services.purchase import (
+    backfill_purchase_project_scopes,
     material_global_available,
     repair_stale_usage_costs,
     validate_delivery_reduction,
@@ -659,6 +660,144 @@ class PurchaseBatchEntryTest(IsolatedAppTest):
         self.assertFalse(has_row(stage_a_body, ids['po_b']))
         # Stage options carry their project for the dependent dropdown.
         self.assertIn('data-project-id=', stage_a_body)
+
+    def test_purchase_creation_requires_project_and_stage(self):
+        base = dict(supplier_id=str(self.sup_id), payment_status='unpaid',
+                    material_id=str(self.mat_id), quantity='3', unit_price='700')
+        # Without the scope the purchase must not be created at all.
+        resp = self.client.post('/hdc/purchase-v2/purchases',
+                                data=dict(base, _csrf_token=self.token),
+                                follow_redirects=True)
+        self.assertIn('Valid project is required for purchase.',
+                      resp.get_data(as_text=True))
+        with self.app.app_context():
+            self.assertEqual(
+                PurchaseV2.query.filter(PurchaseV2.unit_price == 700).count(), 0)
+        # With project+stage it is created and bound to that scope.
+        self.form('/hdc/purchase-v2/purchases',
+                  **dict(base, project_id=str(self.proj_id),
+                         stage_id=str(self.stage_id)))
+        with self.app.app_context():
+            row = PurchaseV2.query.filter_by(unit_price=700).one()
+            self.assertEqual(row.project_id, self.proj_id)
+            self.assertEqual(row.stage_id, self.stage_id)
+            self.bound_po_id = row.id
+
+        # A delivery against the bound PO must go to its scope.
+        with self.app.app_context():
+            proj_b = Project(name='Other Site', project_code='OTHER-01')
+            db.session.add(proj_b)
+            db.session.flush()
+            stage_b = Stage(project_id=proj_b.id, name='Other Stage')
+            db.session.add(stage_b)
+            db.session.commit()
+            other_proj, other_stage = proj_b.id, stage_b.id
+        resp = self.client.post(
+            '/hdc/purchase-v2/delivered',
+            data={'_csrf_token': self.token, 'purchase_id': str(self.bound_po_id),
+                  'project_id': str(other_proj), 'stage_id': str(other_stage),
+                  'quantity': '1'},
+            follow_redirects=True)
+        self.assertIn('different project', resp.get_data(as_text=True))
+        with self.app.app_context():
+            self.assertEqual(
+                Delivery.query.filter_by(purchase_id=self.bound_po_id).count(), 0)
+        # Correct scope is accepted.
+        resp = self.client.post(
+            '/hdc/purchase-v2/delivered',
+            data={'_csrf_token': self.token, 'purchase_id': str(self.bound_po_id),
+                  'project_id': str(self.proj_id), 'stage_id': str(self.stage_id),
+                  'quantity': '2'},
+            follow_redirects=True)
+        self.assertRegex(resp.get_data(as_text=True), r'Delivery #\d+ recorded\.')
+        with self.app.app_context():
+            self.assertEqual(
+                Delivery.query.filter_by(purchase_id=self.bound_po_id).count(), 1)
+
+    def test_backfill_binds_single_scope_purchases_only(self):
+        with self.app.app_context():
+            proj_b = Project(name='Backfill Site B', project_code='BF-02')
+            db.session.add(proj_b)
+            db.session.flush()
+            stage_b = Stage(project_id=proj_b.id, name='Backfill Stage B')
+            db.session.add(stage_b)
+            db.session.flush()
+            po_split = PurchaseV2(supplier_id=self.sup_id, material_id=self.mat_id,
+                                  quantity=6.0, unit_price=100.0, total_amount=600.0,
+                                  payment_status='unpaid')
+            po_none = PurchaseV2(supplier_id=self.sup_id, material_id=self.mat_id,
+                                 quantity=1.0, unit_price=100.0, total_amount=100.0,
+                                 payment_status='unpaid')
+            db.session.add_all([po_split, po_none])
+            db.session.flush()
+            db.session.add_all([
+                Delivery(purchase_id=self.po_id, material_id=self.mat_id,
+                         project_id=self.proj_id, stage_id=self.stage_id, quantity=4.0),
+                Delivery(purchase_id=po_split.id, material_id=self.mat_id,
+                         project_id=self.proj_id, stage_id=self.stage_id, quantity=3.0),
+                Delivery(purchase_id=po_split.id, material_id=self.mat_id,
+                         project_id=proj_b.id, stage_id=stage_b.id, quantity=3.0),
+            ])
+            db.session.commit()
+            split_id, none_id = po_split.id, po_none.id
+
+            bound = backfill_purchase_project_scopes()
+            db.session.commit()
+            self.assertGreaterEqual(bound, 1)
+            single = db.session.get(PurchaseV2, self.po_id)
+            self.assertEqual(single.project_id, self.proj_id)
+            self.assertEqual(single.stage_id, self.stage_id)
+            split = db.session.get(PurchaseV2, split_id)
+            self.assertIsNone(split.project_id)
+            self.assertIsNone(split.stage_id)
+            none_po = db.session.get(PurchaseV2, none_id)
+            self.assertIsNone(none_po.project_id)
+
+    def test_purchases_filter_includes_bound_undelivered_po(self):
+        with self.app.app_context():
+            bound = PurchaseV2(supplier_id=self.sup_id, material_id=self.mat_id,
+                               project_id=self.proj_id, stage_id=self.stage_id,
+                               quantity=8.0, unit_price=250.0, total_amount=2000.0,
+                               payment_status='unpaid')
+            db.session.add(bound)
+            db.session.commit()
+            bound_id = bound.id
+        body_a = self.client.get(
+            f'/hdc/purchase-v2/purchases?project_id={self.proj_id}').get_data(as_text=True)
+        self.assertIn(f'#{bound_id}<', body_a)
+        body_b = self.client.get(
+            f'/hdc/purchase-v2/purchases?project_id={self.proj_id + 1000}').get_data(as_text=True)
+        self.assertNotIn(f'#{bound_id}<', body_b)
+
+    def test_stock_view_reconciles_purchased_delivered_used_balance(self):
+        with self.app.app_context():
+            bound = PurchaseV2(supplier_id=self.sup_id, material_id=self.mat_id,
+                               project_id=self.proj_id, stage_id=self.stage_id,
+                               quantity=10.0, unit_price=500.0, total_amount=5000.0,
+                               payment_status='unpaid')
+            db.session.add(bound)
+            db.session.flush()
+            db.session.add(Delivery(purchase_id=bound.id, material_id=self.mat_id,
+                                    project_id=self.proj_id, stage_id=self.stage_id,
+                                    quantity=10.0))
+            db.session.commit()
+            bound_id = bound.id
+        payload = self.api('/api/v2/purchase/usage', {
+            'purchase_id': bound_id,
+            'material_id': self.mat_id,
+            'project_id': self.proj_id,
+            'stage_id': self.stage_id,
+            'quantity': 4,
+        })
+        self.assertTrue(payload['ok'])
+        body = self.client.get(
+            f'/hdc/purchase-v2/stock?project_id={self.proj_id}').get_data(as_text=True)
+        self.assertIn('Purchased Rs', body)
+        self.assertIn('Balance Rs', body)
+        # Purchased 10 x 500 = 5,000; used 4 x 500 = 2,000; balance 3,000.
+        self.assertIn('Rs 5,000', body)
+        self.assertIn('Rs 2,000', body)
+        self.assertIn('Rs 3,000', body)
 
 
 if __name__ == '__main__':

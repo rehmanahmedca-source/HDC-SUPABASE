@@ -417,19 +417,25 @@ def run():
     m1 = q(lambda: MaterialV2.query.filter_by(name='Cement').one().id)
     m2 = q(lambda: MaterialV2.query.filter_by(name='Steel').one().id)
     check('suppliers & materials saved', all([s1, s2, m1, m2]))
-    form('purchase 200 bags @1,300 (unpaid, multi-item form)', '/hdc/purchase-v2/purchases',
+    form('purchase 150 bags @1,300 for A1 (unpaid, multi-item form)', '/hdc/purchase-v2/purchases',
          {'supplier_id': s1, 'payment_status': 'unpaid', 'date': D2, 'challan_no': 'CH-1',
-          'material_id[]': [m1], 'quantity[]': [200], 'unit_price[]': [1300], 'notes[]': ['']})
-    form('purchase 1000kg steel @280 (unpaid)', '/hdc/purchase-v2/purchases',
-         {'supplier_id': s2, 'payment_status': 'unpaid', 'date': D2,
+          'project_id': pa, 'stage_id': sa1,
+          'material_id[]': [m1], 'quantity[]': [150], 'unit_price[]': [1300], 'notes[]': ['']})
+    form('purchase 50 bags @1,300 for B1', '/hdc/purchase-v2/purchases',
+         {'supplier_id': s1, 'payment_status': 'unpaid', 'date': D2, 'challan_no': 'CH-1B',
+          'project_id': pb, 'stage_id': sb1,
+          'material_id[]': [m1], 'quantity[]': [50], 'unit_price[]': [1300], 'notes[]': ['']})
+    form('purchase 1000kg steel @280 for A1 (unpaid)', '/hdc/purchase-v2/purchases',
+         {'supplier_id': s2, 'payment_status': 'unpaid', 'date': D2, 'project_id': pa, 'stage_id': sa1,
           'material_id[]': [m2], 'quantity[]': [1000], 'unit_price[]': [280]})
-    po1 = q(lambda: PurchaseV2.query.filter_by(supplier_id=s1).one().id)
+    po1 = q(lambda: PurchaseV2.query.filter_by(supplier_id=s1, project_id=pa).one().id)
+    po1b = q(lambda: PurchaseV2.query.filter_by(supplier_id=s1, project_id=pb).one().id)
     po2 = q(lambda: PurchaseV2.query.filter_by(supplier_id=s2).one().id)
     check('supplier1 balance = 270,000 (10k opening + 260k)', near(q(lambda: _supplier_balance(s1)), 270000),
           q(lambda: _supplier_balance(s1)))
     form('deliver 150 bags to A1', '/hdc/purchase-v2/delivered', purchase_id=po1, project_id=pa,
          stage_id=sa1, quantity=150, date=D2, delivery_person='Driver')
-    form('deliver 50 bags to B1', '/hdc/purchase-v2/delivered', purchase_id=po1, project_id=pb,
+    form('deliver 50 bags to B1', '/hdc/purchase-v2/delivered', purchase_id=po1b, project_id=pb,
          stage_id=sb1, quantity=50, date=D2)
     form('over-delivery refused', '/hdc/purchase-v2/delivered', purchase_id=po1, project_id=pa,
          stage_id=sa1, quantity=1, date=D2, expect_ok=False)

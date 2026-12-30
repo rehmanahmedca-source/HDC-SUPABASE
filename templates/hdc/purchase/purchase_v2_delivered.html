@@ -119,7 +119,9 @@
                                 data-material-id="{{ p.material_id }}"
                                 data-remaining="{{ p.remaining_qty }}"
                                 data-unit="{{ p.unit }}"
-                                data-supplier="{{ p.supplier_name }}">
+                                data-supplier="{{ p.supplier_name }}"
+                                data-project-id="{{ p.project_id or '' }}"
+                                data-stage-id="{{ p.stage_id or '' }}">
                             PO #{{ p.id }} | {{ p.supplier_name }} | Rem: {{ "{:,.2f}".format(p.remaining_qty) }} {{ p.unit }}
                         </option>
                         {% endfor %}
@@ -609,7 +611,7 @@
 <!-- Serialised purchase_rows for JS -->
 <script id="purchaseRowsData" type="application/json">
 [{% for p in purchase_rows %}
-  {"id":{{ p.id }},"material_id":{{ p.material_id }},"supplier":"{{ p.supplier_name|replace('"',"'") }}","remaining_qty":{{ p.remaining_qty }},"unit":"{{ p.unit }}","total_qty":{{ p.total_qty }}}{% if not loop.last %},{% endif %}
+  {"id":{{ p.id }},"material_id":{{ p.material_id }},"supplier":"{{ p.supplier_name|replace('"',"'") }}","remaining_qty":{{ p.remaining_qty }},"unit":"{{ p.unit }}","total_qty":{{ p.total_qty }},"project_id":{{ p.project_id or 0 }},"stage_id":{{ p.stage_id or 0 }}}{% if not loop.last %},{% endif %}
 {% endfor %}]
 </script>
 {% endblock %}
@@ -680,6 +682,8 @@
             opt.setAttribute('data-remaining', p.remaining_qty);
             opt.setAttribute('data-unit', p.unit);
             opt.setAttribute('data-supplier', p.supplier);
+            if (p.project_id) opt.setAttribute('data-project-id', p.project_id);
+            if (p.stage_id) opt.setAttribute('data-stage-id', p.stage_id);
             opt.textContent = 'PO #' + p.id + ' | ' + p.supplier + ' | Rem: ' + p.remaining_qty.toLocaleString('en-PK', {maximumFractionDigits:2}) + ' ' + p.unit;
             rPoSelect.appendChild(opt);
         });
@@ -698,6 +702,18 @@
     };
 
     // ── refresh remaining qty display ──────────────────────────────────────
+    // A purchase bound to a project/stage (all purchases now) fills those
+    // selects itself; legacy unbound POs leave the operator's choice alone.
+    function applyBoundScope(opt) {
+        if (!opt || !projectSel || !stageSel) return;
+        var pid = opt.getAttribute('data-project-id') || '';
+        var sid = opt.getAttribute('data-stage-id') || '';
+        if (!pid) return;
+        projectSel.value = pid;
+        filterStages();
+        if (sid) stageSel.value = sid;
+    }
+
     window.refreshRemaining = function (el) {
         var row = rowEl(el);
         if (!row) return;
@@ -707,6 +723,7 @@
         var rRemText   = row.querySelector('.delivery-remaining-text');
         if (!rPoSelect) return;
         var opt = rPoSelect.options[rPoSelect.selectedIndex];
+        applyBoundScope(opt);
         var rem = parseFloat((opt && opt.getAttribute && opt.getAttribute('data-remaining')) || '0') || 0;
         var unit = (opt && opt.getAttribute && opt.getAttribute('data-unit')) || '';
 

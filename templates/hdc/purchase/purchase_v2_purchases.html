@@ -135,6 +135,23 @@
                     <input type="text" name="challan_no" class="form-control" placeholder="Bill / Challan # (optional)">
                 </div>
             </div>
+            <div class="row g-2 mb-3">
+                <div class="col-md-6">
+                    <label class="form-label fw-semibold">Project <span class="text-danger">*</span></label>
+                    <select name="project_id" id="newPurProject" class="form-select" required>
+                        <option value="">Select project</option>
+                        {% for p in projects %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
+                    </select>
+                    <div class="form-text">Every purchase belongs to one project and stage; deliveries can only go there.</div>
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label fw-semibold">Stage <span class="text-danger">*</span></label>
+                    <select name="stage_id" id="newPurStage" class="form-select" required>
+                        <option value="">Select stage</option>
+                        {% for s in stages %}<option value="{{ s.id }}" data-project-id="{{ s.project_id }}">{{ s.name }}</option>{% endfor %}
+                    </select>
+                </div>
+            </div>
             <div class="d-flex justify-content-between align-items-center mb-2">
                 <h6 class="mb-0 fw-bold"><i class="fas fa-list-ul me-2 text-success"></i>Items</h6>
                 <button type="button" class="btn btn-sm btn-outline-success" id="addPurchaseItem">
@@ -250,7 +267,7 @@
                             onclick="openEditPurchaseModal({{ r.id }}, '{{ r.supplier_id }}', '{{ r.material_id }}',
                                 '{{ r.quantity }}', '{{ r.unit_price }}', '{{ r.payment_status or 'unpaid' }}',
                                 '{{ r.date or '' }}', '{{ (r.challan_no or '')|replace("'","") }}', '{{ (r.notes or '')|replace("'","") }}',
-                                '{{ r.category_id or '' }}')" aria-label="Edit">
+                                '{{ r.category_id or '' }}', '{{ r.project_id or '' }}', '{{ r.stage_id or '' }}')" aria-label="Edit">
                             <i class="fas fa-edit"></i>
                         </button>
                         <form method="POST" action="{{ url_for('hdc_purchase_v2_purchase_delete', purchase_id=r.id) }}"
@@ -296,6 +313,21 @@
                                 <option value="{{ m.id }}">{{ m.name }} ({{ m.unit or '' }})</option>
                                 {% endfor %}
                             </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Project</label>
+                            <select name="project_id" id="editPurProject" class="form-select">
+                                <option value="">Leave as is</option>
+                                {% for p in projects %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Stage</label>
+                            <select name="stage_id" id="editPurStage" class="form-select">
+                                <option value="">Leave as is</option>
+                                {% for s in stages %}<option value="{{ s.id }}" data-project-id="{{ s.project_id }}">{{ s.name }}</option>{% endfor %}
+                            </select>
+                            <div class="form-text">Locked once deliveries exist.</div>
                         </div>
                         <div class="col-6 col-md-3">
                             <label class="form-label fw-semibold">Quantity <span class="text-danger">*</span></label>
@@ -456,12 +488,15 @@
 })();
 
 // Keep editing available for existing purchase rows.
-function openEditPurchaseModal(id, suppId, matId, qty, rate, payStatus, date, challan, notes, categoryId) {
+function openEditPurchaseModal(id, suppId, matId, qty, rate, payStatus, date, challan, notes, categoryId, projectId, stageId) {
     var form = document.getElementById('editPurchaseForm');
     form.action = '/hdc/purchase-v2/purchases/' + id + '/edit';
     setSelectVal('editSupplier', suppId);
     setSelectVal('editMaterial', matId);
     setSelectVal('editCategory', categoryId || '');
+    setSelectVal('editPurProject', projectId || '');
+    filterPurStages('editPurProject', 'editPurStage');
+    setSelectVal('editPurStage', stageId || '');
     document.getElementById('editQty').value = qty;
     document.getElementById('editRate').value = rate;
     setSelectVal('editPayStatus', payStatus);
@@ -506,6 +541,29 @@ function setSelectVal(id, val) {
     }
     projSel.addEventListener('change', filterStages);
     filterStages();
+})();
+// Create/edit purchase forms: Stage options follow the chosen Project.
+function filterPurStages(projectId, stageId) {
+    var projSel = document.getElementById(projectId);
+    var stageSel = document.getElementById(stageId);
+    if (!projSel || !stageSel) return;
+    var pid = projSel.value || '';
+    for (var i = 0; i < stageSel.options.length; i++) {
+        var opt = stageSel.options[i];
+        if (!opt.value) { opt.hidden = false; continue; }
+        opt.hidden = !!pid && opt.getAttribute('data-project-id') !== pid;
+    }
+    if (stageSel.selectedIndex >= 0 && stageSel.options[stageSel.selectedIndex].hidden) {
+        stageSel.selectedIndex = 0;
+    }
+}
+(function () {
+    [['newPurProject', 'newPurStage'], ['editPurProject', 'editPurStage']].forEach(function (pair) {
+        var p = document.getElementById(pair[0]);
+        if (!p) return;
+        p.addEventListener('change', function () { filterPurStages(pair[0], pair[1]); });
+        filterPurStages(pair[0], pair[1]);
+    });
 })();
 </script>
 {% endblock %}

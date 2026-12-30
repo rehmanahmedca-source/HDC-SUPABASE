@@ -37,7 +37,7 @@ from hdc.services.material_categories import (
     purchase_resolved_category_name,
 )
 from hdc.services.record_permissions import integrity_message, integrity_query
-from hdc.services.purchase import validate_material_unit_change, REGISTER_SORT_MODES, validate_delivery_reduction, lock_material_for_stock, validate_material_global_stock, _MATERIAL_V2_UNITS, _ensure_material_v2, _ensure_supplier_quick, _material_v2_available, _material_v2_delivered, _material_v2_used, material_v2_qty_maps, _material_v2_weighted_cost, _purchase_v2_available_in_scope_qty, _purchase_v2_delivered_qty, _purchase_v2_integrity_report, _purchase_v2_pending_rows, _repair_supplier_purchase_v2_ledger, _site_supplier_supplied_rows, _supplier_category_ids, _supplier_category_ids_map, _supplier_category_supplied_rows, _supplier_site_ids, _supplier_site_ids_map, _supplier_site_supplied_rows, _supplier_supplied_profile, _sync_purchase_category, _sync_purchase_v2_ledger, _sync_supplier_po_payment_status, _transfer_v2_material_between_scopes, sync_usage_costs_for_purchase
+from hdc.services.purchase import validate_material_unit_change, REGISTER_SORT_MODES, validate_delivery_reduction, lock_material_for_stock, validate_material_global_stock, _MATERIAL_V2_UNITS, _ensure_material_v2, _ensure_supplier_quick, _material_v2_available, _material_v2_delivered, _material_v2_used, material_v2_qty_maps, _material_v2_weighted_cost, _purchase_v2_available_in_scope_qty, _purchase_v2_delivered_qty, _purchase_v2_integrity_report, _purchase_v2_pending_rows, _repair_supplier_purchase_v2_ledger, _site_supplier_supplied_rows, _supplier_category_ids, _supplier_category_ids_map, _supplier_category_supplied_rows, _supplier_site_ids, _supplier_site_ids_map, _supplier_site_supplied_rows, _supplier_supplied_profile, _sync_purchase_category, _sync_purchase_v2_ledger, _sync_supplier_po_payment_status, _transfer_v2_material_between_scopes, sync_usage_costs_for_purchase, delivery_scope_error, resolve_purchase_scope
 from hdc.services.timekeeping import _has_recent_duplicate
 from hdc.utils.dates import _pkt_now_naive, _pkt_today
 from hdc.utils.format import _flt, _parse_date
@@ -336,6 +336,14 @@ def register(app):
             if (not supplier) or supplier.is_void or (supplier.status or 'active').strip().lower() != 'active':
                 flash('Valid supplier is required.', 'danger')
                 return redirect(url_for('hdc_purchase_v2_purchases'))
+            # Every purchase is bound to the project/stage it is bought for;
+            # deliveries may then only go to that scope.
+            scope_project, scope_stage, _scope_err = resolve_purchase_scope(
+                request.form.get('project_id', type=int),
+                request.form.get('stage_id', type=int))
+            if _scope_err:
+                flash(_scope_err, 'danger')
+                return redirect(url_for('hdc_purchase_v2_purchases'))
 
             # Validate every row before creating anything, so a mistake in one
             # item cannot leave a partially saved multi-item purchase.
@@ -375,6 +383,7 @@ def register(app):
                     flash(f'Duplicate purchase prevented for {material.name}.', 'warning')
                     return redirect(url_for('hdc_purchase_v2_purchases'))
                 row = PurchaseV2(supplier_id=supplier.id, material_id=material.id,
+                    project_id=scope_project.id, stage_id=scope_stage.id,
                     unit_price=unit_price, quantity=quantity, total_amount=total_amount,
                     payment_status=payment_status, date=purchase_date, notes=item_notes,
                     challan_no=challan, is_void=False, created_at=_pkt_now_naive(), updated_at=_pkt_now_naive())
@@ -432,15 +441,25 @@ def register(app):
         if date_to:
             q = q.filter(PurchaseV2.date <= date_to)
         if filter_project_id or filter_stage_id:
-            # Same delivery row must match both scope picks (a stage belongs
-            # to one project, so an inconsistent pair simply matches none).
+            # A PO matches the scope when it is bound to it (every purchase
+            # now is, even before its first delivery) or when a live
+            # delivery took it there (legacy unbound/split purchases). For
+            # deliveries both picks must match the same delivery row (a
+            # stage belongs to one project, so an inconsistent pair simply
+            # matches no delivery).
             scope_po_ids = (db.session.query(Delivery.purchase_id)
                             .filter(Delivery.is_void == False))
+            bound_conds = []
             if filter_project_id:
                 scope_po_ids = scope_po_ids.filter(Delivery.project_id == filter_project_id)
+                bound_conds.append(PurchaseV2.project_id == filter_project_id)
             if filter_stage_id:
                 scope_po_ids = scope_po_ids.filter(Delivery.stage_id == filter_stage_id)
-            q = q.filter(PurchaseV2.id.in_(scope_po_ids.subquery()))
+                bound_conds.append(PurchaseV2.stage_id == filter_stage_id)
+            q = q.filter(or_(
+                PurchaseV2.id.in_(scope_po_ids.subquery()),
+                *bound_conds,
+            ))
         pg_total_items = q.count()
         pg_total_pages = max(1, (pg_total_items + per_page - 1) // per_page)
         page = min(page, pg_total_pages)
@@ -593,6 +612,21 @@ def register(app):
         if row.material_id != material.id and delivered > 0:
             flash('Cannot change material after deliveries are recorded for this purchase.', 'danger')
             return redirect(url_for('hdc_purchase_v2_purchases'))
+        # Bound project/stage may be set/corrected only before any delivery
+        # exists; afterwards the scope is locked (stock already sits there).
+        _new_project_id = request.form.get('project_id', type=int)
+        _new_stage_id = request.form.get('stage_id', type=int)
+        if _new_project_id or _new_stage_id:
+            scope_project, scope_stage, _scope_err = resolve_purchase_scope(_new_project_id, _new_stage_id)
+            if _scope_err:
+                flash(_scope_err, 'danger')
+                return redirect(url_for('hdc_purchase_v2_purchases'))
+            if delivered > 0 and (int(scope_project.id) != int(row.project_id or 0)
+                                  or int(scope_stage.id) != int(row.stage_id or 0)):
+                flash('Project/Stage cannot be changed after deliveries are recorded for this purchase.', 'danger')
+                return redirect(url_for('hdc_purchase_v2_purchases'))
+            row.project_id = scope_project.id
+            row.stage_id = scope_stage.id
         _date_raw = (request.form.get('date') or '').strip()
         try:
             _date = datetime.strptime(_date_raw, '%Y-%m-%d').date() if _date_raw else (row.date or _pkt_today())
@@ -1043,7 +1077,8 @@ def register(app):
             },
             category_map=category_map,
             category_options=_material_category_options(),
-            projects=Project.query.order_by(Project.name.asc()).all()
+            projects=Project.query.order_by(Project.name.asc()).all(),
+            stages=Stage.query.order_by(Stage.name.asc()).all()
         )
 
 
@@ -1068,11 +1103,19 @@ def register(app):
         if unit_price <= 0 or quantity <= 0:
             flash('Unit price and quantity must be greater than 0.', 'danger')
             return redirect(url_for('hdc_purchase_v2_supplier_detail', supplier_id=supplier.id))
+        scope_project, scope_stage, _scope_err = resolve_purchase_scope(
+            request.form.get('project_id', type=int),
+            request.form.get('stage_id', type=int))
+        if _scope_err:
+            flash(_scope_err, 'danger')
+            return redirect(url_for('hdc_purchase_v2_supplier_detail', supplier_id=supplier.id))
         total_amount = float(unit_price * quantity)
         category = _material_category_by_id(request.form.get('category_id'), active_only=True)
         row = PurchaseV2(
             supplier_id=supplier.id,
             material_id=material.id,
+            project_id=scope_project.id,
+            stage_id=scope_stage.id,
             category_id=(int(category.id) if category else (int(material.category_id) if material.category_id else None)),
             unit_price=unit_price,
             quantity=quantity,
@@ -1566,20 +1609,86 @@ def register(app):
         category_map = _material_category_map()
         _sent_map, _used_scope_map = material_v2_qty_maps(
             [m.id for m in materials], project_id=scope_project_id, stage_id=scope_stage_id)
+        # Amounts for the reconciliation columns, all scoped the same way:
+        # Purchased = POs bound to the scope (all POs when no scope chosen),
+        # Delivered Rs = scope deliveries at their PO's current rate,
+        # Used Rs = scope usage cost. Balance Rs = Delivered Rs - Used Rs,
+        # so every row foots exactly: Purchased -> Delivered -> Used -> Balance.
+        _mat_ids = [int(m.id) for m in materials]
+        ordered_q = PurchaseV2.query.filter(PurchaseV2.is_void == False)
+        if _mat_ids:
+            ordered_q = ordered_q.filter(PurchaseV2.material_id.in_(_mat_ids))
+        else:
+            ordered_q = ordered_q.filter(PurchaseV2.material_id == -1)
+        if scope_project_id:
+            ordered_q = ordered_q.filter(PurchaseV2.project_id == scope_project_id)
+        if scope_stage_id:
+            ordered_q = ordered_q.filter(PurchaseV2.stage_id == scope_stage_id)
+        ordered_map = {
+            int(mid): (float(qty or 0.0), float(amt or 0.0))
+            for mid, qty, amt in ordered_q.with_entities(
+                PurchaseV2.material_id,
+                func.coalesce(func.sum(PurchaseV2.quantity), 0.0),
+                func.coalesce(func.sum(PurchaseV2.total_amount), 0.0),
+            ).group_by(PurchaseV2.material_id).all()
+        }
+        _del_val_q = (
+            db.session.query(
+                Delivery.material_id,
+                func.coalesce(func.sum(Delivery.quantity * PurchaseV2.unit_price), 0.0),
+            )
+            .join(PurchaseV2, PurchaseV2.id == Delivery.purchase_id)
+            .filter(Delivery.is_void == False)
+        )
+        if _mat_ids:
+            _del_val_q = _del_val_q.filter(Delivery.material_id.in_(_mat_ids))
+        if scope_project_id:
+            _del_val_q = _del_val_q.filter(Delivery.project_id == scope_project_id)
+        if scope_stage_id:
+            _del_val_q = _del_val_q.filter(Delivery.stage_id == scope_stage_id)
+        delivered_value_map = {
+            int(mid): float(val or 0.0)
+            for mid, val in _del_val_q.group_by(Delivery.material_id).all()
+        }
+        _used_cost_q = (
+            db.session.query(
+                UsageLogV2.material_id,
+                func.coalesce(func.sum(UsageLogV2.cost), 0.0),
+            )
+            .filter(UsageLogV2.is_void == False)
+        )
+        if _mat_ids:
+            _used_cost_q = _used_cost_q.filter(UsageLogV2.material_id.in_(_mat_ids))
+        if scope_project_id:
+            _used_cost_q = _used_cost_q.filter(UsageLogV2.project_id == scope_project_id)
+        if scope_stage_id:
+            _used_cost_q = _used_cost_q.filter(UsageLogV2.stage_id == scope_stage_id)
+        used_cost_map = {
+            int(mid): float(val or 0.0)
+            for mid, val in _used_cost_q.group_by(UsageLogV2.material_id).all()
+        }
         summary_rows = []
         for m in materials:
             sent_qty = _sent_map.get(int(m.id), 0.0)
             used_qty = _used_scope_map.get(int(m.id), 0.0)
             pending_qty = max(0.0, sent_qty - used_qty)
+            purchased_qty, purchased_amount = ordered_map.get(int(m.id), (0.0, 0.0))
+            delivered_amount = delivered_value_map.get(int(m.id), 0.0)
+            used_cost = used_cost_map.get(int(m.id), 0.0)
             row = {
                 'material': m,
                 'category_id': (int(m.category_id) if m.category_id else UNCATEGORIZED_ID),
                 'category_name': _material_category_label(material_category_id(m), category_map=category_map),
+                'purchased_qty': purchased_qty,
+                'purchased_amount': purchased_amount,
                 'sent_qty': sent_qty,
+                'delivered_amount': delivered_amount,
                 'used_qty': used_qty,
-                'pending_qty': pending_qty
+                'used_cost': used_cost,
+                'pending_qty': pending_qty,
+                'pending_amount': round(delivered_amount - used_cost, 2),
             }
-            if sent_qty <= 1e-9 and used_qty <= 1e-9 and not material_id:
+            if sent_qty <= 1e-9 and used_qty <= 1e-9 and purchased_qty <= 1e-9 and not material_id:
                 continue
             summary_rows.append(row)
 
@@ -1608,6 +1717,15 @@ def register(app):
             pq = pq.filter(PurchaseV2.material_id.in_(scope_material_ids))
         else:
             pq = pq.filter(PurchaseV2.material_id == -1)
+        # Purchased totals answer for the selected scope (POs bound to it),
+        # matching the per-material Purchased columns above.
+        if scope_project_id:
+            pq = pq.filter(PurchaseV2.project_id == scope_project_id)
+        if scope_stage_id:
+            pq = pq.filter(PurchaseV2.stage_id == scope_stage_id)
+        total_delivered_amount = float(sum(float(r.get('delivered_amount') or 0.0) for r in summary_rows))
+        total_used_amount = float(sum(float(r.get('used_cost') or 0.0) for r in summary_rows))
+        total_balance_amount = float(sum(float(r.get('pending_amount') or 0.0) for r in summary_rows))
         total_purchased_qty = float(pq.with_entities(func.coalesce(func.sum(PurchaseV2.quantity), 0.0)).scalar() or 0.0)
         total_purchased_amount = float(pq.with_entities(func.coalesce(func.sum(PurchaseV2.total_amount), 0.0)).scalar() or 0.0)
         sent_of_purchased_pct = float((total_sent / total_purchased_qty) * 100.0) if total_purchased_qty > 1e-9 else 0.0
@@ -1627,6 +1745,9 @@ def register(app):
             total_pending=total_pending,
             total_purchased_qty=total_purchased_qty,
             total_purchased_amount=total_purchased_amount,
+            total_delivered_amount=total_delivered_amount,
+            total_used_amount=total_used_amount,
+            total_balance_amount=total_balance_amount,
             sent_of_purchased_pct=sent_of_purchased_pct,
             used_of_sent_pct=used_of_sent_pct,
             category_map=category_map,
@@ -1712,6 +1833,10 @@ def register(app):
             stage = Stage.query.get(stage_id) if stage_id else None
             if stage_id and ((not stage) or int(stage.project_id or 0) != int(project.id)):
                 flash('Selected stage does not belong to selected project.', 'danger')
+                return redirect(fail_url)
+            _scope_err = delivery_scope_error(purchase, project, stage)
+            if _scope_err:
+                flash(_scope_err, 'danger')
                 return redirect(fail_url)
             qty = max(0.0, _flt(_first_field('item_quantity[]', 'quantity'), 0.0))
             if qty <= 0:

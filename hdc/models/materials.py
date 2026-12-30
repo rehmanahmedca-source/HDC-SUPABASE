@@ -113,6 +113,12 @@ class PurchaseV2(db.Model):
     id             = db.Column(db.Integer, primary_key=True)
     supplier_id    = db.Column(db.Integer, db.ForeignKey('hdc_supplier.id'), nullable=False)
     material_id    = db.Column(db.Integer, db.ForeignKey('hdc_material_v2.id'), nullable=False)
+    # Every purchase is bound to the project/stage it is bought for
+    # (required at creation; deliveries must go to that scope). Nullable
+    # only so legacy rows created before the binding existed keep working;
+    # the startup backfill binds single-scope legacy purchases.
+    project_id     = db.Column(db.Integer, db.ForeignKey('hdc_project.id'), nullable=True)
+    stage_id       = db.Column(db.Integer, db.ForeignKey('hdc_stage.id'), nullable=True)
     # The line's own category.  Filled from the material when the purchase is
     # recorded (so every purchase row carries a category from day one) and
     # editable afterwards, which is the "full control" the field asked for.
@@ -133,6 +139,8 @@ class PurchaseV2(db.Model):
     supplier = db.relationship('Supplier', backref='purchases_v2')
     material = db.relationship('MaterialV2', backref='purchases_v2')
     category = db.relationship('MaterialCategory', backref='purchases_v2')
+    project = db.relationship('Project', backref='purchase_orders_v2')
+    stage = db.relationship('Stage', backref='purchase_orders_v2')
 
 
 class SupplierLedger(db.Model):

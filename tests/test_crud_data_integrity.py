@@ -6,6 +6,7 @@ from sqlalchemy import create_engine, text
 from qa_support import IsolatedAppTest
 from hdc.extensions import db
 from hdc.models.materials import MaterialV2, Supplier, PurchaseV2
+from hdc.models.projects import Project, Stage
 from hdc.models.workforce import Worker, WorkerRate
 from scripts.audit_data_integrity import audit
 
@@ -41,8 +42,17 @@ class CrudDataIntegrityTests(IsolatedAppTest):
     def test_historical_stock_unit_changes_blocked_on_api_and_web(self):
         mid = self.api('/api/v2/purchase/materials', {'name': 'Stock Item', 'unit': 'BAG'})['id']
         sid = self.api('/api/v2/purchase/suppliers', {'name': 'Stock Supplier'})['id']
+        with self.app.app_context():
+            proj = Project(project_code='CRUD-P', name='CRUD purchase site')
+            db.session.add(proj)
+            db.session.flush()
+            stg = Stage(name='CRUD purchase stage', project_id=proj.id)
+            db.session.add(stg)
+            db.session.commit()
+            proj_id, stg_id = proj.id, stg.id
         pid = self.api('/api/v2/purchase/purchases',
-                       {'material_id': mid, 'supplier_id': sid, 'quantity': 2, 'unit_price': 100})['id']
+                       {'material_id': mid, 'supplier_id': sid, 'project_id': proj_id,
+                        'stage_id': stg_id, 'quantity': 2, 'unit_price': 100})['id']
         for void in (False, True):
             with self.app.app_context():
                 db.session.get(PurchaseV2, pid).is_void = void
