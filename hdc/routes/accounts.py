@@ -776,6 +776,8 @@ def register(app):
         stage_id = request.args.get('stage_id', type=int)
         tx_type = (request.args.get('transaction_type') or request.args.get('type') or '').strip().lower()
         filter_source = (request.args.get('source') or '').strip().lower() or None
+        party_type_f = (request.args.get('party_type') or '').strip().lower()
+        from hdc.services.cashflow_register import party_type_options
         tx_direction = _normalize_account_tx_direction((request.args.get('direction') or '').strip().lower())
         category = (request.args.get('category') or '').strip().lower()
         group_id = (request.args.get('group_id') or '').strip()
@@ -822,6 +824,7 @@ def register(app):
             return_query=True,
             include_void=True,
             source_base=filter_source,
+            party_type=(party_type_f or None),
         )
         pg_total_items = base_query.count()
         pg_total_pages = max(1, (pg_total_items + per_page - 1) // per_page) if pg_total_items else 1
@@ -900,6 +903,7 @@ def register(app):
             'party_name': party_name or '',
             'worker_id': worker_id_f or '',
             'source': filter_source or '',
+            'party_type': party_type_f or '',
             'date_from': (date_from.isoformat() if date_from else ''),
             'date_to': (date_to.isoformat() if date_to else ''),
             'show_auto_person': (1 if show_auto_person else 0),
@@ -975,6 +979,11 @@ def register(app):
             if _extra_stage is not None:
                 picker_stages.append(_extra_stage)
 
+        has_active_filters = bool(
+            account_id or account_group or project_id or stage_id or tx_type
+            or tx_direction or category or party_type_f or filter_source
+            or party_name or worker_id_f or group_id or reference_id
+            or date_from or date_to)
         return render_template('accounts/accounts_entries.html',
             accounts=accounts,
             form_accounts=form_accounts,
@@ -999,6 +1008,8 @@ def register(app):
                                 if party_name_key(name) not in _suspended_worker_keys],
             filter_worker_id=worker_id_f,
             filter_source=filter_source or '',
+            filter_party_type=party_type_f,
+            party_type_choices=party_type_options(),
             source_options=sorted(ACCOUNT_SOURCE_LABELS.items(), key=lambda kv: kv[1]),
             filter_date_from=(date_from.isoformat() if date_from else ''),
             filter_date_to=(date_to.isoformat() if date_to else ''),
@@ -1009,6 +1020,7 @@ def register(app):
             pg_total_pages=pg_total_pages,
             pg_total_items=pg_total_items,
             pg_per_page=per_page,
+            has_active_filters=has_active_filters,
             pg_endpoint='hdc_accounts_entries',
             pg_url_kwargs={},
             pg_query=pg_query,

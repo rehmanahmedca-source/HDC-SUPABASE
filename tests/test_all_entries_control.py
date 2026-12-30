@@ -39,7 +39,7 @@ from hdc.extensions import db                                      # noqa: E402
 from hdc.models.accounts import (                                   # noqa: E402
     Account, AccountTransaction, Expense, OwnerPayment, PersonalExpense,
 )
-from hdc.models.cashflow import CashFlowEntry                       # noqa: E402
+from hdc.models.cashflow import CashFlowEntry, CashFlowParty     # noqa: E402
 from hdc.models.materials import PurchaseV2, Supplier, SupplierLedger  # noqa: E402
 from hdc.models.office import OfficeStaff                           # noqa: E402
 from hdc.models.projects import Project                             # noqa: E402
@@ -542,6 +542,51 @@ class AllEntriesControlTest(unittest.TestCase):
         fhtml = filtered.get_data(as_text=True)
         self.assertIn('AEC Badge Worker', fhtml)
         self.assertNotIn('AEC Manualmarker', fhtml)
+
+    def test_entries_party_type_and_category_filters(self):
+        db.session.add_all([
+            CashFlowParty(name='Filter Supplier', party_type='supplier'),
+            CashFlowParty(name='Filter Worker', party_type='worker'),
+        ])
+        db.session.commit()
+        supplier_txn = AccountTransaction(
+            date=_pkt_today(), amount=1111.0, amount_minor=to_minor(1111.0),
+            type='party_payment', from_account_id=self.cash_id,
+            executed_by_account_id=self.cash_id, category='expense',
+            party_name='Filter Supplier', reference_id='SUP-MARK-1', note='supplier marker note', is_void=False)
+        salary_txn = AccountTransaction(
+            date=_pkt_today(), amount=1222.0, amount_minor=to_minor(1222.0),
+            type='salary_payment', from_account_id=self.cash_id,
+            executed_by_account_id=self.cash_id, category='salary',
+            party_name='Filter Worker', related_entity_type='worker',
+            related_entity_id=424242, reference_id='SAL-MARK-1', note='salary marker note', is_void=False)
+        db.session.add_all([supplier_txn, salary_txn])
+        db.session.commit()
+        db.session.expire_all()
+
+        page = self.client.get(ENTRIES_URL)
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        # Both filters live in the compact filter bar, row markers visible.
+        self.assertIn('Party Type', html)
+        self.assertIn('name="category"', html)
+        self.assertIn('SUP-MARK-1', html)
+        self.assertIn('SAL-MARK-1', html)
+
+        by_supplier = self.client.get(ENTRIES_URL + '?party_type=supplier')
+        bhtml = by_supplier.get_data(as_text=True)
+        self.assertIn('SUP-MARK-1', bhtml)
+        self.assertNotIn('SAL-MARK-1', bhtml)
+
+        by_worker = self.client.get(ENTRIES_URL + '?party_type=worker')
+        whtml = by_worker.get_data(as_text=True)
+        self.assertIn('SAL-MARK-1', whtml)
+        self.assertNotIn('SUP-MARK-1', whtml)
+
+        by_category = self.client.get(ENTRIES_URL + '?category=salary')
+        chtml = by_category.get_data(as_text=True)
+        self.assertIn('SAL-MARK-1', chtml)
+        self.assertNotIn('SUP-MARK-1', chtml)
 
 
 if __name__ == '__main__':
