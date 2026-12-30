@@ -545,7 +545,7 @@ def get_money_flows_grouped() -> Dict[str, List[Dict]]:
     }
 
 
-def get_pending_payables_detailed():
+def get_pending_payables_detailed(worker_snapshots=None):
     """Aggregate pending across all payable modules for Money Center.
 
     Returns dict with:
@@ -563,9 +563,10 @@ def get_pending_payables_detailed():
     workers_pending = []
     try:
         workers = Worker.query.filter(Worker.active_status == True).order_by(Worker.name.asc()).all()
-        worker_snapshots = _worker_payable_snapshots([w.id for w in workers])
+        if worker_snapshots is None:
+            worker_snapshots = _worker_payable_snapshots([w.id for w in workers])
         for w in workers:
-            snap = worker_snapshots[w.id]
+            snap = worker_snapshots.get(w.id) or {}
             pending = float(snap.get("payable") or 0.0)
             if pending > 0.01:
                 workers_pending.append({

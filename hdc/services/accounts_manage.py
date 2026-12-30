@@ -89,7 +89,7 @@ SHOW_MODES = ("active", "inactive", "archived", "all")
 # Listing
 # ---------------------------------------------------------------------------
 
-def _balances_map():
+def _balances_map(openings=None):
     """Derive every account's balance from the ledger (opening + in − out).
 
     Voided transactions are ignored, matching ``services/accounts.py``.  Done
@@ -117,11 +117,12 @@ def _balances_map():
             .outerjoin(outgoing_sq, outgoing_sq.c.account_id == Account.id)
             .all())
 
-    opening = {int(a.id): float(a.opening_balance or 0.0) for a in Account.query.all()}
+    if openings is None:
+        openings = {int(a.id): float(a.opening_balance or 0.0) for a in Account.query.all()}
     out = {}
     for acc_id, incoming, outgoing in rows:
         acc_id = int(acc_id)
-        out[acc_id] = float(opening.get(acc_id, 0.0)
+        out[acc_id] = float(openings.get(acc_id, 0.0)
                             + float(incoming or 0.0)
                             - float(outgoing or 0.0))
     return out
@@ -222,7 +223,7 @@ def list_manage_accounts(*, show='active', include_auto_person=True):
     # ``all`` intentionally applies no status filter.
 
     rows = q.order_by(Account.name.asc(), Account.id.asc()).all()
-    balances = _balances_map()
+    balances = _balances_map({int(a.id): float(a.opening_balance or 0.0) for a in rows})
     txn_counts = _txn_counts_map()
 
     items = []
