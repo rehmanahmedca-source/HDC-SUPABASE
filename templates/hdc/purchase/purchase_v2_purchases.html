@@ -36,13 +36,25 @@
                 <option value="{{ m.id }}" {% if selected_material_id == m.id %}selected{% endif %}>{{ m.name }} ({{ m.unit or '' }})</option>
                 {% endfor %}
             </select>
+            <select name="project_id" id="purFilterProject" class="form-select form-select-sm" style="min-width:170px" title="Delivered to project">
+                <option value="">All Projects</option>
+                {% for p in projects %}
+                <option value="{{ p.id }}" {% if selected_project_id == p.id %}selected{% endif %}>{{ p.name }}</option>
+                {% endfor %}
+            </select>
+            <select name="stage_id" id="purFilterStage" class="form-select form-select-sm" style="min-width:170px" title="Delivered to stage">
+                <option value="">All Stages</option>
+                {% for s in stages %}
+                <option value="{{ s.id }}" data-project-id="{{ s.project_id }}" {% if selected_stage_id == s.id %}selected{% endif %}>{{ s.name }}</option>
+                {% endfor %}
+            </select>
             <div class="input-group input-group-sm" style="width:auto">
                 <input type="date" name="date_from" class="form-control" value="{{ filter_date_from }}" title="From date">
                 <span class="input-group-text">to</span>
                 <input type="date" name="date_to" class="form-control" value="{{ filter_date_to }}" title="To date">
             </div>
             <button type="submit" class="btn btn-sm btn-mint"><i class="fas fa-filter me-1"></i>Filter</button>
-            {% if selected_supplier_id or filter_po_number or selected_material_id or selected_category_id != '' or filter_date_from or filter_date_to %}
+            {% if selected_supplier_id or filter_po_number or selected_material_id or selected_project_id or selected_stage_id or selected_category_id != '' or filter_date_from or filter_date_to %}
             <a href="{{ url_for('hdc_purchase_v2_purchases') }}" class="btn btn-sm btn-outline-secondary">Clear</a>
             {% endif %}
             <a href="{{ url_for('hdc_purchase_v2_purchases') }}" class="btn btn-sm btn-outline-dark" title="All categories">All Categories</a>
@@ -55,13 +67,14 @@
     <div class="card-body py-2 d-flex flex-wrap gap-2 align-items-center">
         <span class="small text-muted me-1"><i class="fas fa-layer-group me-1"></i>By category (filtered rows):</span>
         <a href="{{ url_for('hdc_purchase_v2_purchases', supplier_id=selected_supplier_id or '', po_number=filter_po_number,
-                            material_id=selected_material_id or '', date_from=filter_date_from, date_to=filter_date_to) }}"
+                            material_id=selected_material_id or '', project_id=selected_project_id or '', stage_id=selected_stage_id or '', date_from=filter_date_from, date_to=filter_date_to) }}"
            class="btn btn-sm {% if selected_category_id == '' %}btn-dark{% else %}btn-outline-dark{% endif %}">
             All Categories <span class="badge bg-light text-dark ms-1">Rs {{ "{:,.0f}".format(total or 0) }}</span>
         </a>
         {% for c in category_totals %}
         <a href="{{ url_for('hdc_purchase_v2_purchases', category_id=c.category_id, supplier_id=selected_supplier_id or '',
                             po_number=filter_po_number, material_id=selected_material_id or '',
+                            project_id=selected_project_id or '', stage_id=selected_stage_id or '',
                             date_from=filter_date_from, date_to=filter_date_to) }}"
            class="btn btn-sm {% if selected_category_id != '' and selected_category_id == c.category_id %}btn-primary{% else %}btn-outline-secondary{% endif %}"
            title="{{ c.rows }} line(s) · {{ '{:,.2f}'.format(c.quantity or 0) }} qty">
@@ -197,7 +210,12 @@
                     <td class="small">{{ r.date or (r.created_at.strftime('%Y-%m-%d') if r.created_at else '-') }}</td>
                     <td class="small text-muted" title="Entry created at">{{ r.created_at.strftime('%Y-%m-%d %H:%M') if r.created_at else '-' }}</td>
                     <td><span class="fw-semibold">{{ r.supplier.name if r.supplier else '-' }}</span></td>
-                    <td>{{ r.material.name if r.material else '-' }} <small class="text-muted">({{ r.material.unit if r.material else '' }})</small></td>
+                    <td>{{ r.material.name if r.material else '-' }} <small class="text-muted">({{ r.material.unit if r.material else '' }})</small>
+                        {% set scopes = (delivered_to_map.get(r.id) if delivered_to_map else []) or [] %}
+                        {% if scopes %}
+                        <div class="small text-muted" title="Project — Stage this PO was delivered to"><i class="fas fa-location-dot me-1"></i>{{ scopes|join(' · ') }}</div>
+                        {% endif %}
+                    </td>
                     <td>
                         {% set row_category = (r.category.name if r.category else (r.material.category.name if r.material and r.material.category else 'Uncategorized')) %}
                         <span class="badge {% if r.category or (r.material and r.material.category) %}bg-dark{% else %}bg-warning text-dark{% endif %}">
@@ -469,5 +487,25 @@ function setSelectVal(id, val) {
         if (el.options[i].value == val) { el.selectedIndex = i; break; }
     }
 }
+// Project filter narrows the Stage filter to that project's stages
+// (all stages stay available when no project is chosen).
+(function () {
+    var projSel = document.getElementById('purFilterProject');
+    var stageSel = document.getElementById('purFilterStage');
+    if (!projSel || !stageSel) return;
+    function filterStages() {
+        var pid = projSel.value || '';
+        for (var i = 0; i < stageSel.options.length; i++) {
+            var opt = stageSel.options[i];
+            if (!opt.value) { opt.hidden = false; continue; }
+            opt.hidden = !!pid && opt.getAttribute('data-project-id') !== pid;
+        }
+        if (stageSel.selectedIndex >= 0 && stageSel.options[stageSel.selectedIndex].hidden) {
+            stageSel.selectedIndex = 0;
+        }
+    }
+    projSel.addEventListener('change', filterStages);
+    filterStages();
+})();
 </script>
 {% endblock %}
