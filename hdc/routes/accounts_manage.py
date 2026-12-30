@@ -34,7 +34,9 @@ from sqlalchemy import func, or_
 from hdc.extensions import _admin_only, db
 from hdc.models.accounts import Account, AccountTransaction
 from hdc.models.cashflow import CashDayLock, CashFlowEntry
+from hdc.models.workforce import Worker
 from hdc.services.accounts import _account_dashboard_kpis
+from hdc.services.ledger import _worker_payable_snapshots
 from hdc.services.accounts_manage import (
     CHANNEL_LABELS,
     ENTITY_LABELS,
@@ -101,8 +103,14 @@ def _hub_context():
     summary = manage_summary(accounts)
 
     # All active accounts (including auto person ledgers) drive the KPI strip,
-    # so the hub's money totals agree with the Accounts workspace.
-    kpis = _account_dashboard_kpis()
+    # so the hub's money totals agree with the Accounts workspace.  Worker
+    # payables are snapshotted once here and shared with the pending-payables
+    # builder below, instead of every builder recomputing them.
+    _active_worker_ids = [wid for (wid,) in
+                          db.session.query(Worker.id)
+                          .filter(Worker.active_status == True).all()]  # noqa: E712
+    worker_snapshots = _worker_payable_snapshots(_active_worker_ids)
+    kpis = _account_dashboard_kpis(worker_snapshots=worker_snapshots)
 
     # Today's register movement — the authoritative in/out for the day.
     today_summary = {'total_in': 0.0, 'total_out': 0.0, 'total_transfer': 0.0,
@@ -151,7 +159,7 @@ def _hub_context():
     except Exception:
         money_grouped = {'in': [], 'out': [], 'transfer': []}
     try:
-        money_pending = get_pending_payables_detailed().get('totals', {})
+        money_pending = get_pending_payables_detailed(worker_snapshots=worker_snapshots).get('totals', {})
     except Exception:
         money_pending = {}
 

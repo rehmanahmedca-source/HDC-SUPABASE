@@ -418,12 +418,15 @@ def register(app):
             .all()
             if (r.name or '').strip()
         }, key=lambda x: x.lower())
+        # Distinct names in SQL — loading every personal-expense row just
+        # to deduplicate names in Python grows slower with the table.
         personal_expense_party_names = sorted({
-            _normalize_name_ci(r.beneficiary_name or '')
-            for r in PersonalExpense.query
-            .filter(PersonalExpense.is_void == False)
-            .all()
-            if _normalize_name_ci(r.beneficiary_name or '')
+            _normalize_name_ci(name or '')
+            for (name,) in (db.session.query(PersonalExpense.beneficiary_name)
+                            .filter(PersonalExpense.is_void == False,  # noqa: E712
+                                    PersonalExpense.beneficiary_name.isnot(None))
+                            .distinct().all())
+            if _normalize_name_ci(name or '')
         }, key=lambda x: x.lower())
         return render_template('accounts/accounts.html',
             accounts=accounts,
@@ -861,12 +864,15 @@ def register(app):
             .all()
             if (r.name or '').strip()
         }, key=lambda x: x.lower())
+        # Distinct names in SQL — loading every personal-expense row just
+        # to deduplicate names in Python grows slower with the table.
         personal_expense_party_names = sorted({
-            _normalize_name_ci(r.beneficiary_name or '')
-            for r in PersonalExpense.query
-            .filter(PersonalExpense.is_void == False)
-            .all()
-            if _normalize_name_ci(r.beneficiary_name or '')
+            _normalize_name_ci(name or '')
+            for (name,) in (db.session.query(PersonalExpense.beneficiary_name)
+                            .filter(PersonalExpense.is_void == False,  # noqa: E712
+                                    PersonalExpense.beneficiary_name.isnot(None))
+                            .distinct().all())
+            if _normalize_name_ci(name or '')
         }, key=lambda x: x.lower())
 
         project_receivable_rows = _running_projects_receivable_rows()

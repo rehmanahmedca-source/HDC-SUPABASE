@@ -17,7 +17,7 @@ from hdc.models.cashflow import CashFlowEntry, CashFlowParty
 from hdc.models.materials import PurchaseV2, Supplier, SupplierLedger, UsageLogV2
 from hdc.models.office import OfficeExpense, OfficeStaff, OfficeStaffLedger
 from hdc.models.projects import Project, Stage
-from hdc.models.subcontract import SubcontractPayment, Subcontractor
+from hdc.models.subcontract import SubcontractAttendance, SubcontractPayment, Subcontractor
 from hdc.models.workforce import LabourLedger, Worker
 from hdc.services.ledger import _worker_payable_snapshots, _is_linked_office_salary_expense, _office_staff_ledger_snapshot, _remove_office_salary_expense_for_ledger, _sync_office_staff_expense_from_ledger, _worker_payable_snapshot
 from hdc.services.lookups import _ensure_expense_category, _ensure_expense_category_by_id
@@ -2887,7 +2887,7 @@ def _create_accounts_transaction_with_sync(payload):
         return False, f'Transaction sync failed: {ex}', []
 
 
-def _account_dashboard_kpis(date_from=None, date_to=None):
+def _account_dashboard_kpis(date_from=None, date_to=None, worker_snapshots=None):
     bal = _account_balance_map()
     rows = _account_rows_active()
     by_id = {int(a.id): a for a in rows}
@@ -2908,22 +2908,15 @@ def _account_dashboard_kpis(date_from=None, date_to=None):
         if tp in _ACCOUNT_PROJECT_FLOW_TYPES:
             if float(value or 0.0) > 0:
                 receivable += float(value or 0.0)
-    _, payable_total = _accounts_payable_breakdown_rows()
+    _, payable_total = _accounts_payable_breakdown_rows(worker_snapshots=worker_snapshots)
     payable = float(payable_total or 0.0)
 
-    q = db.session.query(
+    # One pass over the ledger for every KPI sum + the entry count (was
+    # three separate full-history scans).  Predicates are verbatim copies of
+    # the three queries this replaced, so every total is unchanged.
+    _kpi_q = db.session.query(
         func.coalesce(func.sum(case((func.lower(AccountTransaction.category) == 'income', AccountTransaction.amount), else_=0.0)), 0.0),
-        func.coalesce(func.sum(case((func.lower(AccountTransaction.category).in_(('expense', 'purchase', 'payroll', 'advance')), AccountTransaction.amount), else_=0.0)), 0.0)
-    ).filter(AccountTransaction.is_void == False)
-    if date_from:
-        q = q.filter(AccountTransaction.date >= date_from)
-    if date_to:
-        q = q.filter(AccountTransaction.date <= date_to)
-    income_total, expense_total = q.first() or (0.0, 0.0)
-    income_total = float(income_total or 0.0)
-    expense_total = float(expense_total or 0.0)
-
-    sq = db.session.query(
+        func.coalesce(func.sum(case((func.lower(AccountTransaction.category).in_(('expense', 'purchase', 'payroll', 'advance')), AccountTransaction.amount), else_=0.0)), 0.0),
         func.coalesce(func.sum(case((
             and_(
                 func.lower(func.coalesce(AccountTransaction.category, '')).in_(('expense', 'purchase', 'payroll', 'advance')),
@@ -2948,21 +2941,20 @@ def _account_dashboard_kpis(date_from=None, date_to=None):
             ),
             AccountTransaction.amount
         ), else_=0.0)), 0.0),
+        func.count(AccountTransaction.id),
     ).filter(AccountTransaction.is_void == False)
     if date_from:
-        sq = sq.filter(AccountTransaction.date >= date_from)
+        _kpi_q = _kpi_q.filter(AccountTransaction.date >= date_from)
     if date_to:
-        sq = sq.filter(AccountTransaction.date <= date_to)
-    labour_expense_total, material_expense_total, purchased_expense_total = sq.first() or (0.0, 0.0, 0.0)
-    labour_expense_total = float(labour_expense_total or 0.0)
-    material_expense_total = float(material_expense_total or 0.0)
-    purchased_expense_total = float(purchased_expense_total or 0.0)
-    entries_q = db.session.query(func.count(AccountTransaction.id)).filter(AccountTransaction.is_void == False)
-    if date_from:
-        entries_q = entries_q.filter(AccountTransaction.date >= date_from)
-    if date_to:
-        entries_q = entries_q.filter(AccountTransaction.date <= date_to)
-    entries_total = int(entries_q.scalar() or 0)
+        _kpi_q = _kpi_q.filter(AccountTransaction.date <= date_to)
+    (_income, _expense, _labour, _material, _purchased, _entries) = (
+        _kpi_q.first() or (0.0, 0.0, 0.0, 0.0, 0.0, 0))
+    income_total = float(_income or 0.0)
+    expense_total = float(_expense or 0.0)
+    labour_expense_total = float(_labour or 0.0)
+    material_expense_total = float(_material or 0.0)
+    purchased_expense_total = float(_purchased or 0.0)
+    entries_total = int(_entries or 0)
 
     # Material that has actually been consumed on site (from the purchase-v2
     # usage log).  This is a *memo* figure, deliberately kept out of
@@ -3008,7 +3000,7 @@ def _account_dashboard_kpis(date_from=None, date_to=None):
     }
 
 
-def _accounts_payable_breakdown_rows():
+def _accounts_payable_breakdown_rows(worker_snapshots=None):
     rows = []
     total = 0.0
 
@@ -3016,9 +3008,10 @@ def _accounts_payable_breakdown_rows():
                .filter(Worker.active_status == True)
                .order_by(Worker.name.asc(), Worker.id.asc())
                .all())
-    worker_snapshots = _worker_payable_snapshots([w.id for w in workers])
+    if worker_snapshots is None:
+        worker_snapshots = _worker_payable_snapshots([w.id for w in workers])
     for w in workers:
-        snap = worker_snapshots[w.id]
+        snap = worker_snapshots.get(w.id) or {}
         pending = float(snap.get('payable') or 0.0)
         if pending <= 1e-6:
             continue
@@ -3031,22 +3024,69 @@ def _accounts_payable_breakdown_rows():
         total += pending
 
     subs = Subcontractor.query.order_by(Subcontractor.name.asc(), Subcontractor.id.asc()).all()
-    for s in subs:
-        pending = max(0.0, float(s.payable_balance or 0.0))
-        if pending <= 1e-6:
-            continue
-        scope = []
-        if getattr(s, 'project', None) and getattr(s.project, 'name', None):
-            scope.append(s.project.name)
-        if getattr(s, 'stage_rel', None) and getattr(s.stage_rel, 'name', None):
-            scope.append(s.stage_rel.name)
-        rows.append({
-            'kind': 'Subcontractor Wages',
-            'name': (s.name or f'Subcontractor #{s.id}'),
-            'detail': (' / '.join(scope) if scope else (s.subcontractor_code or f'SUB-{s.id}')),
-            'amount': pending,
-        })
-        total += pending
+    if subs:
+        # Batched equivalent of the per-row payable_balance property chain
+        # (payable_amount capped by contract-minus-retention, minus cleared
+        # payments/settlements; logged progress only counts present days) —
+        # three grouped queries + name maps instead of ~4 queries per
+        # subcontractor.  Same arithmetic and threshold as the property.
+        sub_ids = [s.id for s in subs]
+        cleared_map = {}
+        for sid, paid_sum, settled_sum in (
+                db.session.query(
+                    SubcontractPayment.subcontractor_id,
+                    func.coalesce(func.sum(case((
+                        func.trim(func.lower(func.coalesce(SubcontractPayment.entry_type, 'payment'))) != 'settlement',
+                        SubcontractPayment.amount), else_=0.0)), 0.0),
+                    func.coalesce(func.sum(case((
+                        func.trim(func.lower(func.coalesce(SubcontractPayment.entry_type, 'payment'))) == 'settlement',
+                        SubcontractPayment.amount), else_=0.0)), 0.0),
+                ).filter(SubcontractPayment.subcontractor_id.in_(sub_ids),
+                         SubcontractPayment.is_void == False)  # noqa: E712
+                .group_by(SubcontractPayment.subcontractor_id).all()):
+            cleared_map[int(sid)] = float(paid_sum or 0.0) + float(settled_sum or 0.0)
+        logged_map = {int(sid): float(total_pct or 0.0) for sid, total_pct in
+                      db.session.query(
+                          SubcontractAttendance.subcontractor_id,
+                          func.coalesce(func.sum(SubcontractAttendance.work_done_pct), 0.0))
+                      .filter(SubcontractAttendance.subcontractor_id.in_(sub_ids),
+                              SubcontractAttendance.present_count > 0)
+                      .group_by(SubcontractAttendance.subcontractor_id).all()}
+        proj_ids = {s.project_id for s in subs if s.project_id}
+        stage_ids = {s.stage_id for s in subs if s.stage_id}
+        proj_names = ({int(pr.id): (pr.name or '') for pr in
+                       Project.query.filter(Project.id.in_(proj_ids)).all()}
+                      if proj_ids else {})
+        stage_names = ({int(st.id): (st.name or '') for st in
+                        Stage.query.filter(Stage.id.in_(stage_ids)).all()}
+                       if stage_ids else {})
+        for s in subs:
+            if (s.contract_type or '') == 'sqft':
+                contract_value = float(s.rate_per_sqft or 0.0) * float(s.total_sqft or 0.0)
+            else:
+                contract_value = float(s.lump_sum_amount or 0.0)
+            cap = max(0.0, contract_value
+                      - contract_value * float(s.retention_percentage or 0.0) / 100.0)
+            logged_pct = max(0.0, min(100.0, logged_map.get(s.id, 0.0)))
+            manual_pct = float(s.work_done_percentage or 0.0)
+            eff_pct = max(0.0, min(100.0, manual_pct if manual_pct > 0 else logged_pct))
+            gross = contract_value * eff_pct / 100.0
+            payable_amount = max(0.0, min(gross, cap))
+            pending = max(0.0, payable_amount - cleared_map.get(s.id, 0.0))
+            if pending <= 1e-6:
+                continue
+            scope = []
+            if s.project_id and proj_names.get(s.project_id):
+                scope.append(proj_names[s.project_id])
+            if s.stage_id and stage_names.get(s.stage_id):
+                scope.append(stage_names[s.stage_id])
+            rows.append({
+                'kind': 'Subcontractor Wages',
+                'name': (s.name or f'Subcontractor #{s.id}'),
+                'detail': (' / '.join(scope) if scope else (s.subcontractor_code or f'SUB-{s.id}')),
+                'amount': pending,
+            })
+            total += pending
 
     debit_map = dict(
         db.session.query(

@@ -34,7 +34,7 @@ from decimal import Decimal, InvalidOperation
 from datetime import datetime, timedelta
 
 from flask import current_app
-from sqlalchemy import func, or_
+from sqlalchemy import and_, case, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
@@ -2200,14 +2200,110 @@ def day_positions(day, *, refresh=False):
     from hdc.services.record_permissions import exact_access_enabled
     readonly = (has_request_context() and exact_access_enabled(current_user) and
                 request.method in ('GET', 'HEAD', 'OPTIONS'))
+    accounts = _money_accounts()
+    account_ids = [int(a.id) for a in accounts]
+    prev_day = day - timedelta(days=1)
+
+    # Batched inputs — the per-account path this replaced ran ~8 queries per
+    # account (position, previous-locked, two opening sums over all history,
+    # four movement sums) plus a full account-table load inside every
+    # movement call, which made the Accounts hub (yesterday's expected
+    # closing) and the day-close screen slower the longer the ledger grew.
+    # The arithmetic below is the same per-account logic grouped: opening
+    # falls back to each account's latest locked position, else the ledger
+    # balance before ``day``; movements split transfer vs ordinary in SQL.
+    existing = {}
+    prev_locked = {}
+    in_before, out_before = {}, {}
+    move_in, move_out, move_tin, move_tout = {}, {}, {}, {}
+    if account_ids:
+        existing = {int(p.account_id): p for p in
+                    CashDayAccountPosition.query
+                    .filter(CashDayAccountPosition.position_date == day,
+                            CashDayAccountPosition.account_id.in_(account_ids))
+                    .all()}
+        latest_locked = (db.session.query(
+                             CashDayAccountPosition.account_id.label('account_id'),
+                             func.max(CashDayAccountPosition.position_date).label('max_date'))
+                         .filter(CashDayAccountPosition.account_id.in_(account_ids),
+                                 CashDayAccountPosition.position_date <= prev_day,
+                                 CashDayAccountPosition.is_locked == True)  # noqa: E712
+                         .group_by(CashDayAccountPosition.account_id)
+                         .subquery())
+        for _aid, _counted, _expected in (
+                db.session.query(CashDayAccountPosition.account_id,
+                                 CashDayAccountPosition.counted_minor,
+                                 CashDayAccountPosition.expected_closing_minor)
+                .join(latest_locked,
+                      and_(CashDayAccountPosition.account_id == latest_locked.c.account_id,
+                           CashDayAccountPosition.position_date == latest_locked.c.max_date))
+                .filter(CashDayAccountPosition.is_locked == True)  # noqa: E712
+                .all()):
+            prev_locked[int(_aid)] = (_counted, _expected)
+
+        minor_expr = _tx_minor_expr()
+        in_before = {int(a): int(v or 0) for a, v in db.session.query(
+            AccountTransaction.to_account_id,
+            func.coalesce(func.sum(minor_expr), 0))
+            .filter(AccountTransaction.to_account_id.in_(account_ids),
+                    AccountTransaction.is_void == False,  # noqa: E712
+                    AccountTransaction.date < day)
+            .group_by(AccountTransaction.to_account_id).all()}
+        out_before = {int(a): int(v or 0) for a, v in db.session.query(
+            AccountTransaction.from_account_id,
+            func.coalesce(func.sum(minor_expr), 0))
+            .filter(AccountTransaction.from_account_id.in_(account_ids),
+                    AccountTransaction.is_void == False,  # noqa: E712
+                    AccountTransaction.date < day)
+            .group_by(AccountTransaction.from_account_id).all()}
+        for _aid, _amt, _tfr in (db.session.query(
+                AccountTransaction.to_account_id,
+                func.coalesce(func.sum(case(
+                    (AccountTransaction.type != 'transfer', minor_expr), else_=0)), 0),
+                func.coalesce(func.sum(case(
+                    (AccountTransaction.type == 'transfer', minor_expr), else_=0)), 0))
+            .filter(AccountTransaction.to_account_id.in_(account_ids),
+                    AccountTransaction.is_void == False,  # noqa: E712
+                    AccountTransaction.date == day)
+            .group_by(AccountTransaction.to_account_id).all()):
+            move_in[int(_aid)] = int(_amt or 0)
+            move_tin[int(_aid)] = int(_tfr or 0)
+        for _aid, _amt, _tfr in (db.session.query(
+                AccountTransaction.from_account_id,
+                func.coalesce(func.sum(case(
+                    (AccountTransaction.type != 'transfer', minor_expr), else_=0)), 0),
+                func.coalesce(func.sum(case(
+                    (AccountTransaction.type == 'transfer', minor_expr), else_=0)), 0))
+            .filter(AccountTransaction.from_account_id.in_(account_ids),
+                    AccountTransaction.is_void == False,  # noqa: E712
+                    AccountTransaction.date == day)
+            .group_by(AccountTransaction.from_account_id).all()):
+            move_out[int(_aid)] = int(_amt or 0)
+            move_tout[int(_aid)] = int(_tfr or 0)
+
+    def _opening_for(acc):
+        prev = prev_locked.get(int(acc.id))
+        if prev is not None:
+            counted, expected_prev = prev
+            if counted is not None:
+                return int(counted)
+            if expected_prev is not None:
+                return int(expected_prev)
+        opening_minor = int(
+            getattr(acc, 'opening_balance_minor', None)
+            or to_minor(acc.opening_balance or 0))
+        return (opening_minor
+                + in_before.get(int(acc.id), 0)
+                - out_before.get(int(acc.id), 0))
+
     positions = []
-    for acc in _money_accounts():
-        pos = (CashDayAccountPosition.query
-               .filter(CashDayAccountPosition.position_date == day,
-                       CashDayAccountPosition.account_id == int(acc.id))
-               .first())
-        opening = _minor_opening_for(acc, day)
-        amount_in, amount_out, t_in, t_out = _day_movement(acc, day)
+    for acc in accounts:
+        pos = existing.get(int(acc.id))
+        opening = _opening_for(acc)
+        amount_in = move_in.get(int(acc.id), 0)
+        amount_out = move_out.get(int(acc.id), 0)
+        t_in = move_tin.get(int(acc.id), 0)
+        t_out = move_tout.get(int(acc.id), 0)
         expected = opening + amount_in + t_in - amount_out - t_out
 
         if readonly:
