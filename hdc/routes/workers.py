@@ -801,6 +801,12 @@ def register(app):
         if row.entry_type == 'work':
             flash('Work entries cannot be edited.', 'warning')
             return redirect(url_for('hdc_worker_ledger', wid=wid))
+        if 'CF_ENTRY_ID:' in (row.notes or ''):
+            # Mirrored from a Record Money (Labour & Wages) entry: the cash
+            # lives on that entry, so editing only this row would desync the
+            # worker balance from the accounts.  Change it there instead.
+            flash('This entry came from Record Money — record the change as a transaction there so the worker balance and the cash stay in step.', 'warning')
+            return redirect(url_for('hdc_worker_ledger', wid=wid))
         if row.is_void:
             flash('Voided entry cannot be edited.', 'warning')
             return redirect(url_for('hdc_worker_ledger', wid=wid))
@@ -868,6 +874,11 @@ def register(app):
         if row.entry_type == 'work':
             flash('Work entries cannot be voided.', 'warning')
             return redirect(url_for('hdc_worker_ledger', wid=wid))
+        if 'CF_ENTRY_ID:' in (row.notes or ''):
+            # Voiding only this row would leave the Record Money entry's cash
+            # live while the worker looks unpaid again — void it there.
+            flash('This entry came from Record Money — void the transaction there so the worker balance and the cash stay in step.', 'warning')
+            return redirect(url_for('hdc_worker_ledger', wid=wid))
         if row.is_void:
             flash('Ledger entry is already voided.', 'info')
             return redirect(url_for('hdc_worker_ledger', wid=wid))
@@ -903,6 +914,9 @@ def register(app):
             return redirect(url_for('hdc_worker_ledger', wid=wid))
         if row.entry_type not in ('advance', 'payment', 'tip', 'settlement'):
             flash('Only advance/payment/tip/settlement entries can be restored manually.', 'warning')
+            return redirect(url_for('hdc_worker_ledger', wid=wid))
+        if 'CF_ENTRY_ID:' in (row.notes or ''):
+            flash('This entry came from Record Money — restore the transaction there so the worker balance and the cash stay in step.', 'warning')
             return redirect(url_for('hdc_worker_ledger', wid=wid))
         if not row.is_void:
             flash('Ledger entry is already active.', 'info')

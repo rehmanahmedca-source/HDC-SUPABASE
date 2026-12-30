@@ -4,8 +4,9 @@
 {% set dir = sel.get('direction') or '' %}
 {% set err = txn_error or '' %}
 {% set selected_rules = (category_rules or {}).get(sel.get('category_id'), {}) %}
-{% set more_has_values = v.get('party_name') or v.get('project_id') or v.get('subcategory_id') or v.get('subcategory_ids') or v.get('reference') or v.get('description') or v.get('note') or selected_rules.get('party_mode') == 'required' or selected_rules.get('project_mode') == 'required' %}
+{% set more_has_values = v.get('party_name') or v.get('project_id') or v.get('subcategory_id') or v.get('subcategory_ids') or v.get('reference') or v.get('description') or v.get('note') or v.get('worker_id') or v.get('worker_tip') or v.get('worker_advance') or selected_rules.get('party_mode') == 'required' or selected_rules.get('project_mode') == 'required' %}
 {% set material_active = dir == 'out' and selected_rules.get('multiple_subcategories') %}
+{% set worker_wage_active = dir == 'out' and selected_rules.get('worker_wage') %}
 
 {% macro txn_material_item_row(index, item, category_rows) %}
 <div class="hdc-txn-material-row" data-material-item-row data-row-index="{{ index }}">
@@ -175,6 +176,7 @@
                         data-loan-effect="{{ rules.get('loan_effect', '') }}"
                         data-project-effect="{{ rules.get('project_effect', '') }}"
                         data-multiple-subcategories="{{ 'true' if rules.get('multiple_subcategories') else 'false' }}"
+                        data-worker-wage="{{ 'true' if rules.get('worker_wage') else 'false' }}"
                         {% if sel.get('category_id') == c.id %}selected{% endif %}>{{ c.name }}</option>
                 {% endfor %}
             </select>
@@ -198,7 +200,7 @@
                     <div class="hdc-field-error" data-error-for="project_id" hidden></div>
                 </div>
 
-                <div class="hdc-field" id="txnPartyField" data-field="party">
+                <div class="hdc-field" id="txnPartyField" data-field="party" {% if worker_wage_active %}hidden{% endif %}>
                     <label class="form-label" for="txnPartyInput" id="txnPartyLabel">
                         <span id="txnPartyLabelText">Person / business</span>
                         <span class="hdc-req" id="txnPartyReq" hidden aria-hidden="true">*</span>
@@ -206,7 +208,7 @@
                     <input type="text" id="txnPartyInput" class="form-control" data-combo-input
                            placeholder="Search a name" autocomplete="off"
                            role="combobox" aria-expanded="false" aria-autocomplete="list">
-                    <select name="party_name" id="txnParty" class="form-select">
+                    <select name="party_name" id="txnParty" class="form-select" {% if worker_wage_active %}disabled{% endif %}>
                         <option value="">Choose person or business…</option>
                         {% for p in parties %}
                         <option value="{{ p.name }}" data-party-type="{{ p.party_type or 'other' }}"
@@ -218,6 +220,54 @@
                     <div class="hdc-field-error" data-error-for="party_name" hidden></div>
                 </div>
 
+                {# Labour & Wages: the party is a worker, picked by identity —
+                   the panel below then shows what is payable to them. #}
+                <div class="hdc-field" id="txnWorkerField" data-field="worker" {% if not worker_wage_active %}hidden{% endif %}>
+                    <label class="form-label" for="txnWorkerInput" id="txnWorkerLabel">
+                        <span>Worker / labour</span>
+                        <span class="hdc-req" id="txnWorkerReq" {% if not worker_wage_active %}hidden{% endif %} aria-hidden="true">*</span>
+                    </label>
+                    <input type="text" id="txnWorkerInput" class="form-control" data-combo-input
+                           placeholder="Search worker" autocomplete="off"
+                           role="combobox" aria-expanded="false" aria-autocomplete="list"
+                           {% if not worker_wage_active %}disabled{% endif %}>
+                    <select name="worker_id" id="txnWorker" class="form-select" {% if not worker_wage_active %}disabled{% endif %}>
+                        <option value="">Choose worker…</option>
+                        {% for w in txn_workers %}
+                        <option value="{{ w.id }}"
+                                data-payable="{{ w.payable }}" data-earned="{{ w.earned }}"
+                                data-paid="{{ w.paid }}" data-advanced="{{ w.advanced }}"
+                                data-settled="{{ w.settled }}"
+                                data-active="{{ 'true' if w.active else 'false' }}"
+                                {% if v.get('worker_id')|string == w.id|string %}selected{% endif %}>{{ w.name }}{% if not w.active %} (suspended){% endif %}</option>
+                        {% endfor %}
+                    </select>
+                    <div class="hdc-field-hint" id="txnWorkerHint" hidden></div>
+                    <div class="hdc-field-error" data-error-for="worker_id" hidden></div>
+                </div>
+
+        </div>
+
+        <div class="hdc-txn-worker-panel" id="txnWorkerPanel" {% if not worker_wage_active %}hidden{% endif %}>
+            <div class="hdc-worker-payable" id="txnWorkerSummary" role="status" aria-live="polite"></div>
+            <div class="hdc-txn-grid hdc-txn-worker-split" id="txnWorkerSplit" hidden>
+                <div class="hdc-field">
+                    <label class="form-label" for="txnWorkerTip">Tip (Rs) <span class="hdc-optional">optional</span></label>
+                    <input type="text" inputmode="decimal" autocomplete="off" name="worker_tip"
+                           id="txnWorkerTip" class="form-control" placeholder="0"
+                           value="{{ v.get('worker_tip', '') }}" maxlength="30" disabled>
+                    <div class="hdc-field-error" data-error-for="worker_tip" hidden></div>
+                </div>
+                <div class="hdc-field">
+                    <label class="form-label" for="txnWorkerAdvance">Advance (Rs)</label>
+                    <input type="text" inputmode="decimal" autocomplete="off" name="worker_advance"
+                           id="txnWorkerAdvance" class="form-control" placeholder="0"
+                           value="{{ v.get('worker_advance', '') }}" maxlength="30" disabled>
+                    <div class="hdc-field-hint" id="txnWorkerAdvanceHint" hidden></div>
+                    <div class="hdc-field-error" data-error-for="worker_advance" hidden></div>
+                </div>
+            </div>
+            <div class="hdc-txn-help" id="txnWorkerExcessHelp" hidden></div>
         </div>
 
         <div class="hdc-txn-material-items" id="txnMaterialItemsField" {% if not material_active %}hidden{% endif %}>

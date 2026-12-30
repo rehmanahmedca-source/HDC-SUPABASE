@@ -33,6 +33,7 @@ Layer: ``services`` — may import models, utils and other services.
 
 from __future__ import annotations
 
+import re
 import secrets
 from itertools import zip_longest
 
@@ -41,11 +42,14 @@ from sqlalchemy import func
 
 from hdc.extensions import db
 from hdc.models.accounts import Account
-from hdc.models.cashflow import CashFlowCategory, CashFlowSubcategory
+from hdc.models.cashflow import CashFlowCategory, CashFlowEntry, CashFlowSubcategory
 from hdc.models.projects import Project
-from hdc.services.accounts import _create_account
+from hdc.models.workforce import Worker
+from hdc.services.accounts import _compute_excess_split, _create_account
 from hdc.services.cashflow_register import (
     MAX_CASH_FLOW_ENTRY_ITEMS,
+    _cf_apply_worker_effect,
+    _cf_category_is_worker_wage,
     _cf_normalize_direction,
     category_options,
     category_rules_map,
@@ -55,6 +59,7 @@ from hdc.services.cashflow_register import (
     save_cf_party,
     subcategory_options,
 )
+from hdc.services.ledger import _worker_payable_snapshot, _worker_payable_snapshots
 from hdc.services.lookups import _next_project_code
 from hdc.utils.dates import _pkt_now_naive, _pkt_today
 from hdc.utils.format import _parse_date, _payload_int
@@ -109,6 +114,9 @@ ENTRY_FORM_FIELDS = (
     'reference',
     'description',
     'note',
+    'worker_id',
+    'worker_tip',
+    'worker_advance',
     'material_quantities',
     'material_units',
     'material_unit_prices',
@@ -182,6 +190,67 @@ def material_items_from_form(form):
             for row in zip_longest(*columns, fillvalue='')]
 
 
+def _parse_form_money(raw):
+    """Parse a money field typed on the form (``1,250.50``, ``Rs 500`` …).
+
+    Returns the float value, or ``None`` when the text is not a number —
+    callers turn that into the validation message the user sees.
+    """
+    text = str(raw or '').strip().replace(',', '').replace('\u00a0', ' ').strip()
+    text = re.sub(r'(?i)^(rs\.?|pkr|₨)\s*', '', text).strip()
+    if text.startswith('(') and text.endswith(')'):
+        text = '-' + text[1:-1].strip()
+    try:
+        return float(text)
+    except (TypeError, ValueError):
+        return None
+
+
+def _plan_worker_wage(form):
+    """Validate a Labour & Wages post and price its payment/tip/advance split.
+
+    The split rule is the Accounts payroll rule
+    (:func:`~hdc.services.accounts._compute_excess_split`): money up to what
+    is payable is *payment*; anything above it must be declared as tip
+    and/or advance.  Raises ``ValueError`` carrying the message the form
+    shows — this function posts nothing.
+    """
+    worker_id = _payload_int(form, 'worker_id')
+    if not worker_id:
+        raise ValueError('Labour & Wages needs a worker — choose who this payment is for.')
+    worker = db.session.get(Worker, int(worker_id))
+    if worker is None:
+        raise ValueError('That worker no longer exists. Choose another worker.')
+    if not worker.active_status:
+        raise ValueError(
+            f'Worker "{worker.name}" is suspended. '
+            'Reactivate the worker before recording a payment.')
+    amount = _parse_form_money(form.get('amount'))
+    if amount is None:
+        raise ValueError('Amount must be a valid number.')
+    if amount <= 0:
+        raise ValueError('Amount must be greater than 0.')
+    tip_raw = str(form.get('worker_tip') or '').strip()
+    advance_raw = str(form.get('worker_advance') or '').strip()
+    tip_req = _parse_form_money(tip_raw) if tip_raw else 0.0
+    advance_req = _parse_form_money(advance_raw) if advance_raw else 0.0
+    if tip_req is None or tip_req < 0:
+        raise ValueError('Tip must be a valid amount of 0 or more.')
+    if advance_req is None or advance_req < 0:
+        raise ValueError('Advance must be a valid amount of 0 or more.')
+    pending = float((_worker_payable_snapshot(int(worker.id)) or {}).get('payable') or 0.0)
+    ok, message, payment_part, tip_part, advance_part, _excess = _compute_excess_split(
+        amount, pending, requested_tip=tip_req, requested_advance=advance_req)
+    if not ok:
+        raise ValueError(message)
+    if tip_part > 1e-6 and not _payload_int(form, 'project_id'):
+        # The mirrored tip Expense is booked against a project (its schema
+        # requires one); a tip with nowhere to land is refused up front.
+        raise ValueError('A tip needs a project — choose the project this wage is for.')
+    return {'worker': worker, 'payment_part': payment_part,
+            'tip_part': tip_part, 'advance_part': advance_part}
+
+
 def create_entry_from_form(form, *, actor=None, commit=True):
     """Post a register entry from a posted New Transaction form.
 
@@ -190,6 +259,17 @@ def create_entry_from_form(form, *, actor=None, commit=True):
     validation — direction, amount, account, transfer legs, category /
     subcategory pairing, project, day lock, overdraft — lives in the engine and
     stays authoritative; this function only marshals the request.
+
+    One category is *not* ordinary, though: Labour & Wages (Spent on a
+    worker-only category) is a worker payment.  For it the worker and the
+    payment/tip/advance split are resolved and validated first
+    (:func:`_plan_worker_wage`), the engine posts the single cash movement,
+    and the components are mirrored into the worker's ledger
+    (:func:`~hdc.services.cashflow_register._cf_apply_worker_effect`) inside
+    the same commit — so Record Money can pay a worker end-to-end, with the
+    same payable arithmetic as the Accounts payroll flow.  An idempotent
+    replay skips the split check: the first post already changed what is
+    payable, and re-pricing the retry would refuse a harmless double-click.
     """
     getlist = getattr(form, 'getlist', None)
     subcategory_ids = getlist('subcategory_ids') if callable(getlist) else form.get('subcategory_ids')
@@ -197,7 +277,21 @@ def create_entry_from_form(form, *, actor=None, commit=True):
         subcategory_ids = []
     elif not isinstance(subcategory_ids, (list, tuple)):
         subcategory_ids = [subcategory_ids]
-    return save_manual_cash_flow_entry(
+
+    worker_plan = None
+    category_id = _payload_int(form, 'category_id')
+    direction = (form.get('direction') or '').strip().lower()
+    if direction == 'out' and category_id:
+        category = db.session.get(CashFlowCategory, int(category_id))
+        if category is not None and _cf_category_is_worker_wage(category):
+            key = (form.get('_idempotency_key') or '').strip()
+            already_posted = bool(key and CashFlowEntry.query
+                                  .filter(CashFlowEntry.idempotency_key == key)
+                                  .first())
+            if not already_posted:
+                worker_plan = _plan_worker_wage(form)
+
+    entry, created = save_manual_cash_flow_entry(
         direction=form.get('direction'),
         amount=form.get('amount'),
         account_id=_payload_int(form, 'account_id'),
@@ -208,9 +302,10 @@ def create_entry_from_form(form, *, actor=None, commit=True):
         subcategory_ids=subcategory_ids,
         material_items=material_items_from_form(form),
         subcategory_name=(form.get('subcategory_name') or '').strip() or None,
-        party_id=(_payload_int(form, 'party_id') or None),
-        party_name=(form.get('party_name') or '').strip() or None,
-        party_type=(form.get('party_type') or '').strip() or 'other',
+        party_id=(None if worker_plan else (_payload_int(form, 'party_id') or None)),
+        party_name=((worker_plan['worker'].name if worker_plan else None)
+                    or (form.get('party_name') or '').strip() or None),
+        party_type=(('worker' if worker_plan else (form.get('party_type') or '').strip() or 'other')),
         description=(form.get('description') or '').strip() or None,
         note=(form.get('note') or '').strip() or None,
         reference=(form.get('reference') or '').strip() or None,
@@ -219,8 +314,18 @@ def create_entry_from_form(form, *, actor=None, commit=True):
         stage_id=(_payload_int(form, 'stage_id') or None),
         idempotency_key=(form.get('_idempotency_key') or '').strip() or None,
         actor=actor,
-        commit=commit,
+        commit=False if worker_plan else commit,
     )
+    if worker_plan is not None:
+        if created:
+            _cf_apply_worker_effect(
+                entry, worker_plan['worker'],
+                payment_part=worker_plan['payment_part'],
+                tip_part=worker_plan['tip_part'],
+                advance_part=worker_plan['advance_part'])
+        if commit:
+            db.session.commit()
+    return entry, created
 
 
 # ---------------------------------------------------------------------------
@@ -322,6 +427,33 @@ def money_accounts(active_only=True):
     return q.order_by(Account.name.asc(), Account.id.asc()).all()
 
 
+def worker_options():
+    """Every worker with what is payable to them right now (the wage picker).
+
+    Suspended workers stay listed — flagged inactive, so the form can warn
+    and the server can refuse — because seeing that wages are owed is still
+    useful; *paying* one is not allowed (the same rule as the worker
+    screens).  Amounts come from the grouped payable snapshots, so this is
+    three queries however long the worker list grows.
+    """
+    workers = Worker.query.order_by(Worker.name.asc(), Worker.id.asc()).all()
+    snapshots = _worker_payable_snapshots([int(w.id) for w in workers])
+    out = []
+    for w in workers:
+        snap = snapshots.get(int(w.id)) or {}
+        out.append({
+            'id': int(w.id),
+            'name': w.name or '',
+            'active': bool(w.active_status),
+            'earned': float(snap.get('earned') or 0.0),
+            'paid': float(snap.get('paid') or 0.0),
+            'advanced': float(snap.get('advanced') or 0.0),
+            'settled': float(snap.get('settled') or 0.0),
+            'payable': float(snap.get('payable') or 0.0),
+        })
+    return out
+
+
 def _selected_subcategory_ids(category_id, values):
     """Active item ids from a saved form draft, scoped to its selected category."""
     raw = (values or {}).get('subcategory_ids') or []
@@ -403,6 +535,9 @@ def entry_form_context(form_values=None, error=None):
         # form asks exactly what the selected category justifies.
         'category_rules': category_rules_map(),
         'parties': party_options(),
+        # The Labour & Wages picker: workers with their current payables, so
+        # choosing who is being paid immediately shows what is owed to them.
+        'txn_workers': worker_options(),
         # Open projects only: money cannot be booked against a project that is
         # finished or cancelled, and offering them is how it happens by accident.
         'projects': open_projects(),

@@ -3599,6 +3599,21 @@ def _accounts_upsert_labour_ledger_txn(worker_row, ledger_row, commit=False):
     et = (ledger_row.entry_type or '').strip().lower()
     if et not in ('payment', 'tip', 'advance'):
         return True, '', []
+    # Rows mirrored from a Record Money (Labour & Wages) entry already moved
+    # cash through that register entry's own ledger transaction — posting a
+    # second, labour-ledger transaction here would count the same money
+    # twice.  The CF_ENTRY_ID:<id> tag in the notes is the link.
+    _cf_notes = ledger_row.notes or ''
+    _cf_pos = _cf_notes.find('CF_ENTRY_ID:')
+    if _cf_pos != -1:
+        _cf_digits = ''
+        for _ch in _cf_notes[_cf_pos + len('CF_ENTRY_ID:'):]:
+            if _ch.isdigit():
+                _cf_digits += _ch
+            else:
+                break
+        if _cf_digits and db.session.get(CashFlowEntry, int(_cf_digits)) is not None:
+            return True, '', []
     st = f'labour_ledger_{et}'
     existing = (AccountTransaction.query
                 .filter(

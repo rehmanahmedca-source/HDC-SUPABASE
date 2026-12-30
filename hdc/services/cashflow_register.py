@@ -1108,6 +1108,140 @@ def _cf_sync_project_effect_void(entry, *, make_void, reason=None):
     return row
 
 
+def _cf_worker_rows_for_entry(entry):
+    """Labour-ledger rows this entry mirrored (tagged ``CF_ENTRY_ID:<id>``)."""
+    if entry is None or not getattr(entry, 'id', None):
+        return []
+    from hdc.models.workforce import LabourLedger
+    exact = f'CF_ENTRY_ID:{int(entry.id)}'
+    rows = (LabourLedger.query
+            .filter(LabourLedger.notes.like(f'%{exact}%'))
+            .order_by(LabourLedger.id.asc())
+            .all())
+    # '%CF_ENTRY_ID:1%' also matches CF_ENTRY_ID:123 — confirm the exact tag.
+    return [r for r in rows if exact in re.findall(r'CF_ENTRY_ID:\d+', r.notes or '')]
+
+
+def _cf_apply_worker_effect(entry, worker, *, payment_part=0.0, tip_part=0.0, advance_part=0.0):
+    """Mirror a Labour & Wages register entry into the worker's ledger.
+
+    Record Money posts ONE cash movement (the entry's own ledger
+    transaction), so unlike the Accounts payroll flow — which creates one
+    transaction per component — this mirror creates only the
+    ``LabourLedger`` rows, each tagged ``CF_ENTRY_ID:<entry id>`` in its
+    notes.  The tag is the link: void/restore of the entry flips the rows
+    (``_cf_sync_worker_effect_void``), and
+    ``_accounts_upsert_labour_ledger_txn`` recognises it and never posts a
+    second copy of the cash.  A tip also mirrors into ``hdc_expense``
+    exactly like the Accounts flow (``TIP_WORKER_ID``/``TIP_EXPENSE_ID``
+    tags), so the tip reconciler matches it by id instead of writing a
+    second tip.  Components are priced by the caller (the Accounts split
+    rule); zero components are skipped.
+    """
+    from hdc.models.accounts import Expense
+    from hdc.models.workforce import LabourLedger
+    from hdc.services.lookups import _ensure_expense_category
+    from hdc.utils.dates import _pkt_today
+
+    if entry is None or worker is None:
+        return []
+
+    tx_date = entry.date_posted.date() if entry.date_posted else _pkt_today()
+    project_id = int(entry.project_id) if entry.project_id else None
+    stage_id = int(entry.stage_id) if entry.stage_id else None
+    base_note = (entry.note or '').strip()
+    tag = f'CF_ENTRY_ID:{int(entry.id)}'
+    created = []
+
+    def _append(entry_type, component_amount, component_note):
+        if component_amount <= 1e-6:
+            return None
+        row = LabourLedger(
+            worker_id=int(worker.id),
+            entry_type=entry_type,
+            amount=float(component_amount),
+            date=tx_date,
+            project_id=project_id,
+            stage_id=stage_id,
+            activity_at=_pkt_now_naive(),
+            notes=component_note,
+        )
+        db.session.add(row)
+        db.session.flush()
+        created.append(row)
+        return row
+
+    _append('payment', payment_part,
+            (base_note + ' | ' if base_note else '')
+            + f'Record Money wage payment for {worker.name} | {tag}')
+
+    if tip_part > 1e-6:
+        if not project_id:
+            raise ValueError('A tip needs a project — choose the project this wage is for.')
+        tip_note_base = ((base_note + ' | ' if base_note else '')
+                         + f'Tip for {worker.name} | TIP_WORKER_ID:{int(worker.id)}')
+        tip_cat = _ensure_expense_category('Tip')
+        tip_exp = Expense(
+            project_id=project_id,
+            stage_id=stage_id,
+            tip_worker_id=int(worker.id),
+            category_id=(tip_cat.id if tip_cat else None),
+            amount=float(tip_part),
+            date=tx_date,
+            activity_at=datetime.combine(tx_date, datetime.min.time()),
+            remarks=tip_note_base,
+        )
+        db.session.add(tip_exp)
+        db.session.flush()
+        tip_note = tip_note_base + f' | TIP_EXPENSE_ID:{int(tip_exp.id)} | {tag}'
+        tip_exp.remarks = tip_note
+        _append('tip', tip_part, tip_note)
+
+    _append('advance', advance_part,
+            (base_note + ' | ' if base_note else '')
+            + f'Advance from Record Money wage payment for {worker.name} | {tag}')
+
+    db.session.flush()
+    return created
+
+
+def _cf_sync_worker_effect_void(entry, *, make_void, reason=None):
+    """Keep a wage entry's worker-ledger mirror in step with void/restore.
+
+    The mirror rows carry no transaction of their own (the entry's single
+    ledger transaction *is* the cash), so flipping the entry must flip them
+    too — otherwise voiding the money would leave the worker still showing
+    as paid.  A mirrored tip expense moves with its ledger row, exactly
+    like the Accounts-side cascade.
+    """
+    rows = _cf_worker_rows_for_entry(entry)
+    if not rows:
+        return []
+    changed = []
+    reason_txt = ((reason or 'Cash flow entry voided') or '')[:250]
+    for row in rows:
+        if bool(row.is_void) != bool(make_void):
+            row.is_void = bool(make_void)
+            row.void_reason = (reason_txt if make_void else None)
+            row.voided_at = (_pkt_now_naive() if make_void else None)
+            changed.append(row)
+        if (row.entry_type or '').strip().lower() == 'tip':
+            try:
+                from hdc.services.ledger import _linked_expense_for_labour_ledger
+                linked_exp = _linked_expense_for_labour_ledger(row)
+            except Exception:
+                linked_exp = None
+            if linked_exp is not None and bool(linked_exp.is_void) != bool(make_void):
+                linked_exp.is_void = bool(make_void)
+                if hasattr(linked_exp, 'void_reason'):
+                    linked_exp.void_reason = (reason_txt if make_void else None)
+                if hasattr(linked_exp, 'voided_at'):
+                    linked_exp.voided_at = (_pkt_now_naive() if make_void else None)
+    if changed:
+        db.session.flush()
+    return changed
+
+
 def amend_manual_cash_flow_entry(entry, *, direction=None, amount=None, account_id=None,
                                  destination_account_id=None, category_id=None, category_name=None,
                                  subcategory_id=None, subcategory_ids=None,
@@ -1166,6 +1300,28 @@ def amend_manual_cash_flow_entry(entry, *, direction=None, amount=None, account_
         and subcategory_ids is None
     )
 
+    # A Labour & Wages entry carries a worker-ledger mirror.  Capture its
+    # components before voiding so the replacement can re-mirror them, and
+    # refuse an amount change here: a new amount re-splits against the
+    # worker's payable, which only the Record Money form can present.
+    _worker_parts = {}
+    _worker_row = None
+    _existing_worker_rows = _cf_worker_rows_for_entry(entry)
+    if _existing_worker_rows:
+        if amount is not None and to_minor(amount) != to_minor(entry.amount):
+            raise ValueError(
+                'This Labour & Wages entry is tied to a worker. To change its '
+                'amount, void it and record a new transaction.')
+        from hdc.models.workforce import Worker as _WorkerRow
+        for _wr in _existing_worker_rows:
+            if _wr.is_void:
+                continue
+            _kind = (_wr.entry_type or '').strip().lower()
+            _worker_parts[_kind] = _worker_parts.get(_kind, 0.0) + float(_wr.amount or 0.0)
+        if _worker_parts:
+            _worker_row = db.session.get(
+                _WorkerRow, int(_existing_worker_rows[0].worker_id or 0))
+
     # 1. Reverse the old posting.
     void_manual_cash_flow_entry(
         entry,
@@ -1209,6 +1365,16 @@ def amend_manual_cash_flow_entry(entry, *, direction=None, amount=None, account_
     )
     new_entry.amends_entry_id = int(entry.id)
     db.session.flush()
+
+    # Carry the worker-ledger mirror onto the replacement (same worker, same
+    # components — the amount guard above kept the split valid).
+    if (_worker_parts and _worker_row is not None
+            and _cf_category_is_worker_wage(new_entry.category)):
+        _cf_apply_worker_effect(
+            new_entry, _worker_row,
+            payment_part=_worker_parts.get('payment', 0.0),
+            tip_part=_worker_parts.get('tip', 0.0),
+            advance_part=_worker_parts.get('advance', 0.0))
 
     # 3. Link both ends so the paper trail reads in either direction.
     entry.superseded_by_entry_id = int(new_entry.id)
@@ -1270,6 +1436,10 @@ def void_manual_cash_flow_entry(entry, reason=None, actor=None, commit=True,
     # the client's outstanding balance understated.
     _cf_sync_project_effect_void(entry, make_void=True, reason=reason_txt)
 
+    # Same for a Labour & Wages entry: its worker-ledger mirror must stop
+    # counting as paid when the money is voided.
+    _cf_sync_worker_effect_void(entry, make_void=True, reason=reason_txt)
+
     if commit:
         db.session.commit()
     return entry
@@ -1312,6 +1482,7 @@ def restore_manual_cash_flow_entry(entry, actor=None, commit=True):
         pass
 
     _cf_sync_project_effect_void(entry, make_void=False)
+    _cf_sync_worker_effect_void(entry, make_void=False)
 
     if commit:
         db.session.commit()
@@ -1482,6 +1653,24 @@ def party_options(active_only=True):
     return q.order_by(CashFlowParty.name.asc()).all()
 
 
+def _cf_category_is_worker_wage(category):
+    """Whether a category pays workers (Labour & Wages) and so needs one.
+
+    A category is a wage category when it is spendable (``out``/``both``) and
+    workers are its *only* kind of party — the shipped *Labour & Wages* head.
+    Money booked on such a category is a worker payment/advance, so the entry
+    must name a real worker and mirror into the labour ledger (see
+    ``_cf_apply_worker_effect``).  A category that merely *allows* workers
+    among other party types is an ordinary expense head and stays untouched.
+    """
+    if category is None:
+        return False
+    direction = (getattr(category, 'direction', '') or '').strip().lower()
+    if direction not in ('out', 'both'):
+        return False
+    return tuple(getattr(category, 'allowed_party_types', ()) or ()) == ('worker',)
+
+
 def _supports_multiple_subcategories(category):
     """Whether a category's entry can list several named item types."""
     name = ' '.join(str(getattr(category, 'name', '') or '').strip().lower().split())
@@ -1503,6 +1692,7 @@ def category_field_rules(category):
             'party_types': (),
             'loan_effect': '',
             'project_effect': '',
+            'worker_wage': False,
             'multiple_subcategories': False,
         }
     effect = category.project_effect_value
@@ -1515,6 +1705,7 @@ def category_field_rules(category):
         'party_types': ('supplier',) if material_purchase else tuple(category.allowed_party_types),
         'loan_effect': (category.loan_effect or '').strip().lower(),
         'project_effect': effect,
+        'worker_wage': _cf_category_is_worker_wage(category),
         'multiple_subcategories': material_purchase,
     }
 

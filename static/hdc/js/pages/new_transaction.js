@@ -184,6 +184,18 @@
         var projectReq = byId('txnProjectReq');
         var projectHint = byId('txnProjectHint');
         var rulesHelp = byId('txnRulesHelp');
+        var workerField = byId('txnWorkerField');
+        var workerSelect = byId('txnWorker');
+        var workerInput = byId('txnWorkerInput');
+        var workerReq = byId('txnWorkerReq');
+        var workerPanel = byId('txnWorkerPanel');
+        var workerSummary = byId('txnWorkerSummary');
+        var workerSplit = byId('txnWorkerSplit');
+        var workerTipInput = byId('txnWorkerTip');
+        var workerAdvanceInput = byId('txnWorkerAdvance');
+        var workerAdvanceHint = byId('txnWorkerAdvanceHint');
+        var workerExcessHelp = byId('txnWorkerExcessHelp');
+        var workerAdvanceTouched = false;
         var amountInput = byId('txnAmount');
         var dateInput = byId('txnDate');
         var saveButton = byId('txnSaveBtn');
@@ -334,6 +346,122 @@
             return currentDirection() === DIRECTION_OUT && categorySupportsMultipleSubcategories();
         }
 
+        /* ── 2b. Labour & Wages: worker, payable and the excess split ──────
+           A worker-wage category (data-worker-wage) replaces the free-text
+           party with a real worker pick, shows what is payable to them, and
+           — when the amount goes past the payable — asks how the excess is
+           split between tip and advance.  The server prices the same split
+           and refuses anything that does not add up; this is only the
+           preview, computed from the option's data attributes. */
+
+        function isWorkerWageCategory() {
+            return currentDirection() === DIRECTION_OUT
+                && categoryRule('worker-wage', 'false') === 'true';
+        }
+
+        function selectedWorkerOption() {
+            if (!workerSelect || workerSelect.selectedIndex < 0) return null;
+            var option = workerSelect.options[workerSelect.selectedIndex];
+            return (option && option.value) ? option : null;
+        }
+
+        function workerOptionAmounts(option) {
+            function minorOf(name) {
+                var raw = option ? parseFloat(option.getAttribute(name) || '') : NaN;
+                return isNaN(raw) ? null : Math.round(raw * 100);
+            }
+            return {
+                payable: minorOf('data-payable'),
+                earned: minorOf('data-earned'),
+                paid: minorOf('data-paid'),
+                advanced: minorOf('data-advanced'),
+                settled: minorOf('data-settled'),
+                active: !option || option.getAttribute('data-active') !== 'false'
+            };
+        }
+
+        function setWorkerSplitVisible(visible) {
+            if (workerSplit) workerSplit.hidden = !visible;
+            [workerTipInput, workerAdvanceInput].forEach(function (control) {
+                if (control) control.disabled = !visible;
+            });
+            if (!visible) {
+                if (workerTipInput) workerTipInput.value = '';
+                if (workerAdvanceInput) workerAdvanceInput.value = '';
+                workerAdvanceTouched = false;
+                setFieldError(form, 'worker_tip', '');
+                setFieldError(form, 'worker_advance', '');
+                if (workerAdvanceHint) { workerAdvanceHint.hidden = true; workerAdvanceHint.textContent = ''; }
+                if (workerExcessHelp) { workerExcessHelp.hidden = true; workerExcessHelp.textContent = ''; }
+            }
+        }
+
+        function updateWorkerSplit() {
+            if (!isWorkerWageCategory()) { setWorkerSplitVisible(false); return; }
+            var option = selectedWorkerOption();
+            if (!option) { setWorkerSplitVisible(false); return; }
+            var amounts = workerOptionAmounts(option);
+            if (!amounts.active || amounts.payable === null) { setWorkerSplitVisible(false); return; }
+            var amount = parseAmount(amountInput ? amountInput.value : '');
+            if (!amount.ok || amount.minor <= 0) { setWorkerSplitVisible(false); return; }
+            var excess = amount.minor - amounts.payable;
+            if (excess <= 0) { setWorkerSplitVisible(false); return; }
+            setWorkerSplitVisible(true);
+            if (workerExcessHelp) {
+                workerExcessHelp.textContent = 'Rs ' + formatAmount(excess)
+                    + ' is more than the payable Rs ' + formatAmount(amounts.payable)
+                    + '. Split the excess between tip and advance — the two must add up to Rs '
+                    + formatAmount(excess) + '.';
+                workerExcessHelp.hidden = false;
+            }
+            if (!workerAdvanceTouched) {
+                var tip = parseAmount(workerTipInput ? workerTipInput.value : '');
+                var tipMinor = (tip.ok && tip.minor > 0) ? tip.minor : 0;
+                var advanceMinor = excess - tipMinor;
+                if (workerAdvanceInput) {
+                    workerAdvanceInput.value = advanceMinor > 0 ? formatAmount(advanceMinor) : '0';
+                }
+            }
+            if (workerAdvanceHint) {
+                workerAdvanceHint.textContent = 'Tip + Advance must equal Rs ' + formatAmount(excess) + '.';
+                workerAdvanceHint.hidden = false;
+            }
+        }
+
+        function updateWorkerPanel() {
+            var wage = isWorkerWageCategory();
+            if (workerPanel) workerPanel.hidden = !wage;
+            if (!wage || !workerSummary) return;
+            var option = selectedWorkerOption();
+            if (!option) {
+                workerSummary.textContent = 'Choose a worker to see what is payable to them.';
+                setWorkerSplitVisible(false);
+                return;
+            }
+            var amounts = workerOptionAmounts(option);
+            if (!amounts.active) {
+                workerSummary.textContent = '"' + (option.textContent || '').trim()
+                    + '" — reactivate the worker before recording a payment.';
+                setWorkerSplitVisible(false);
+                return;
+            }
+            if (amounts.payable === null) {
+                workerSummary.textContent = '';
+                setWorkerSplitVisible(false);
+                return;
+            }
+            var text = 'Payable now: Rs ' + formatAmount(amounts.payable)
+                + '  ·  Earned Rs ' + formatAmount(amounts.earned || 0)
+                + '  ·  Paid Rs ' + formatAmount(amounts.paid || 0)
+                + '  ·  Advanced Rs ' + formatAmount(amounts.advanced || 0);
+            if (amounts.settled) text += '  ·  Settled Rs ' + formatAmount(amounts.settled);
+            if (amounts.payable <= 0) {
+                text += ' — nothing owed right now, so the full amount is recorded as an advance.';
+            }
+            workerSummary.textContent = text;
+            updateWorkerSplit();
+        }
+
         function allowedPartyTypes() {
             var raw = categoryRule('party-types', '');
             if (!raw) return [];
@@ -469,8 +597,14 @@
             if (currentDirection() === DIRECTION_TRANSFER || !currentDirection()) {
                 setFieldVisible('party', false);
                 setFieldVisible('project', false);
+                if (workerField) workerField.hidden = true;
+                if (workerSelect) workerSelect.disabled = true;
+                if (workerInput) { workerInput.disabled = true; workerInput.required = false; }
+                if (workerPanel) workerPanel.hidden = true;
+                setWorkerSplitVisible(false);
                 setRequiredMark(partyReq, false);
                 setRequiredMark(projectReq, false);
+                setRequiredMark(workerReq, false);
                 releaseOwnerField();
                 if (partyLabelText) partyLabelText.textContent = 'Person / business';
                 if (rulesHelp) { rulesHelp.textContent = ''; rulesHelp.hidden = true; }
@@ -481,11 +615,18 @@
             var projectMode = hasCategory ? categoryRule('project-mode', 'optional') : 'none';
             var allowed = hasCategory ? allowedPartyTypes() : [];
             var loanEffect = hasCategory ? categoryRule('loan-effect', '') : '';
+            /* A wage payment names a worker, not a free-text party: the
+               worker pick replaces the party field entirely. */
+            var wage = hasCategory && isWorkerWageCategory();
 
-            var showParty = partyMode !== 'none';
+            var showParty = partyMode !== 'none' && !wage;
             var showProject = projectMode !== 'none';
             setFieldVisible('party', showParty);
             setFieldVisible('project', showProject);
+            if (workerField) workerField.hidden = !wage;
+            if (workerSelect) { workerSelect.disabled = !wage; workerSelect.required = wage; }
+            if (workerInput) { workerInput.disabled = !wage; workerInput.required = false; }
+            setRequiredMark(workerReq, wage);
 
             var partyRequired = showParty && partyMode === 'required';
             var projectRequired = showProject && projectMode === 'required';
@@ -535,6 +676,11 @@
                     rulesHelp.hidden = true;
                 }
             }
+            if (wage && rulesHelp) {
+                rulesHelp.textContent = 'This records a wage payment/advance for the chosen worker.';
+                rulesHelp.hidden = false;
+            }
+            updateWorkerPanel();
         }
 
         function materialItemRows() {
@@ -883,6 +1029,14 @@
                     onAdd: function () { openAddModal('project'); }
                 });
             }
+            if (!combos.worker && workerInput && workerSelect) {
+                /* No "+ Add New Worker": workers are created in the Workers
+                   module, then picked here — the payable follows the pick. */
+                combos.worker = attachCombo('txnWorkerInput', 'txnWorker', {
+                    strict: true, maxItems: 50, includeEmpty: true,
+                    emptyText: 'No workers found.'
+                });
+            }
             ensureMaterialItemCombos();
         }
 
@@ -1185,9 +1339,39 @@
                         && (!projectSelect || !projectSelect.value)) {
                         fail('project_id', 'Choose a project.', projectInput);
                     }
-                    if (option.getAttribute('data-party-mode') === 'required'
+                    if (!isWorkerWageCategory()
+                        && option.getAttribute('data-party-mode') === 'required'
                         && (!partySelect || !partySelect.value)) {
                         fail('party_name', isMaterialPurchase() ? 'Choose a supplier / vendor.' : 'Choose a person or business.', partyInput);
+                    }
+                }
+                if (isWorkerWageCategory()) {
+                    if (!workerSelect || !workerSelect.value) {
+                        fail('worker_id', 'Choose a worker.', workerInput);
+                    } else {
+                        var workerAmounts = workerOptionAmounts(selectedWorkerOption());
+                        if (!workerAmounts.active) {
+                            fail('worker_id', 'This worker is suspended — reactivate them before recording a payment.', workerInput);
+                        } else if (workerAmounts.payable !== null && amount.ok && amount.minor > 0) {
+                            var excessMinor = amount.minor - workerAmounts.payable;
+                            if (excessMinor > 0) {
+                                var tipParsed = parseAmount(workerTipInput ? workerTipInput.value : '');
+                                var advParsed = parseAmount(workerAdvanceInput ? workerAdvanceInput.value : '');
+                                var tipMinor = tipParsed.ok ? tipParsed.minor : 0;
+                                var advMinor = advParsed.ok ? advParsed.minor : 0;
+                                var tipBad = (!tipParsed.ok && !tipParsed.empty) || (tipParsed.ok && tipParsed.minor < 0);
+                                var advBad = (!advParsed.ok && !advParsed.empty) || (advParsed.ok && advParsed.minor < 0);
+                                if (tipBad) {
+                                    fail('worker_tip', 'Tip must be a valid amount of 0 or more.', workerTipInput);
+                                } else if (advBad) {
+                                    fail('worker_advance', 'Advance must be a valid amount of 0 or more.', workerAdvanceInput);
+                                } else if (tipMinor + advMinor !== excessMinor) {
+                                    fail('worker_advance', 'Tip + Advance must equal the excess Rs ' + formatAmount(excessMinor) + '.', workerAdvanceInput);
+                                } else if (tipMinor > 0 && (!projectSelect || !projectSelect.value)) {
+                                    fail('project_id', 'Choose a project — a tip is booked against it.', projectInput);
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1237,6 +1421,7 @@
         [
             [accountSelect, 'account_id', accountInput],
             [partySelect, 'party_name', partyInput],
+            [workerSelect, 'worker_id', workerInput],
             [projectSelect, 'project_id', projectInput],
             [dateInput, 'date', dateInput],
             [amountInput, 'amount', amountInput]
@@ -1265,10 +1450,33 @@
             /* Changing the project on a receipt changes who is paying. */
             projectSelect.addEventListener('change', syncOwnerFromProject);
         }
+        if (workerSelect) {
+            /* A different worker means a different payable — reprice the
+               panel (and any excess split) for the new pick. */
+            workerSelect.addEventListener('change', function () {
+                workerAdvanceTouched = false;
+                updateWorkerPanel();
+            });
+        }
         if (amountInput) {
             amountInput.addEventListener('blur', function () {
                 var parsed = parseAmount(amountInput.value);
                 if (parsed.ok && parsed.minor > 0) amountInput.value = formatAmount(parsed.minor);
+            });
+            /* The excess over a worker's payable appears (and reprices) as
+               the amount is typed, not only when the field is left. */
+            amountInput.addEventListener('input', function () { updateWorkerSplit(); });
+        }
+        if (workerTipInput) {
+            workerTipInput.addEventListener('input', function () {
+                setFieldError(form, 'worker_tip', '');
+                if (!workerAdvanceTouched) updateWorkerSplit();
+            });
+        }
+        if (workerAdvanceInput) {
+            workerAdvanceInput.addEventListener('input', function () {
+                workerAdvanceTouched = true;
+                setFieldError(form, 'worker_advance', '');
             });
         }
         if (toSelect) {
@@ -1295,6 +1503,7 @@
                 if (combos.account && combos.account.syncFromSelect) combos.account.syncFromSelect();
                 if (combos.toAccount && combos.toAccount.syncFromSelect) combos.toAccount.syncFromSelect();
                 if (combos.party && combos.party.syncFromSelect) combos.party.syncFromSelect();
+                if (combos.worker && combos.worker.syncFromSelect) combos.worker.syncFromSelect();
                 if (combos.project && combos.project.syncFromSelect) combos.project.syncFromSelect();
                 applyDirection();
                 applyCategoryRules();
