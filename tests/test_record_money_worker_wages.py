@@ -233,14 +233,68 @@ class RecordMoneyWorkerWagesTest(unittest.TestCase):
         self.assertEqual(CashFlowEntry.query.count(), 0)
         self.assertEqual(self._rows(self.worker_id), [])
 
-    def test_split_must_equal_excess(self):
+    def test_split_must_cover_excess(self):
         response = self._submit({
             'amount': '12,000', 'worker_id': str(self.worker_id),
             'worker_tip': '500', 'worker_advance': '1,000'}, follow=True)
-        self.assertIn('must equal excess', self._error_text(response))
+        self.assertIn('must at least cover the excess', self._error_text(response))
         self.assertEqual(CashFlowEntry.query.count(), 0)
         self.assertEqual(self._rows(self.worker_id), [])
         self.assertEqual(_worker_payable_snapshot(self.worker_id)['payable'], 10000.0)
+
+    def test_split_within_payable_is_honoured(self):
+        # Tip and Advance are part of the amount: even when the payment
+        # stays within the payable, declared tip/advance come out of the
+        # amount and only the rest settles the payable.
+        response = self._submit({
+            'amount': '4,000', 'worker_id': str(self.worker_id),
+            'worker_tip': '500', 'worker_advance': '500',
+            'project_id': str(self.project.id)})
+        self.assertEqual(response.status_code, 302)
+        entry = self._entry()
+        rows = self._rows(self.worker_id)
+        self.assertEqual([(r.entry_type, float(r.amount)) for r in rows],
+                         [('payment', 3000.0), ('tip', 500.0), ('advance', 500.0)])
+        snap = _worker_payable_snapshot(self.worker_id)
+        self.assertEqual(snap['payable'], 6500.0)
+        self.assertEqual(snap['advanced'], 500.0)
+        self.assertEqual(snap['tip_paid'], 500.0)
+        tip_expenses = Expense.query.filter(Expense.tip_worker_id == self.worker_id).all()
+        self.assertEqual(len(tip_expenses), 1)
+        self.assertEqual(float(tip_expenses[0].amount), 500.0)
+        # Still one cash movement carrying the whole amount.
+        tx = db.session.get(AccountTransaction, entry.account_tx_id)
+        self.assertEqual(float(tx.amount), 4000.0)
+
+    def test_tip_within_payable_needs_a_project(self):
+        response = self._submit({
+            'amount': '4,000', 'worker_id': str(self.worker_id),
+            'worker_tip': '500'}, follow=True)
+        self.assertIn('tip needs a project', self._error_text(response))
+        self.assertEqual(CashFlowEntry.query.count(), 0)
+        self.assertEqual(self._rows(self.worker_id), [])
+
+    def test_split_cannot_exceed_amount(self):
+        response = self._submit({
+            'amount': '4,000', 'worker_id': str(self.worker_id),
+            'worker_tip': '3,000', 'worker_advance': '2,000',
+            'project_id': str(self.project.id)}, follow=True)
+        self.assertIn('cannot exceed amount', self._error_text(response))
+        self.assertEqual(CashFlowEntry.query.count(), 0)
+        self.assertEqual(self._rows(self.worker_id), [])
+
+    def test_overpayment_split_may_exceed_excess(self):
+        # Declaring more than the excess as tip/advance simply settles
+        # less of the payable: payment = amount - tip - advance.
+        response = self._submit({
+            'amount': '12,000', 'worker_id': str(self.worker_id),
+            'worker_tip': '2,500', 'worker_advance': '1,000',
+            'project_id': str(self.project.id)})
+        self.assertEqual(response.status_code, 302)
+        rows = self._rows(self.worker_id)
+        self.assertEqual([(r.entry_type, float(r.amount)) for r in rows],
+                         [('payment', 8500.0), ('tip', 2500.0), ('advance', 1000.0)])
+        self.assertEqual(_worker_payable_snapshot(self.worker_id)['payable'], 500.0)
 
     def test_suspended_worker_is_refused(self):
         response = self._submit({

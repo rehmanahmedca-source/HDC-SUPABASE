@@ -201,7 +201,7 @@ MONEY_FLOWS = [
         "needs_receiving_account": False,
         "quick_action": "Pay Worker",
         "accounts_entry_intent": "payroll",
-        "excess_handling": "Overpayment auto-split: payment_part=min(amount,pending), excess=amount-payment_part, tip+advance must equal excess",
+        "excess_handling": "Tip/Advance are part of the amount: payment=amount-tip-advance, and tip+advance must cover any excess over payable",
     },
     {
         "id": "worker_advance",

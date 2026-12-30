@@ -2339,21 +2339,30 @@ def _account_pending_snapshot(tx_type, related_entity_type=None, related_entity_
 
 
 def _compute_excess_split(amount, pending, requested_tip=0.0, requested_advance=0.0):
+    """Split a payment amount into wage payment / tip / advance parts.
+
+    Tip and advance are *part of the amount*: whatever is declared as tip
+    or advance comes out of the amount, and the rest settles the payable.
+    The only hard rules are that tip + advance may not exceed the amount,
+    and any money *above* the payable must be declared tip/advance (so the
+    payment part never settles more than is owed).  When the amount goes
+    past the payable and neither part is declared, the whole excess
+    defaults to advance.  Returns ``(ok, message, payment, tip, advance,
+    excess)``; on success payment + tip + advance == amount.
+    """
     amount = max(0.0, float(amount or 0.0))
     pending = max(0.0, float(pending or 0.0))
     tip_req = max(0.0, float(requested_tip or 0.0))
     adv_req = max(0.0, float(requested_advance or 0.0))
-    payment_part = min(amount, pending)
-    excess_part = max(0.0, amount - payment_part)
-    if excess_part <= 1e-6:
-        return True, '', payment_part, 0.0, 0.0, 0.0
-    if tip_req > excess_part + 1e-6:
-        return False, f'Tip amount cannot exceed excess ({excess_part:,.2f} PKR).', 0.0, 0.0, 0.0, excess_part
-    if tip_req <= 1e-6 and adv_req <= 1e-6:
+    excess_part = max(0.0, amount - pending)
+    if excess_part > 1e-6 and tip_req <= 1e-6 and adv_req <= 1e-6:
         adv_req = excess_part
     total_split = tip_req + adv_req
-    if abs(total_split - excess_part) > 0.01:
-        return False, f'Tip + Advance must equal excess ({excess_part:,.2f} PKR).', 0.0, 0.0, 0.0, excess_part
+    if total_split > amount + 0.01:
+        return False, f'Tip + Advance cannot exceed amount ({amount:,.2f} PKR).', 0.0, 0.0, 0.0, excess_part
+    if total_split + 1e-6 < excess_part:
+        return False, f'Tip + Advance must at least cover the excess over payable ({excess_part:,.2f} PKR).', 0.0, 0.0, 0.0, excess_part
+    payment_part = max(0.0, amount - total_split)
     return True, '', payment_part, tip_req, adv_req, excess_part
 
 

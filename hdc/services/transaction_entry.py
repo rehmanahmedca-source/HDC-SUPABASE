@@ -213,10 +213,11 @@ def _plan_worker_wage(form):
     """Validate a Labour & Wages post and price its payment/tip/advance split.
 
     The split rule is the Accounts payroll rule
-    (:func:`~hdc.services.accounts._compute_excess_split`): money up to what
-    is payable is *payment*; anything above it must be declared as tip
-    and/or advance.  Raises ``ValueError`` carrying the message the form
-    shows — this function posts nothing.
+    (:func:`~hdc.services.accounts._compute_excess_split`): tip and advance
+    are part of the amount — whatever is declared tip/advance comes out of
+    the amount and the rest settles the payable; any money above the
+    payable must be declared tip/advance.  Raises ``ValueError`` carrying
+    the message the form shows — this function posts nothing.
     """
     worker_id = _payload_int(form, 'worker_id')
     if not worker_id:
