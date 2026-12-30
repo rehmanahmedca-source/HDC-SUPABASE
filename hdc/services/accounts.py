@@ -1358,6 +1358,18 @@ def _sync_source_row_void_state(source_type, source_id, make_void=True, reason='
         row.voided_by = (actor_name if make_void else None)
         row.updated_by = actor_name
         row.updated_at = _pkt_now_naive()
+        # A Record Money entry also mirrors into other ledgers (worker wages,
+        # supplier/subcontractor/staff settlements, project expenses).  The
+        # register's own void path flips those mirrors; the Accounts-side
+        # void must do the same or voiding from All Entries leaves the worker
+        # still showing as paid while the cash is gone.
+        try:
+            from hdc.services.cashflow_register import (
+                _cf_sync_settlement_effects_void, _cf_sync_worker_effect_void)
+            _cf_sync_worker_effect_void(row, make_void=make_void, reason=reason)
+            _cf_sync_settlement_effects_void(row, make_void=make_void, reason=reason)
+        except Exception:
+            return False, 'Linked cash-flow mirrors could not be synced.'
     if st in ('office_staff_ledger_advance', 'office_staff_ledger_payment', 'office_staff_ledger_tip'):
         staff_row = OfficeStaff.query.get(int(getattr(row, 'staff_id', 0) or 0))
         if make_void:

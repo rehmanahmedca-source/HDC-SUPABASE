@@ -74,6 +74,8 @@ __all__ = [
     "register_rows",
     "register_row_dicts",
     "register_summary",
+    "register_filtered_count",
+    "register_summary_for_filters",
     "day_totals",
     "is_day_locked",
     "ensure_cashflow_seed_data",
@@ -1714,22 +1716,15 @@ def restore_manual_cash_flow_entry(entry, actor=None, commit=True):
 # register reads
 # ---------------------------------------------------------------------------
 
-def register_rows(*, date_from=None, date_to=None, account_id=None, direction=None,
-                  category_id=None, party_name=None, project_id=None, search=None,
-                  include_void=True, limit=500):
-    """Query the register with the shared filter set.
+def _register_filtered_query(*, date_from=None, date_to=None, account_id=None, direction=None,
+                             category_id=None, party_name=None, project_id=None, search=None,
+                             include_void=True):
+    """The shared register filter set as a query (no ordering/limit applied).
 
     ``date_from`` / ``date_to`` are inclusive calendar dates; ``date_to`` is
     widened to the end of that day so a same-day entry is never cut off.
     """
-    q = CashFlowEntry.query.options(
-        selectinload(CashFlowEntry.items),
-        selectinload(CashFlowEntry.account),
-        selectinload(CashFlowEntry.destination_account),
-        selectinload(CashFlowEntry.category),
-        selectinload(CashFlowEntry.subcategory),
-        selectinload(CashFlowEntry.project),
-        selectinload(CashFlowEntry.stage))
+    q = CashFlowEntry.query
     if not include_void:
         q = q.filter(CashFlowEntry.is_void == False)  # noqa: E712
     if date_from is not None:
@@ -1756,10 +1751,87 @@ def register_rows(*, date_from=None, date_to=None, account_id=None, direction=No
                          CashFlowEntry.party_name.ilike(like),
                          CashFlowEntry.items.any(or_(CashFlowEntryItem.item_name.ilike(like),
                                                      CashFlowEntryItem.specification.ilike(like)))))
+    return q
+
+
+def register_rows(*, date_from=None, date_to=None, account_id=None, direction=None,
+                  category_id=None, party_name=None, project_id=None, search=None,
+                  include_void=True, limit=500, offset=0):
+    """Query the register with the shared filter set, newest first."""
+    q = _register_filtered_query(
+        date_from=date_from, date_to=date_to, account_id=account_id,
+        direction=direction, category_id=category_id, party_name=party_name,
+        project_id=project_id, search=search, include_void=include_void)
+    q = q.options(
+        selectinload(CashFlowEntry.items),
+        selectinload(CashFlowEntry.account),
+        selectinload(CashFlowEntry.destination_account),
+        selectinload(CashFlowEntry.category),
+        selectinload(CashFlowEntry.subcategory),
+        selectinload(CashFlowEntry.project),
+        selectinload(CashFlowEntry.stage))
     q = q.order_by(CashFlowEntry.date_posted.desc(), CashFlowEntry.id.desc())
     if limit:
         q = q.limit(int(limit))
+    if offset:
+        q = q.offset(int(offset))
     return q.all()
+
+
+def register_filtered_count(*, date_from=None, date_to=None, account_id=None, direction=None,
+                            category_id=None, party_name=None, project_id=None, search=None,
+                            include_void=True):
+    """How many entries match the register filters (SQL COUNT, no rows loaded)."""
+    q = _register_filtered_query(
+        date_from=date_from, date_to=date_to, account_id=account_id,
+        direction=direction, category_id=category_id, party_name=party_name,
+        project_id=project_id, search=search, include_void=include_void)
+    return int(q.with_entities(func.count(CashFlowEntry.id)).scalar() or 0)
+
+
+def register_summary_for_filters(*, date_from=None, date_to=None, account_id=None, direction=None,
+                                 category_id=None, party_name=None, project_id=None, search=None):
+    """SQL twin of ``register_summary(register_rows(...))`` for the same filters.
+
+    The register page totals a whole filtered history; doing that in Python
+    meant loading every entry on every view (the page got slower forever and
+    eventually timed out).  Aggregates keep the exact same dict shape and
+    semantics: void rows count towards ``count``/``void_count`` but never
+    towards money totals, and any non-in/non-out direction is a transfer.
+    Amounts prefer the ``amount_minor`` mirror, falling back to rounding the
+    legacy float exactly like ``register_summary`` does.
+    """
+    from sqlalchemy import BigInteger, cast
+    minor = cast(func.coalesce(CashFlowEntry.amount_minor,
+                               func.round(CashFlowEntry.amount * 100)), BigInteger)
+    live = CashFlowEntry.is_void == False  # noqa: E712
+    q = _register_filtered_query(
+        date_from=date_from, date_to=date_to, account_id=account_id,
+        direction=direction, category_id=category_id, party_name=party_name,
+        project_id=project_id, search=search, include_void=True)
+    count_all, void_count, total_in, total_out, live_total = (
+        q.with_entities(
+            func.count(CashFlowEntry.id),
+            func.coalesce(func.sum(case((CashFlowEntry.is_void == True, 1), else_=0)), 0),  # noqa: E712
+            func.coalesce(func.sum(case((and_(live, CashFlowEntry.direction == CF_DIR_IN), minor), else_=0)), 0),
+            func.coalesce(func.sum(case((and_(live, CashFlowEntry.direction == CF_DIR_OUT), minor), else_=0)), 0),
+            func.coalesce(func.sum(case((live, minor), else_=0)), 0),
+        ).one())
+    total_in = int(total_in or 0)
+    total_out = int(total_out or 0)
+    total_transfer = int(live_total or 0) - total_in - total_out
+    return {
+        'total_in_minor': total_in,
+        'total_out_minor': total_out,
+        'total_transfer_minor': total_transfer,
+        'net_minor': total_in - total_out,
+        'total_in': float(from_minor(total_in)),
+        'total_out': float(from_minor(total_out)),
+        'total_transfer': float(from_minor(total_transfer)),
+        'net': float(from_minor(total_in - total_out)),
+        'count': int(count_all or 0),
+        'void_count': int(void_count or 0),
+    }
 
 
 def register_summary(rows):

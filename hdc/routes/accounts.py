@@ -149,7 +149,11 @@ def register(app):
             if action == 'void_transaction':
                 txn_id = request.form.get('transaction_id', type=int)
                 reason = (request.form.get('void_reason') or '').strip() or 'Voided from Accounts'
-                ok, msg, cnt = _accounts_toggle_transaction_void_state(txn_id, make_void=True, reason=reason, actor=current_user)
+                try:
+                    ok, msg, cnt = _accounts_toggle_transaction_void_state(txn_id, make_void=True, reason=reason, actor=current_user)
+                except Exception as exc:  # never 500 a money action; tell the user instead
+                    db.session.rollback()
+                    ok, msg, cnt = False, f'Unable to void transaction: {exc}', 0
                 if not ok:
                     flash(msg or 'Unable to void transaction.', 'danger')
                 else:
@@ -158,7 +162,11 @@ def register(app):
 
             if action == 'restore_transaction':
                 txn_id = request.form.get('transaction_id', type=int)
-                ok, msg, cnt = _accounts_toggle_transaction_void_state(txn_id, make_void=False, reason='', actor=current_user)
+                try:
+                    ok, msg, cnt = _accounts_toggle_transaction_void_state(txn_id, make_void=False, reason='', actor=current_user)
+                except Exception as exc:  # never 500 a money action; tell the user instead
+                    db.session.rollback()
+                    ok, msg, cnt = False, f'Unable to restore transaction: {exc}', 0
                 if not ok:
                     flash(msg or 'Unable to restore transaction.', 'danger')
                 else:
@@ -182,7 +190,11 @@ def register(app):
                     'note': request.form.get('note'),
                     'reference_id': request.form.get('reference_id'),
                 }
-                ok, msg, _ = _accounts_update_manual_transaction(txn_id, payload)
+                try:
+                    ok, msg, _ = _accounts_update_manual_transaction(txn_id, payload)
+                except Exception as exc:  # never 500 a money action; tell the user instead
+                    db.session.rollback()
+                    ok, msg, _ = False, f'Unable to update transaction: {exc}', 0
                 if not ok:
                     flash(msg or 'Unable to update transaction.', 'danger')
                 else:
@@ -192,7 +204,11 @@ def register(app):
             if action == 'reverse_transaction':
                 txn_id = request.form.get('transaction_id', type=int)
                 reason = (request.form.get('reverse_reason') or '').strip()
-                ok, msg, cnt = _account_reverse_transaction_group(txn_id, reason=reason)
+                try:
+                    ok, msg, cnt = _account_reverse_transaction_group(txn_id, reason=reason)
+                except Exception as exc:  # never 500 a money action; tell the user instead
+                    db.session.rollback()
+                    ok, msg, cnt = False, f'Unable to create reversal entry: {exc}', 0
                 if not ok:
                     flash(msg or 'Unable to create reversal entry.', 'danger')
                 else:
@@ -641,9 +657,26 @@ def register(app):
         if account.is_void:
             abort(404)
         rows = _account_ledger_rows(account.id)
+        # Running balances are computed over the FULL history above (they must
+        # be); only the rendered slice is paginated.  Rendering every row made
+        # busy accounts produce multi-megabyte pages that timed out (500) on
+        # the production server.
+        per_page = 100
+        total_items = len(rows)
+        total_pages = max(1, (total_items + per_page - 1) // per_page)
+        page = max(1, min(request.args.get('page', type=int) or 1, total_pages))
+        page_rows = rows[(page - 1) * per_page: page * per_page]
         return render_template('accounts/account_ledger.html',
             account=account,
-            rows=rows
+            rows=page_rows,
+            pg_page=page,
+            pg_total_pages=total_pages,
+            pg_total_items=total_items,
+            pg_per_page=per_page,
+            pg_endpoint='hdc_account_ledger',
+            pg_url_kwargs={'account_id': account.id},
+            pg_query={},
+            pg_label='ledger entries',
         )
 
 
@@ -718,7 +751,11 @@ def register(app):
                     'note': request.form.get('note'),
                     'reference_id': request.form.get('reference_id'),
                 }
-                ok, msg, _ = _accounts_update_manual_transaction(txn_id, payload)
+                try:
+                    ok, msg, _ = _accounts_update_manual_transaction(txn_id, payload)
+                except Exception as exc:  # never 500 a money action; tell the user instead
+                    db.session.rollback()
+                    ok, msg, _ = False, f'Unable to update transaction: {exc}', 0
                 if not ok:
                     flash(msg or 'Unable to update transaction.', 'danger')
                 else:
