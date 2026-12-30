@@ -44,6 +44,7 @@ from hdc.extensions import db
 from hdc.models.accounts import Account
 from hdc.models.cashflow import CashFlowCategory, CashFlowEntry, CashFlowSubcategory
 from hdc.models.projects import Project, Stage
+from hdc.models.subcontract import Subcontractor
 from hdc.models.workforce import Worker
 from hdc.services.accounts import _compute_excess_split, _create_account
 from hdc.services.cashflow_register import (
@@ -578,6 +579,53 @@ def _entry_parties():
     return parties
 
 
+def subcontractor_party_assignments(parties):
+    """``{party_id: {'stage_ids': [...], 'project_ids': [...]}}`` for the picker.
+
+    A subcontractor party is the directory face of one or more Subcontractor
+    master rows (the sync files masters by name), and each master row is an
+    assignment to a project/stage — recorded either on the row itself
+    (``stage_id``) or back-referenced from the stage
+    (``Stage.assigned_subcontractor_id``).  The entry form uses this map to
+    offer only the subcontractors actually assigned to the project/stage
+    chosen for a payment, instead of every subcontractor on the books.
+    """
+    from hdc.services.parties import party_name_key
+
+    wanted = {}
+    for party in parties or []:
+        if (getattr(party, 'party_type', '') or '').strip().lower() == 'subcontractor':
+            wanted.setdefault(party_name_key(party.name), []).append(int(party.id))
+    if not wanted:
+        return {}
+
+    scope = {}
+
+    def _add(party_id, stage_id=None, project_id=None):
+        entry = scope.setdefault(party_id, {'stage_ids': set(), 'project_ids': set()})
+        if stage_id:
+            entry['stage_ids'].add(int(stage_id))
+        if project_id:
+            entry['project_ids'].add(int(project_id))
+
+    for name, project_id, stage_id, stage_project_id in (
+            db.session.query(Subcontractor.name, Subcontractor.project_id,
+                             Subcontractor.stage_id, Stage.project_id)
+            .outerjoin(Stage, Stage.id == Subcontractor.stage_id).all()):
+        for party_id in wanted.get(party_name_key(name), ()):
+            _add(party_id, stage_id, project_id or stage_project_id)
+    for stage_id, project_id, name in (
+            db.session.query(Stage.id, Stage.project_id, Subcontractor.name)
+            .join(Subcontractor,
+                  Subcontractor.id == Stage.assigned_subcontractor_id).all()):
+        for party_id in wanted.get(party_name_key(name), ()):
+            _add(party_id, stage_id, project_id)
+    return {party_id: {'stage_ids': sorted(v['stage_ids']),
+                       'project_ids': sorted(v['project_ids'])}
+            for party_id, v in scope.items()
+            if v['stage_ids'] or v['project_ids']}
+
+
 def entry_form_context(form_values=None, error=None):
     """The template data the New Transaction form renders from.
 
@@ -616,6 +664,7 @@ def entry_form_context(form_values=None, error=None):
     ][:MAX_CASH_FLOW_ENTRY_ITEMS]
     _categories = category_options()
     _category_rules = {int(c.id): category_field_rules(c) for c in _categories}
+    _parties = _entry_parties()
     return {
         # A fresh key per render: the engine turns the second post of the same
         # key into a no-op, so a double-click can never post the money twice.
@@ -635,7 +684,10 @@ def entry_form_context(form_values=None, error=None):
         # as data attributes and the script reveals fields from them, so the
         # form asks exactly what the selected category justifies.
         'category_rules': _category_rules,
-        'parties': _entry_parties(),
+        'parties': _parties,
+        # Which project/stage each subcontractor party is assigned to, so the
+        # picker can shorten itself to the chosen stage's subcontractors.
+        'party_assignments': subcontractor_party_assignments(_parties),
         # The Labour & Wages picker: ACTIVE workers with their current
         # payables, so choosing who is being paid immediately shows what is
         # owed to them.  Suspended workers are not offered at all.

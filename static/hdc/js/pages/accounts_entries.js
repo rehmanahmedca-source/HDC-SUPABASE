@@ -263,6 +263,21 @@ function _syncPartyToPersonalSuggestion() {
         partyNameInput.value = '';
     }
 }
+function subcontractorRowsInScope(rows) {
+    var pid = projectSelect ? (projectSelect.value || '') : '';
+    var sid = stageSelect ? (stageSelect.value || '') : '';
+    var out = rows || [];
+    if (sid) {
+        out = out.filter(function (r) { return String(r.stage_id || '') === sid; });
+    }
+    if (pid) {
+        out = out.filter(function (r) {
+            var rpid = String(r.project_id || '');
+            return (!rpid || rpid === pid);
+        });
+    }
+    return out;
+}
 function updateTxnUI() {
     if (!txnType) return;
     var rawTx = String(txnType.value || '').toLowerCase();
@@ -331,6 +346,7 @@ function updateTxnUI() {
     var relType = ruleFlag(m, 'related', false) ? ruleText(m, 'related_type') : '';
     if (relatedTypeSelect && relatedIdSelect) {
         relatedTypeSelect.value = relType;
+        var prevRelatedValue = relatedIdSelect.value || '';
         relatedIdSelect.innerHTML = '<option value="">Select entity</option>';
         if (relType) {
             var options = [];
@@ -338,12 +354,32 @@ function updateTxnUI() {
             else if (relType === 'supplier') options = supplierOptionRows || [];
             else if (relType === 'subcontractor') options = subcontractorOptionRows || [];
             else if (relType === 'office_staff') options = officeStaffOptionRows || [];
+            var allOptions = options;
+            if (relType === 'subcontractor') {
+                /* Once a project/stage is chosen, offer only the
+                   subcontractors assigned to that stage — listing everyone
+                   is how a payment lands on the wrong sub.  Mirrors the
+                   Accounts workspace picker. */
+                options = subcontractorRowsInScope(options);
+                /* Editing an existing entry whose subcontractor predates
+                   (or sits outside) the assignment: keep that one row
+                   present so the panel never silently loses it. */
+                var editCfg = (typeof __hdcEntriesConfig !== 'undefined') ? __hdcEntriesConfig : null;
+                var keepId = (editCfg && editCfg.editTxn) ? String(editCfg.editTxn.relatedId || '') : '';
+                if (keepId && !options.some(function (r) { return String(r.id || '') === keepId; })) {
+                    var keptRow = (allOptions || []).filter(function (r) { return String(r.id || '') === keepId; })[0];
+                    if (keptRow) options = options.concat([keptRow]);
+                }
+            }
             options.forEach(function (r) {
                 var o = document.createElement('option');
                 o.value = String(r.id || '');
                 o.textContent = r.label || ('#' + r.id);
                 relatedIdSelect.appendChild(o);
             });
+            if (prevRelatedValue && options.some(function (r) { return String(r.id || '') === prevRelatedValue; })) {
+                relatedIdSelect.value = prevRelatedValue;
+            }
         }
     }
     if (relatedIdSelect) relatedIdSelect.required = !!relType;
@@ -389,6 +425,8 @@ function updateBankInfo(sel) {
     }
 }
 if (txnType) txnType.addEventListener('change', updateTxnUI);
+if (projectSelect) projectSelect.addEventListener('change', updateTxnUI);
+if (stageSelect) stageSelect.addEventListener('change', updateTxnUI);
 if (fromSel) fromSel.addEventListener('change', function () { updateBankInfo(fromSel); });
 if (toAccountSelect) {
     toAccountSelect.addEventListener('change', function () {

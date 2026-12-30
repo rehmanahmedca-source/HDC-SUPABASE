@@ -685,6 +685,48 @@ class NewTransactionTestCase(unittest.TestCase):
         self.client.post(NEW_TXN_URL, data=payload, follow_redirects=False)
         self.assertEqual(CashFlowEntry.query.count(), before + 1)
 
+    def test_subcontractor_parties_carry_stage_assignment_scope(self):
+        """The party picker knows which stage each subcontractor is assigned
+        to, so the form can shorten the list to the chosen stage's
+        subcontractors instead of offering everyone on the books."""
+        from hdc.models.projects import Stage
+        from hdc.models.subcontract import Subcontractor
+        from hdc.services.cashflow_register import save_cf_party
+        from hdc.services.transaction_entry import subcontractor_party_assignments
+
+        stage = Stage(project_id=self.project.id, name='Scope Stage',
+                      execution_mode='subcontractor')
+        db.session.add(stage)
+        db.session.flush()
+        assigned_party, _ = save_cf_party('Scope Assigned Sub',
+                                          party_type='subcontractor')
+        db.session.add(Subcontractor(name='Scope Assigned Sub',
+                                     project_id=self.project.id, stage_id=stage.id,
+                                     active_status=True))
+        # An assignment recorded only from the stage side must count too.
+        stage_side_party, _ = save_cf_party('Scope Stage Side Sub',
+                                            party_type='subcontractor')
+        stage_side_sub = Subcontractor(name='Scope Stage Side Sub',
+                                       active_status=True)
+        db.session.add(stage_side_sub)
+        db.session.flush()
+        stage.assigned_subcontractor_id = stage_side_sub.id
+        unassigned_party, _ = save_cf_party('Scope Unassigned Sub',
+                                            party_type='subcontractor')
+        db.session.commit()
+
+        scope = subcontractor_party_assignments(
+            [assigned_party, stage_side_party, unassigned_party])
+        self.assertEqual(scope[assigned_party.id]['stage_ids'], [stage.id])
+        self.assertEqual(scope[assigned_party.id]['project_ids'], [self.project.id])
+        self.assertEqual(scope[stage_side_party.id]['stage_ids'], [stage.id])
+        self.assertEqual(scope[stage_side_party.id]['project_ids'], [self.project.id])
+        self.assertNotIn(unassigned_party.id, scope)
+
+        html = self.client.get(NEW_TXN_URL).get_data(as_text=True)
+        self.assertIn('data-stage-ids="%s"' % stage.id, html)
+        self.assertIn('data-project-ids="%s"' % self.project.id, html)
+
     def test_non_admin_cannot_reach_the_entry_surface(self):
         """The create endpoints are money writes, not a way round the register."""
         from hdc.models.auth import HDCUser
