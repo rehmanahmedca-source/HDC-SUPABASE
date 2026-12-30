@@ -24,7 +24,8 @@ from hdc.services.cashflow_register import (
     update_cf_party,
 )
 from hdc.services.parties import (
-    build_party_directory, party_category_name, party_ledger,
+    build_party_directory, ensure_master_for_party, party_category_name,
+    party_ledger, sync_all_master_parties,
     sync_project_clients_as_parties, type_choice_groups,
 )
 from hdc.services.party_categories import (
@@ -60,18 +61,25 @@ def register(app):
                         note=(request.form.get('note') or '').strip() or None,
                         category_id=_posted_category(request.form),
                     )
+                    # A supplier / subcontractor / office-staff party made here
+                    # is immediately usable in Purchases and payments: file the
+                    # matching master record in the same commit.
+                    master_label = ensure_master_for_party(row)
                     db.session.commit()
                     label = party_type_label(row.party_type)
                     cat = effective_party_category(row)
                     filed = f' under "{cat.name}"' if cat is not None else ''
+                    master_note = (f' A {master_label} record was created too, so '
+                                   f'they can be used in Purchases and payments right away.'
+                                   if master_label else '')
                     if created:
                         hint = (' Use "New Project" on this ledger to create their first project.'
                                 if (row.party_type or '').strip().lower() == 'client' else '')
                         flash(f'Party "{row.name}" added as {label}{filed}. It is now '
-                              f'available in the Party / Person pickers.{hint}', 'success')
+                              f'available in the Party / Person pickers.{master_note}{hint}', 'success')
                     else:
                         flash(f'That party already existed — it is listed as '
-                              f'{label}{filed}.', 'info')
+                              f'{label}{filed}.{master_note}', 'info')
                     return redirect(url_for('hdc_party_ledger', party_id=row.id))
 
                 elif action == 'sync_workers':
@@ -113,8 +121,11 @@ def register(app):
                             category_id=_posted_category(request.form),
                             commit=False,
                         )
+                        master_label = ensure_master_for_party(party)
                         db.session.commit()
-                        flash(f'Party "{party.name}" updated.', 'success')
+                        _master_note = (f' A {master_label} record was created too.'
+                                        if master_label else '')
+                        flash(f'Party "{party.name}" updated.{_master_note}', 'success')
 
                 elif action == 'toggle_party':
                     party = db.session.get(
@@ -216,9 +227,11 @@ def register(app):
         status = (request.args.get('status') or '').strip().lower()
         party_id = request.args.get('party_id', type=int)
 
-        auto_added, auto_revived, worker_total = sync_workers_as_parties()
-        c_added, c_revived, client_total, c_linked = sync_project_clients_as_parties()
-        if auto_added or auto_revived or c_added or c_revived or c_linked:
+        sync_results = sync_all_master_parties()
+        auto_added, auto_revived, worker_total = sync_results['workers']
+        c_added, c_revived, client_total, c_linked = sync_results['clients']
+        if (auto_added or auto_revived or c_added or c_revived or c_linked
+                or any(int(v[0] or 0) for v in sync_results.values())):
             db.session.commit()
 
         directory = build_party_directory(
