@@ -981,6 +981,64 @@ class PurchaseBatchEntryTest(IsolatedAppTest):
         for name in names.values():
             self.assertIn(name, sec)
 
+    def test_project_story_reads_in_sequence(self):
+        from hdc.models.accounts import OwnerPayment
+        with self.app.app_context():
+            mat = MaterialV2(name='Story Cement', unit='BAG')
+            db.session.add(mat)
+            db.session.flush()
+            po = PurchaseV2(supplier_id=self.sup_id, material_id=mat.id,
+                            project_id=self.proj_id, stage_id=self.stage_id,
+                            quantity=10.0, unit_price=500.0, total_amount=5000.0,
+                            payment_status='unpaid', date=date(2026, 3, 1))
+            db.session.add(po)
+            db.session.flush()
+            db.session.add_all([
+                Delivery(purchase_id=po.id, material_id=mat.id,
+                         project_id=self.proj_id, stage_id=self.stage_id,
+                         quantity=6.0, date=date(2026, 3, 5)),
+                UsageLogV2(purchase_id=po.id, material_id=mat.id,
+                           project_id=self.proj_id, stage_id=self.stage_id,
+                           quantity=4.0, cost=2000.0, date=date(2026, 3, 10)),
+                UsageLogV2(purchase_id=po.id, material_id=mat.id,
+                           project_id=self.proj_id, stage_id=self.stage_id,
+                           quantity=9.0, cost=4500.0, date=date(2026, 3, 2),
+                           is_void=True),
+                OwnerPayment(project_id=self.proj_id, amount=100000.0,
+                             date=date(2026, 3, 8), remarks='First instalment'),
+            ])
+            db.session.commit()
+
+        resp = self.client.get(f'/hdc/projects/{self.proj_id}/story')
+        self.assertEqual(resp.status_code, 200)
+        body = resp.get_data(as_text=True)
+        self.assertIn('01 March 2026', body)
+        self.assertIn('Ordered: Rs 5,000', body)
+        self.assertIn('Used: Rs 2,000', body)
+        self.assertIn('Client paid: Rs 100,000', body)
+        i_ordered = body.index('Ordered 10.00 BAG Story Cement')
+        i_received = body.index('Received 6.00 BAG Story Cement')
+        i_paid = body.index('Client paid Rs 100,000')
+        i_used = body.index('Used 4.00 BAG Story Cement')
+        self.assertLess(i_ordered, i_received)
+        self.assertLess(i_received, i_paid)
+        self.assertLess(i_paid, i_used)
+        # Voided usage never enters the story.
+        self.assertNotIn('Used 9.00 BAG Story Cement', body)
+
+        # Newest-first flips the reading order.
+        resp = self.client.get(f'/hdc/projects/{self.proj_id}/story?order=new')
+        self.assertEqual(resp.status_code, 200)
+        body_new = resp.get_data(as_text=True)
+        self.assertLess(body_new.index('Used 4.00 BAG Story Cement'),
+                        body_new.index('Ordered 10.00 BAG Story Cement'))
+
+        # The project page carries the one-button way in.
+        resp = self.client.get(f'/hdc/projects/{self.proj_id}')
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn(f'/hdc/projects/{self.proj_id}/story',
+                      resp.get_data(as_text=True))
+
 
 if __name__ == '__main__':
     unittest.main()

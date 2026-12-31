@@ -1,0 +1,87 @@
+{% extends "shared/base.html" %}
+{% block title %}Story — {{ project.name }}{% endblock %}
+{% block page_heading %}Project Story{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap gap-2 align-items-center mt-1 mb-3">
+    <a href="{{ url_for('hdc_project_detail', pid=project.id) }}" class="btn btn-sm btn-outline-secondary">
+        <i class="fas fa-arrow-left me-1"></i>Back to Project
+    </a>
+    <span class="badge bg-dark">Ordered: Rs {{ "{:,.0f}".format(summary.purchased or 0) }}</span>
+    <span class="badge bg-primary">Received: Rs {{ "{:,.0f}".format(summary.delivered or 0) }}</span>
+    <span class="badge bg-danger">Used: Rs {{ "{:,.0f}".format(summary.used or 0) }}</span>
+    <span class="badge bg-success">Client paid: Rs {{ "{:,.0f}".format(summary.received or 0) }}</span>
+    <span class="badge bg-warning text-dark">Expenses: Rs {{ "{:,.0f}".format((summary.expenses or 0) + (summary.subcontract or 0)) }}</span>
+</div>
+
+<div class="card hdc-card mb-4">
+    <div class="card-body py-3 d-flex flex-wrap gap-2 align-items-center">
+        <label class="fw-semibold mb-0" for="storyProject"><i class="fas fa-book-open me-1"></i>Story of:</label>
+        <select id="storyProject" class="form-select form-select-sm" style="max-width:340px"
+                data-newest="{{ 'new' if newest_first else 'old' }}">
+            {% for p in projects %}
+            <option value="{{ p.id }}" {% if p.id == project.id %}selected{% endif %}>{{ p.name }}</option>
+            {% endfor %}
+        </select>
+        {% if newest_first %}
+        <a class="btn btn-sm btn-outline-success" href="{{ url_for('hdc_project_story', pid=project.id) }}">
+            <i class="fas fa-arrow-down-wide-narrow me-1"></i>Read oldest first (book order)
+        </a>
+        {% else %}
+        <a class="btn btn-sm btn-outline-success" href="{{ url_for('hdc_project_story', pid=project.id, order='new') }}">
+            <i class="fas fa-arrow-up-narrow-wide me-1"></i>Latest first
+        </a>
+        {% endif %}
+        <span class="small text-muted">Read from the top: first what was ordered, then what arrived, then what was used — money events sit on their own dates.</span>
+    </div>
+</div>
+
+<div class="card hdc-card">
+    <div class="card-header hdc-card-header">
+        <i class="fas fa-book-open me-2"></i>{{ project.name }} — what happened, in order
+        <span class="badge bg-light text-dark ms-2">{{ events|length }} events</span>
+    </div>
+    <div class="card-body">
+        {% if events %}
+        {% for day, items in grouped_events %}
+        <h6 class="fw-bold mt-3 mb-2"><i class="far fa-calendar me-1"></i>{{ day.strftime('%A, %d %B %Y') }}</h6>
+        <ul class="list-unstyled ms-2 mb-3">
+            {% for e in items %}
+            <li class="d-flex gap-2 align-items-start mb-2">
+                <span class="badge {{ e.badge }} mt-1"><i class="fas {{ e.icon }}"></i></span>
+                <span>
+                    <span class="fw-semibold">{{ e.title }}</span>
+                    {% if e.detail %}<span class="d-block small text-muted">{{ e.detail }}</span>{% endif %}
+                </span>
+                <span class="badge bg-light text-dark text-capitalize ms-auto">{{ e.kind }}</span>
+            </li>
+            {% endfor %}
+        </ul>
+        {% endfor %}
+        {% else %}
+        <div class="text-center text-muted py-4">
+            <i class="fas fa-book-open fa-2x mb-2 d-block"></i>
+            No story yet for this project — purchases, deliveries, usage and payments will appear here in date order.
+        </div>
+        {% endif %}
+        <p class="small text-muted border-top pt-2 mb-0">
+            Note: payments made *to suppliers* are recorded per supplier (not per project), so they are not listed in a project story.
+            Everything else of this project — orders, receipts, usage, client payments, expenses and subcontractor payments — is above by date.
+        </p>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+    var sel = document.getElementById('storyProject');
+    if (!sel) return;
+    sel.addEventListener('change', function () {
+        var order = sel.getAttribute('data-newest');
+        var url = '/hdc/projects/' + sel.value + '/story' + (order === 'new' ? '?order=new' : '');
+        window.location.assign(url);
+    });
+})();
+</script>
+{% endblock %}
