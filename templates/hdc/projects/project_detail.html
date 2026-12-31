@@ -90,6 +90,7 @@
         {% if hdc_page_allowed('project_detail') %}
         <a class="btn btn-sm btn-danger" href="{{ url_for('hdc_project_costs', pid=p.id) }}"><i class="fas fa-coins me-1"></i>Costs</a>
         {% endif %}
+        <a class="btn btn-sm btn-dark" href="{{ url_for('hdc_project_story', pid=p.id) }}" title="Read everything that happened on this project, in date order"><i class="fas fa-book-open me-1"></i>Story</a>
         <a class="btn btn-sm btn-outline-primary" href="#clientQrPortal"><i class="fas fa-qrcode me-1"></i>Client QR</a>
     </div>
 </nav>
