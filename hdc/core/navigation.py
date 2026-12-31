@@ -120,6 +120,9 @@ NAV_SECTIONS = (
              'endpoint': 'hdc_purchase_v2_page',
              'match': ('/hdc/purchase-v2', '/hdc/purchases', '/hdc/materials',
                        '/api/v2/purchase')},
+            {'label': 'Stage Balance (New)', 'icon': 'fa-layer-group',
+             'endpoint': 'hdc_v2_shell', 'href': '/v2/stock',
+             'match': ('/v2/stock',)},
             {'label': 'HDC Tools', 'icon': 'fa-screwdriver-wrench',
              'endpoint': 'hdc_tool_rental_dashboard',
              'match': ('/hdc/tool-rental',)},
@@ -213,7 +216,10 @@ def build_sections():
             row = {
                 'label': link['label'],
                 'icon': link['icon'],
-                'href': url_for(link['endpoint']),
+                # href override for stacked-route shells (e.g. the v2
+                # pages share one endpoint): endpoint is still resolved
+                # so a removed view fails loudly in tests.
+                'href': link.get('href') or url_for(link['endpoint']),
                 'match': list(link['match']),
             }
             if link.get('permission'):

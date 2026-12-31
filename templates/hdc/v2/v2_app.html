@@ -86,8 +86,8 @@
   </header>
   <main id="v2-view"><p>Loading…</p></main>
   <script>(function(){var s=document.getElementById('v2-theme-select');var TH=['light','dark','ocean','forest'];function cur(){var t=localStorage.getItem('hdc_theme')||'light';return TH.indexOf(t)>=0?t:'light';}if(s){s.value=cur();s.addEventListener('change',function(){var t=TH.indexOf(s.value)>=0?s.value:'light';localStorage.setItem('hdc_theme',t);document.documentElement.setAttribute('data-theme',t);});}})();</script>
-  <script src="{{ url_for('static', filename='hdc/js/v2/api.js') }}" defer></script>
-  <script src="{{ url_for('static', filename='hdc/js/v2/components.js') }}" defer></script>
-  <script src="{{ url_for('static', filename='hdc/js/v2/app.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='hdc/js/v2/api.js') }}?v={{ hdc_asset_stamp }}" defer></script>
+  <script src="{{ url_for('static', filename='hdc/js/v2/components.js') }}?v={{ hdc_asset_stamp }}" defer></script>
+  <script src="{{ url_for('static', filename='hdc/js/v2/app.js') }}?v={{ hdc_asset_stamp }}" defer></script>
 </body>
 </html>
