@@ -46,6 +46,8 @@
     .suggest-row { display:flex; flex-wrap:wrap; gap:.4rem; align-items:center; margin:.5rem 0; }
     .status-line { color:var(--muted); font-size:.9rem; min-height:1.1em; }
     select, input[type="number"] { padding:.45rem .6rem; border:1px solid var(--line); border-radius:6px; font-size:.95rem; background:#fff; }
+    .gap-pill { display:inline-block; padding:.05rem .45rem; margin-right:.25rem; border:1px solid var(--line); border-radius:99px; font-size:.8rem; background:var(--bg); }
+    @media print { header.topbar, .no-print { display:none !important; } .card { border:none; } }
     .areas .card h3 { margin:.2rem 0 .4rem; }
     .areas .card p { color:var(--muted); font-size:.88rem; margin:0; }
   </style>
@@ -62,6 +64,7 @@
       <a href="/v2/materials">Materials</a>
       <a href="/v2/stock">Stock</a>
       <a href="/v2/money">Money</a>
+      <a href="/v2/reports">Reports</a>
       <a href="{{ url_for('hdc_today') }}">Today (current app)</a>
       <a href="{{ url_for('hdc_dashboard') }}">Dashboard (current app)</a>
       <a href="{{ url_for('hdc_reports') }}">Reports (current app)</a>
