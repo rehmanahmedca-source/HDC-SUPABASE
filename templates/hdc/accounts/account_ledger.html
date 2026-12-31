@@ -1,4 +1,4 @@
-﻿{% extends "shared/base.html" %}
+{% extends "shared/base.html" %}
 {% block title %}Account Ledger{% endblock %}
 {% block page_heading %}Account Ledger{% endblock %}
 
@@ -30,6 +30,7 @@
         </div>
     </div>
     <div class="d-flex gap-2">
+        <a href="{{ url_for('hdc_account_story', account_id=account.id) }}" class="btn btn-dark" title="Read this account's money in/out as a story, in date order"><i class="fas fa-book-open me-1"></i>Story</a>
         <a href="{{ url_for('hdc_accounts') }}" class="btn btn-outline-secondary">Back To Accounts</a>
     </div>
 </div>

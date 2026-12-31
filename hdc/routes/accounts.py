@@ -661,6 +661,108 @@ def register(app):
         return redirect(url_for('hdc_personal_expense_categories'))
 
 
+    @app.route('/hdc/accounts/<int:account_id>/story')
+    @login_required
+    def hdc_account_story(account_id):
+        """One account's story, told in sequence (Phase 1).
+
+        Every live transaction touching this account as a plain sentence
+        ("Paid Rs … to …" / "Received Rs … from …") grouped by date,
+        oldest first (``?order=new`` flips it). Voided rows are excluded;
+        the immutable ledger remains the place for void/restore handling.
+        """
+        if _admin_only():
+            return redirect(url_for('hdc_dashboard'))
+        account = Account.query.get_or_404(account_id)
+        if account.is_void:
+            abort(404)
+        newest_first = (request.args.get('order') or '').strip().lower() == 'new'
+        project_names = {int(p.id): (p.name or '') for p in Project.query.all()}
+        stage_names = {int(s.id): (s.name or '') for s in Stage.query.all()}
+
+        def _rs(value):
+            return f"Rs {float(value or 0.0):,.0f}"
+
+        events = []
+        total_in = 0.0
+        total_out = 0.0
+        txns = (AccountTransaction.query
+                .filter(AccountTransaction.is_void == False,
+                        or_(AccountTransaction.from_account_id == account.id,
+                            AccountTransaction.to_account_id == account.id))
+                .order_by(AccountTransaction.date.asc(), AccountTransaction.created_at.asc(),
+                          AccountTransaction.id.asc())
+                .all())
+        for txn in txns:
+            amount = float(txn.amount or 0.0)
+            is_in = int(txn.to_account_id or 0) == int(account.id) and int(txn.from_account_id or 0) != int(account.id)
+            is_out = int(txn.from_account_id or 0) == int(account.id) and int(txn.to_account_id or 0) != int(account.id)
+            other = None
+            if is_in:
+                total_in += amount
+                other = txn.from_account
+                title = f"Received {_rs(amount)}" + (f" from {other.name}" if other else '')
+                kind, badge, icon, seq = 'in', 'bg-success', 'fa-arrow-down', 1
+            elif is_out:
+                total_out += amount
+                other = txn.to_account
+                title = f"Paid {_rs(amount)}" + (f" to {other.name}" if other else '')
+                kind, badge, icon, seq = 'out', 'bg-warning text-dark', 'fa-arrow-up', 2
+            else:
+                title = f"Transfer {_rs(amount)}"
+                kind, badge, icon, seq = 'transfer', 'bg-secondary', 'fa-right-left', 3
+            detail_parts = [(txn.type or '').replace('_', ' ').title()]
+            if txn.party_name:
+                detail_parts.append(str(txn.party_name))
+            if project_names.get(int(txn.project_id or 0)):
+                detail_parts.append(project_names[int(txn.project_id)])
+            if stage_names.get(int(txn.stage_id or 0)):
+                detail_parts.append(stage_names[int(txn.stage_id)])
+            if txn.note:
+                detail_parts.append(str(txn.note))
+            day = txn.date or (txn.created_at.date() if txn.created_at else None) or _pkt_today()
+            events.append({'date': day, 'kind': kind, 'badge': badge, 'icon': icon,
+                           'title': title, 'detail': ' · '.join(p for p in detail_parts if p),
+                           'seq': seq, 'ref': int(txn.id or 0)})
+        events.sort(key=lambda e: (e['date'], e['seq'], e['ref']))
+        if newest_first:
+            events.reverse()
+        grouped_events = []
+        for event in events:
+            if grouped_events and grouped_events[-1][0] == event['date']:
+                grouped_events[-1][1].append(event)
+            else:
+                grouped_events.append((event['date'], [event]))
+
+        net = total_in - total_out
+        badges = [
+            {'label': 'Money in', 'value_text': _rs(total_in), 'cls': 'bg-success'},
+            {'label': 'Money out', 'value_text': _rs(total_out), 'cls': 'bg-warning text-dark'},
+            {'label': 'Net in' if net >= 0 else 'Net out',
+             'value_text': _rs(abs(net)), 'cls': 'bg-dark'},
+        ]
+        return render_template(
+            'shared/story_timeline.html',
+            page_title=f'Story — {account.name}',
+            heading='Account Story',
+            entity_name=account.name,
+            back_url=url_for('hdc_account_ledger', account_id=account.id),
+            back_label='Back to Account Ledger',
+            badges=badges,
+            grouped_events=grouped_events,
+            event_count=len(events),
+            newest_first=newest_first,
+            order_new_url=url_for('hdc_account_story', account_id=account.id, order='new'),
+            order_old_url=url_for('hdc_account_story', account_id=account.id),
+            switch_options=[(int(a.id), a.name or '') for a in
+                            Account.query.filter(Account.is_void == False).order_by(Account.name.asc()).all()],
+            switch_base='/hdc/accounts/{id}/story',
+            current_id=int(account.id),
+            empty_text='No story yet for this account — money in and money out will appear here in date order.',
+            note_text='Totals here count only the transactions shown (in minus out from these rows). The account ledger above remains the running-balance record.',
+        )
+
+
     @app.route('/hdc/accounts/<int:account_id>/ledger')
     @login_required
     def hdc_account_ledger(account_id):
