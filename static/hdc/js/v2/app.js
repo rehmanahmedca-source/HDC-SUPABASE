@@ -1,3 +1,7 @@
+/* V2API resolves with the full envelope {ok, data, meta}; list/detail
+   handlers below unwrap .data (the canonical pattern). Several mounts
+   treated the envelope itself as the payload and silently rendered
+   empty — found by screen-driven end-to-end testing. */
 /*
  * Fresh Start v2 shell entry (Phase 1).
  * /v2       — shell landing: the five target areas.
@@ -498,7 +502,7 @@
         + (qs.length ? '&' + qs.join('&') : '');
       window.V2API.get(url).then(function (rows) {
         C.clear(stageMount);
-        var list = rows || [];
+        var list = (rows && rows.data) || [];
         if (!list.length) {
           stageMount.appendChild(C.el('p',
             'Nothing delivered yet for this selection.'));
@@ -538,7 +542,7 @@
       });
     }
     window.V2API.get('/projects?per_page=100').then(function (res) {
-      var rows = Array.isArray(res) ? res : ((res && res.items) || []);
+      var rows = (res && res.data) || [];
       stageFill(stageProjSel, rows, function (p) { return p.name; });
     });
     stageProjSel.addEventListener('change', function () {
@@ -547,7 +551,7 @@
       var pid = stageProjSel.value;
       if (!pid) return;
       window.V2API.get('/projects/' + pid).then(function (res) {
-        stageFill(stageStageSel, (res && res.stages) || [],
+        stageFill(stageStageSel, (res && res.data && res.data.stages) || [],
           function (s) { return s.name; });
       });
     });
@@ -1050,11 +1054,11 @@
         window.V2API.get('/suppliers?per_page=100'),
         window.V2API.get('/projects?per_page=100')
       ]).then(function (results) {
-        data.accounts = results[0] || [];
-        data.categories = results[1] || [];
-        data.subcontractors = results[2] || [];
-        data.workers = results[3] || [];
-        data.pending = results[4] || {};
+        data.accounts = (results[0] && results[0].data) || [];
+        data.categories = (results[1] && results[1].data) || [];
+        data.subcontractors = (results[2] && results[2].data) || [];
+        data.workers = (results[3] && results[3].data) || [];
+        data.pending = (results[4] && results[4].data) || {};
         fillSelect(fields.account.querySelector('select'), data.accounts,
                    function (a) { return a.name; });
         fillSelect(fields.destination.querySelector('select'), data.accounts,
@@ -1069,10 +1073,10 @@
                    function (s) { return s.name; });
         fillSelect(fields.worker.querySelector('select'), data.workers,
                    function (w) { return w.name; });
-        var supplierRows = (results[5] && results[5].items) || results[5] || [];
+        var supplierRows = (results[5] && results[5].data) || [];
         fillSelect(fields.supplier.querySelector('select'), supplierRows,
                    function (s2) { return s2.name; });
-        var projectRows = (results[6] && results[6].items) || results[6] || [];
+        var projectRows = (results[6] && results[6].data) || [];
         data.projects = projectRows;
         fillSelect(fields.project.querySelector('select'), projectRows,
                    function (p) { return p.name; });
@@ -1129,12 +1133,13 @@
       if (partyVal) payload.party_name = partyVal;
       submitBtn.disabled = true;
       window.V2API.post('/money/entries', payload).then(function (res) {
+        var entry = (res && res.data) || {};
         submitBtn.disabled = false;
-        statusLine.textContent = res.replayed
+        statusLine.textContent = entry.replayed
           ? 'Already posted once (idempotent) — nothing doubled. Entry #'
-            + res.id
-          : 'Posted. Entry #' + res.id + ' · Rs '
-            + (res.amount_minor / 100).toFixed(2);
+            + entry.id
+          : 'Posted. Entry #' + entry.id + ' · Rs '
+            + (entry.amount_minor / 100).toFixed(2);
         loadJournal();
       }).catch(function (e) {
         submitBtn.disabled = false;
@@ -1150,6 +1155,7 @@
 
     function loadJournal() {
       window.V2API.get('/money/entries?per_page=25').then(function (rows) {
+        rows = (rows && rows.data) || [];
         C.clear(journalTable);
         if (!rows || !rows.length) {
           journalTable.appendChild(C.el('p', 'No entries yet.'));
@@ -1205,7 +1211,7 @@
       C.clear(searchResults);
       if (!q) return;
       window.V2API.get('/search?q=' + encodeURIComponent(q)).then(function (res) {
-        var groups = (res && res.groups) || [];
+        var groups = (res && res.data && res.data.groups) || [];
         if (!groups.length) {
           searchResults.appendChild(C.el('p', 'Nothing found for "' + q + '".'));
           return;
@@ -1264,6 +1270,7 @@
     }
 
     window.V2API.get('/today').then(function (data) {
+      data = (data && data.data) || {};
       C.clear(happenedMount);
       var happened = data.happened || {};
       [
@@ -1340,6 +1347,7 @@
     reconCard.appendChild(exportRow);
 
     window.V2API.get('/reports/reconciliation?per_page=100').then(function (data) {
+      data = (data && data.data) || {};
       var totals = data.totals || {};
       reconStatus.textContent =
         'Purchased ' + rs(totals.purchased_minor)
@@ -1417,7 +1425,7 @@
     view.appendChild(supCard);
 
     window.V2API.get('/suppliers?per_page=100').then(function (res) {
-      var rows = (res && res.items) || res || [];
+      var rows = (res && res.data) || [];
       rows.forEach(function (s) {
         var opt = C.el('option', s.name);
         opt.value = s.id;
@@ -1429,6 +1437,7 @@
       var sid = supSelect.value;
       if (!sid) return;
       window.V2API.get('/reports/statements/supplier/' + sid).then(function (data) {
+        data = (data && data.data) || {};
         C.clear(supMount);
         var totals = data.totals || {};
         supMount.appendChild(C.el('p',
@@ -1472,7 +1481,7 @@
     view.appendChild(projCard);
 
     window.V2API.get('/projects?per_page=100').then(function (res) {
-      var rows = (res && res.items) || res || [];
+      var rows = (res && res.data) || [];
       rows.forEach(function (p) {
         var opt = C.el('option', p.name);
         opt.value = p.id;
@@ -1484,6 +1493,7 @@
       var pid = projSelect.value;
       if (!pid) return;
       window.V2API.get('/reports/statements/project/' + pid).then(function (data) {
+        data = (data && data.data) || {};
         C.clear(projMount);
         var t = data.totals || {};
         projMount.appendChild(C.el('p',
@@ -1531,7 +1541,7 @@
 
     function loadAccounts() {
       return window.V2API.get('/money/accounts?include_void=1').then(function (rows) {
-        state.rows = rows || [];
+        state.rows = (rows && rows.data) || [];
         C.clear(listMount);
         C.DataTable({
           mount: listMount,
@@ -1738,8 +1748,9 @@
 
     /* ---- boot -------------------------------------------------------- */
     window.V2API.get('/money/account-categories').then(function (data) {
-      state.tree = (data && data.tree) || {};
-      state.channels = (data && data.channels) || [];
+      data = (data && data.data) || {};
+      state.tree = data.tree || {};
+      state.channels = data.channels || [];
       fillSelect(catSel, Object.keys(state.tree).map(function (k) {
         return { value: k, label: state.tree[k].label || k };
       }));
@@ -1799,6 +1810,7 @@
       });
     }
     function asRows(res) {
+      if (res && Array.isArray(res.data)) return res.data;
       if (Array.isArray(res)) return res;
       if (res && res.items) return res.items;
       return [];
@@ -1846,7 +1858,7 @@
       var pid = controls.project.value;
       if (!pid) return;
       window.V2API.get('/projects/' + pid).then(function (res) {
-        var stages = (res && res.stages) || [];
+        var stages = (res && res.data && res.data.stages) || [];
         fillOptions(controls.stage, stages, function (s) { return s.name; });
       });
     });
@@ -2024,8 +2036,9 @@
       var qs = Object.keys(params).map(function (k) {
         return encodeURIComponent(k) + '=' + encodeURIComponent(params[k]);
       }).join('&');
-      window.V2API.get('/entries?' + qs).then(function (data) {
-        var n = ((data && data.entries) || []).length;
+      window.V2API.get('/entries?' + qs).then(function (payload) {
+        var data = (payload && payload.data) || {};
+        var n = (data.entries || []).length;
         pageInfo.textContent = 'Page ' + page + (n >= 25 ? ' — press Next for more' : '');
         renderResults(data);
       }).catch(function (e) {
