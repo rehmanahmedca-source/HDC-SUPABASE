@@ -70,6 +70,16 @@ def _repair_stale_usage_costs_once():
     if _USAGE_COST_REPAIR_DONE:
         return
     _USAGE_COST_REPAIR_DONE = True
+    # Phase 8 retirement switch: once the care check proves zero
+    # stale rows (scripts/care_check.py), HDC_SKIP_STARTUP_REPAIRS=1
+    # stops startup from rewriting data entirely. Default (unset)
+    # keeps today's behaviour byte-identical.
+    import os as _os
+    if _os.environ.get('HDC_SKIP_STARTUP_REPAIRS', '').strip().lower() \
+            in ('1', 'true', 'yes'):
+        current_app.logger.info(
+            'Startup purchase repair skipped (HDC_SKIP_STARTUP_REPAIRS).')
+        return
     try:
         from hdc.services.purchase import backfill_purchase_project_scopes, repair_stale_usage_costs
         bound = backfill_purchase_project_scopes()
