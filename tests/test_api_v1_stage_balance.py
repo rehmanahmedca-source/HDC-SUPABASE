@@ -122,3 +122,19 @@ class ApiV1StageBalanceTest(IsolatedAppTest):
         app_js = Path('static/hdc/js/v2/app.js').read_text()
         self.assertIn('stage-balances', app_js)
         self.assertIn('Stage balance', app_js)
+
+    def test_v2_scripts_are_cache_busted(self):
+        # A stale cached app.js once hid the whole card from the owner.
+        resp = self.client.get('/v2/stock')
+        self.assertEqual(resp.status_code, 200)
+        body = resp.get_data(as_text=True)
+        self.assertIn('hdc/js/v2/app.js?v=', body)
+
+    def test_legacy_sidebar_links_to_new_stock_page(self):
+        from hdc.core.navigation import build_sections
+        with self.app.test_request_context('/'):
+            sections = build_sections()
+        links = [row for sec in sections for row in sec['links']]
+        mine = [r for r in links if r['label'] == 'Stage Balance (New)']
+        self.assertEqual(len(mine), 1)
+        self.assertEqual(mine[0]['href'], '/v2/stock')
