@@ -1,0 +1,78 @@
+{% extends "shared/base.html" %}
+{% block title %}Search Everything{% endblock %}
+{% block page_heading %}Search Everything{% endblock %}
+
+{% block content %}
+<div class="card hdc-card mb-4">
+    <div class="card-body py-4">
+        <form method="GET" action="{{ url_for('hdc_global_search') }}" class="d-flex gap-2" role="search">
+            <input type="search" name="q" class="form-control form-control-lg" autofocus
+                   placeholder="Type PO number, supplier / person / project name, material, amount (e.g. 5000) or date (e.g. 2026-03-05)…"
+                   value="{{ q }}">
+            <button class="btn btn-lg btn-mint px-4" type="submit"><i class="fas fa-search me-1"></i>Search</button>
+        </form>
+        <div class="small text-muted mt-2">
+            Nothing is hidden here — even voided records are found and labelled <strong>Voided</strong>.
+            Try: a PO number like <a href="{{ url_for('hdc_global_search', q='1') }}">1</a> ·
+            <a href="{{ url_for('hdc_global_search', q='today') }}">today</a> ·
+            <a href="{{ url_for('hdc_global_search', q='yesterday') }}">yesterday</a> ·
+            an amount · a date · any name.
+        </div>
+    </div>
+</div>
+
+{% if q %}
+    {% set ns = namespace(total=0) %}
+    {% for g in groups %}{% set ns.total = ns.total + g.total %}{% endfor %}
+    {% if groups %}
+    <div class="d-flex flex-wrap gap-2 align-items-center mb-3">
+        <span class="fw-semibold">Results for “{{ q }}”</span>
+        <span class="badge bg-dark">{{ ns.total }} found</span>
+    </div>
+    {% for g in groups %}
+    <div class="card hdc-card mb-3">
+        <div class="card-header hdc-card-header">
+            <i class="fas {{ g.icon }} me-2"></i>{{ g.label }}
+            <span class="badge bg-light text-dark ms-2">{{ g.total }}</span>
+        </div>
+        <ul class="list-group list-group-flush">
+            {% for r in g.results %}
+            <li class="list-group-item d-flex gap-2 align-items-start">
+                <span class="flex-grow-1">
+                    <span class="fw-semibold">{{ r.title }}</span>
+                    {% if r.detail %}<span class="d-block small text-muted">{{ r.detail }}</span>{% endif %}
+                </span>
+                <a class="btn btn-sm btn-outline-primary" href="{{ r.url }}">Open <i class="fas fa-arrow-right ms-1"></i></a>
+            </li>
+            {% endfor %}
+        </ul>
+        {% if g.more %}
+        <div class="card-footer small text-muted">…and {{ g.more }} more — type a few more letters to narrow down.</div>
+        {% endif %}
+    </div>
+    {% endfor %}
+    {% else %}
+    <div class="card hdc-card">
+        <div class="card-body text-center text-muted py-4">
+            <i class="fas fa-search fa-2x mb-2 d-block"></i>
+            Nothing found for “{{ q }}”. Try fewer letters, the PO number, a full name, an exact amount, or a date like 2026-03-05.
+        </div>
+    </div>
+    {% endif %}
+{% else %}
+<div class="card hdc-card">
+    <div class="card-header hdc-card-header"><i class="fas fa-cart-shopping me-2"></i>Most recent purchase orders</div>
+    <ul class="list-group list-group-flush">
+        {% for po in recent_pos %}
+        <li class="list-group-item d-flex gap-2 align-items-start">
+            <span class="flex-grow-1">
+                <span class="fw-semibold">PO #{{ po.id }} — {{ "{:,.2f}".format(po.quantity or 0) }} {{ po.material.unit if po.material else '' }} {{ po.material.name if po.material else 'Item' }}</span>
+                <span class="d-block small text-muted">{{ po.supplier.name if po.supplier else '' }} · Rs {{ "{:,.0f}".format(po.total_amount or 0) }}{% if po.is_void %} · Voided{% endif %}</span>
+            </span>
+            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('hdc_purchase_chain', purchase_id=po.id) }}">Open chain <i class="fas fa-arrow-right ms-1"></i></a>
+        </li>
+        {% endfor %}
+    </ul>
+</div>
+{% endif %}
+{% endblock %}

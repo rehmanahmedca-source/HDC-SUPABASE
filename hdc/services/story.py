@@ -19,17 +19,22 @@ This service is strictly read-only: it never writes, whatever the page
 prompted from. Voided rows never become events.
 """
 
-from datetime import datetime
+from datetime import date as _date
+from datetime import datetime, timedelta
 
+from flask import url_for
 from sqlalchemy import func, or_
 
 from hdc.extensions import db
-from hdc.models.accounts import AccountTransaction, Expense, OwnerPayment
+from hdc.models.accounts import Account, AccountTransaction, Expense, OwnerPayment
 from hdc.models.cashflow import CashFlowParty
 from hdc.models.loans import Loan
-from hdc.models.materials import Delivery, PurchaseV2, SupplierLedger, UsageLogV2
+from hdc.models.materials import (
+    Delivery, MaterialV2, PurchaseV2, Supplier, SupplierLedger, UsageLogV2,
+)
 from hdc.models.projects import Project, Stage
 from hdc.models.subcontract import SubcontractPayment, Subcontractor
+from hdc.models.workforce import Worker
 from hdc.services.parties import _txn_direction, party_name_key
 from hdc.utils.dates import _pkt_today
 
@@ -518,3 +523,252 @@ def party_story_events(party):
                 f"{fmt_rs(amount)} — {party.name}", detail, ref=txn.id))
 
     return events, {'in': total_in, 'out': total_out}
+
+
+# ---------------------------------------------------------------------------
+# Global search (Phase 3) — one box for PO #, names, amount and date.
+# ---------------------------------------------------------------------------
+
+_SEARCH_LIMIT = 15
+
+
+def _like(query):
+    escaped = (query or '').replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+    return f'%{escaped}%'
+
+
+def _contains(column, query):
+    return column.ilike(_like(query), escape='\\')
+
+
+def _parse_amount(query):
+    text = (query or '').strip().lower()
+    for prefix in ('rs.', 'rs', 'pkr'):
+        if text.startswith(prefix):
+            text = text[len(prefix):].strip()
+            break
+    text = text.replace(',', '').strip()
+    try:
+        value = float(text)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def _parse_search_date(query):
+    text = (query or '').strip().lower()
+    if text == 'today':
+        return _pkt_today()
+    if text == 'yesterday':
+        return _pkt_today() - timedelta(days=1)
+    try:
+        return _date.fromisoformat(text)
+    except ValueError:
+        pass
+    for fmt in ('%d/%m/%Y', '%d-%m-%Y'):
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def _group(label, icon, total, results):
+    if not total:
+        return None
+    return {'label': label, 'icon': icon, 'total': int(total),
+            'results': results, 'more': max(int(total) - len(results), 0)}
+
+
+def search_records(query):
+    """Search everything by PO #, name, amount or date (Phase 3).
+
+    Returns ``{'query', 'amount', 'date', 'groups'}`` where each group is
+    ``{label, icon, total, results:[{title, detail, url}], more}``.
+    Voided purchase orders are included but labelled — search must never
+    silently hide a record.
+    """
+    q = (query or '').strip()
+    amount = _parse_amount(q)
+    search_date = _parse_search_date(q)
+    groups = []
+    if not q:
+        return {'query': q, 'amount': amount, 'date': search_date, 'groups': groups}
+
+    # --- Purchase orders -----------------------------------------------------
+    po_conds = [
+        _contains(PurchaseV2.challan_no, q),
+        _contains(MaterialV2.name, q),
+        _contains(Supplier.name, q),
+    ]
+    if q.isdigit():
+        po_conds.append(PurchaseV2.id == int(q))
+    if amount is not None:
+        po_conds.append(or_(PurchaseV2.total_amount == amount,
+                            PurchaseV2.unit_price == amount))
+    po_q = (PurchaseV2.query
+            .outerjoin(MaterialV2, MaterialV2.id == PurchaseV2.material_id)
+            .outerjoin(Supplier, Supplier.id == PurchaseV2.supplier_id)
+            .filter(or_(*po_conds)))
+    po_total = po_q.count()
+    po_results = []
+    for po in po_q.order_by(PurchaseV2.id.desc()).limit(_SEARCH_LIMIT).all():
+        mat = po.material
+        title = (f"PO #{po.id} — {fmt_qty(po.quantity)} "
+                 f"{(mat.unit if mat else '') or ''} {(mat.name if mat else 'Item')}".strip())
+        detail_bits = []
+        if po.supplier:
+            detail_bits.append(po.supplier.name)
+        if po.date:
+            detail_bits.append(po.date.strftime('%d %b %Y'))
+        detail_bits.append(fmt_rs(po.total_amount))
+        if po.challan_no:
+            detail_bits.append(f"Challan {po.challan_no}")
+        if po.is_void:
+            detail_bits.append('Voided')
+        po_results.append({'title': title, 'detail': ' · '.join(detail_bits),
+                           'url': url_for('hdc_purchase_chain', purchase_id=po.id)})
+    g = _group('Purchase Orders', 'fa-cart-shopping', po_total, po_results)
+    if g:
+        groups.append(g)
+
+    # --- Projects -------------------------------------------------------------
+    pr_q = Project.query.filter(or_(_contains(Project.name, q),
+                                    _contains(Project.client, q),
+                                    _contains(Project.project_code, q)))
+    pr_results = [{'title': p.name or f'Project #{p.id}',
+                   'detail': ' · '.join(x for x in [p.project_code or '', p.client or '', (p.status or '').title()] if x),
+                   'url': url_for('hdc_project_detail', pid=p.id)}
+                  for p in pr_q.order_by(Project.name.asc()).limit(_SEARCH_LIMIT).all()]
+    g = _group('Projects', 'fa-project-diagram', pr_q.count(), pr_results)
+    if g:
+        groups.append(g)
+
+    # --- Suppliers ------------------------------------------------------------
+    sup_q = Supplier.query.filter(_contains(Supplier.name, q))
+    sup_results = [{'title': s.name or f'Supplier #{s.id}',
+                    'detail': ' · '.join(x for x in [(s.status or '').title(), 'Voided' if s.is_void else ''] if x),
+                    'url': url_for('hdc_supplier_story', supplier_id=s.id)}
+                   for s in sup_q.order_by(Supplier.name.asc()).limit(_SEARCH_LIMIT).all()]
+    g = _group('Suppliers', 'fa-truck-loading', sup_q.count(), sup_results)
+    if g:
+        groups.append(g)
+
+    # --- People / parties -------------------------------------------------------
+    pa_q = CashFlowParty.query.filter(_contains(CashFlowParty.name, q))
+    pa_results = [{'title': p.name or f'Party #{p.id}',
+                   'detail': (p.party_type or '').replace('_', ' ').title(),
+                   'url': url_for('hdc_party_story', party_id=p.id)}
+                  for p in pa_q.order_by(CashFlowParty.name.asc()).limit(_SEARCH_LIMIT).all()]
+    g = _group('People', 'fa-users', pa_q.count(), pa_results)
+    if g:
+        groups.append(g)
+
+    # --- Workers ------------------------------------------------------------------
+    wk_q = Worker.query.filter(_contains(Worker.name, q))
+    wk_results = [{'title': w.name or f'Worker #{w.id}',
+                   'detail': ('Active' if w.active_status else 'Inactive'),
+                   'url': url_for('hdc_worker_ledger', wid=w.id)}
+                  for w in wk_q.order_by(Worker.name.asc()).limit(_SEARCH_LIMIT).all()]
+    g = _group('Workers', 'fa-helmet-safety', wk_q.count(), wk_results)
+    if g:
+        groups.append(g)
+
+    # --- Subcontractors -------------------------------------------------------------
+    sc_q = Subcontractor.query.filter(_contains(Subcontractor.name, q))
+    sc_results = [{'title': s.name or f'Subcontractor #{s.id}',
+                   'detail': s.work_type or '',
+                   'url': url_for('hdc_subcontractor_ledger', sid=s.id)}
+                  for s in sc_q.order_by(Subcontractor.name.asc()).limit(_SEARCH_LIMIT).all()]
+    g = _group('Subcontractors', 'fa-hard-hat', sc_q.count(), sc_results)
+    if g:
+        groups.append(g)
+
+    # --- Materials ---------------------------------------------------------------------
+    mt_q = MaterialV2.query.filter(_contains(MaterialV2.name, q))
+    mt_results = []
+    for m in mt_q.order_by(MaterialV2.name.asc()).limit(_SEARCH_LIMIT).all():
+        detail_bits = [m.unit or '']
+        if getattr(m, 'category', None) is not None and m.category:
+            detail_bits.append(m.category.name or '')
+        if m.is_void:
+            detail_bits.append('Voided')
+        mt_results.append({'title': m.name or f'Material #{m.id}',
+                           'detail': ' · '.join(x for x in detail_bits if x),
+                           'url': url_for('hdc_purchase_v2_stock', material_id=m.id)})
+    g = _group('Materials', 'fa-boxes-stacked', mt_q.count(), mt_results)
+    if g:
+        groups.append(g)
+
+    # --- Money & dates -------------------------------------------------------------------
+    money = []
+    money_total = 0
+    if amount is not None:
+        at_q = AccountTransaction.query.filter(AccountTransaction.amount == amount)
+        money_total += at_q.count()
+        for txn in at_q.order_by(AccountTransaction.date.desc(), AccountTransaction.id.desc()).limit(8).all():
+            acc_id = txn.to_account_id or txn.from_account_id
+            money.append({'title': f"{(txn.type or '').replace('_', ' ').title()} — {fmt_rs(txn.amount)}",
+                          'detail': ' · '.join(x for x in [
+                              txn.date.strftime('%d %b %Y') if txn.date else '',
+                              txn.party_name or '',
+                              (txn.from_account.name if txn.from_account else ''),
+                              (txn.to_account.name if txn.to_account else ''),
+                              'Voided' if txn.is_void else ''] if x),
+                          'url': url_for('hdc_account_story', account_id=acc_id) if acc_id else url_for('hdc_global_search', q=q)})
+        sl_q = SupplierLedger.query.filter(SupplierLedger.amount == amount)
+        money_total += sl_q.count()
+        for row in sl_q.order_by(SupplierLedger.created_at.desc()).limit(8).all():
+            verb = 'Paid' if str(row.entry_type).lower() == 'credit' else 'Billed'
+            money.append({'title': f"{verb} {fmt_rs(row.amount)}",
+                          'detail': ' · '.join(x for x in [row.supplier.name if row.supplier else '',
+                                                            (row.reference_type or '').title(),
+                                                            'Voided' if row.is_void else ''] if x),
+                          'url': url_for('hdc_supplier_story', supplier_id=row.supplier_id)})
+        us_q = UsageLogV2.query.filter(UsageLogV2.cost == amount)
+        money_total += us_q.count()
+        for u in us_q.order_by(UsageLogV2.date.desc()).limit(8).all():
+            mat = u.material
+            money.append({'title': f"Used {fmt_qty(u.quantity)} {(mat.unit if mat else '') or ''} {(mat.name if mat else 'Item')} — {fmt_rs(u.cost)}",
+                          'detail': ' · '.join(x for x in [u.date.strftime('%d %b %Y') if u.date else '',
+                                                            'Voided' if u.is_void else ''] if x),
+                          'url': url_for('hdc_purchase_chain', purchase_id=u.purchase_id) if u.purchase_id else url_for('hdc_project_detail', pid=u.project_id)})
+    if search_date is not None:
+        po_dq = PurchaseV2.query.filter(PurchaseV2.date == search_date)
+        money_total += po_dq.count()
+        for po in po_dq.order_by(PurchaseV2.id.desc()).limit(8).all():
+            mat = po.material
+            money.append({'title': f"Ordered {fmt_qty(po.quantity)} {(mat.unit if mat else '') or ''} {(mat.name if mat else 'Item')} — PO #{po.id}",
+                          'detail': ' · '.join(x for x in [po.supplier.name if po.supplier else '', fmt_rs(po.total_amount), 'Voided' if po.is_void else ''] if x),
+                          'url': url_for('hdc_purchase_chain', purchase_id=po.id)})
+        de_q = Delivery.query.filter(Delivery.date == search_date)
+        money_total += de_q.count()
+        for d in de_q.order_by(Delivery.id.desc()).limit(8).all():
+            mat = d.material
+            money.append({'title': f"Received {fmt_qty(d.quantity)} {(mat.unit if mat else '') or ''} {(mat.name if mat else 'Item')} — PO #{d.purchase_id}",
+                          'detail': ' · '.join(x for x in ['Voided' if d.is_void else ''] if x),
+                          'url': url_for('hdc_purchase_chain', purchase_id=d.purchase_id)})
+        us_dq = UsageLogV2.query.filter(UsageLogV2.date == search_date)
+        money_total += us_dq.count()
+        for u in us_dq.order_by(UsageLogV2.id.desc()).limit(8).all():
+            mat = u.material
+            money.append({'title': f"Used {fmt_qty(u.quantity)} {(mat.unit if mat else '') or ''} {(mat.name if mat else 'Item')} — {fmt_rs(u.cost)}",
+                          'detail': ' · '.join(x for x in ['Voided' if u.is_void else ''] if x),
+                          'url': url_for('hdc_purchase_chain', purchase_id=u.purchase_id) if u.purchase_id else url_for('hdc_project_detail', pid=u.project_id)})
+    if len(q) >= 3 and amount is None and search_date is None:
+        at_q = AccountTransaction.query.filter(or_(_contains(AccountTransaction.note, q),
+                                                   _contains(AccountTransaction.party_name, q)))
+        money_total += at_q.count()
+        for txn in at_q.order_by(AccountTransaction.date.desc(), AccountTransaction.id.desc()).limit(10).all():
+            acc_id = txn.to_account_id or txn.from_account_id
+            money.append({'title': f"{(txn.type or '').replace('_', ' ').title()} — {fmt_rs(txn.amount)}",
+                          'detail': ' · '.join(x for x in [
+                              txn.date.strftime('%d %b %Y') if txn.date else '',
+                              txn.party_name or '', txn.note or '',
+                              'Voided' if txn.is_void else ''] if x),
+                          'url': url_for('hdc_account_story', account_id=acc_id) if acc_id else url_for('hdc_global_search', q=q)})
+    g = _group('Money & Dates', 'fa-money-bill-wave', money_total, money)
+    if g:
+        groups.append(g)
+
+    return {'query': q, 'amount': amount, 'date': search_date, 'groups': groups}

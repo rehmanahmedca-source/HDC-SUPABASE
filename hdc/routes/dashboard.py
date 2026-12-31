@@ -6,13 +6,14 @@ original @app.route decorator and endpoint name.
 
 from datetime import datetime
 
-from flask import flash, redirect, render_template, url_for
+from flask import flash, redirect, render_template, request, url_for
 from flask_login import login_required
 from sqlalchemy import func
 
 from hdc.extensions import db
 from hdc.models.accounts import Expense, ExpenseCategory, OwnerPayment
-from hdc.models.materials import Purchase, UsageLogV2
+from hdc.models.materials import Purchase, PurchaseV2, UsageLogV2
+from hdc.services.story import search_records
 from hdc.models.projects import Project, Stage
 from hdc.models.subcontract import SubcontractPayment, Subcontractor
 from hdc.models.workforce import Attendance, TimeEntry, Worker
@@ -22,6 +23,24 @@ from hdc.utils.dates import _pkt_today
 
 def register(app):
     """Register Dashboard, KPI drill-down and cost-entries explorer."""
+    # --- Global search (Phase 3) -------------------------------------------------
+    @app.route('/hdc/search')
+    @login_required
+    def hdc_global_search():
+        """One search box for everything: PO #, names, amount, date.
+
+        The gathering lives in the story engine (``search_records``);
+        this page only renders the grouped results. Empty search shows
+        the most recent purchase orders as a starting point.
+        """
+        q = (request.args.get('q') or '').strip()
+        result = search_records(q)
+        recent_pos = ([] if q else
+                      PurchaseV2.query.order_by(PurchaseV2.id.desc()).limit(5).all())
+        return render_template('shared/global_search.html',
+                               q=q, groups=result['groups'],
+                               recent_pos=recent_pos)
+
     # --- Dashboard -------------------------------------------------------------
     @app.route('/hdc/')
     @login_required

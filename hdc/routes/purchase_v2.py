@@ -15,7 +15,7 @@ from hdc.models.materials import Delivery, Material, MaterialCategory, MaterialS
 from hdc.models.projects import Project, Stage
 from hdc.services.accounts import _accounts_post_supplier_credit_row, _accounts_set_void_by_source, _accounts_upsert_purchase_paid_txn
 from hdc.services.audit import log_action
-from hdc.services.story import fmt_rs, is_newest_first, prepare_events, supplier_story_events
+from hdc.services.story import fmt_rs, is_newest_first, make_event, prepare_events, supplier_story_events
 from hdc.services.material_categories import (
     UNCATEGORIZED_ID,
     UNCATEGORIZED_LABEL,
@@ -1080,6 +1080,154 @@ def register(app):
             category_options=_material_category_options(),
             projects=Project.query.order_by(Project.name.asc()).all(),
             stages=Stage.query.order_by(Stage.name.asc()).all()
+        )
+
+
+    @app.route('/hdc/purchase-v2/purchases/<int:purchase_id>/chain')
+    @login_required
+    def hdc_purchase_chain(purchase_id):
+        """One purchase order's full chain, told in sequence (Phase 3).
+
+        Ordered → every delivery → every usage → supplier-ledger billing,
+        grouped by date. Voided rows are *included* but labelled Voided
+        (nothing hidden); the summary badges count live rows only.
+        Payments to the supplier are supplier-level money, so they live
+        in the Supplier Story — the note on the page says so honestly.
+        """
+        po = PurchaseV2.query.get_or_404(purchase_id)
+        newest_first = is_newest_first(request.args.get('order'))
+        project_names = {int(p.id): (p.name or '') for p in Project.query.all()}
+        stage_names = {int(s.id): (s.name or '') for s in Stage.query.all()}
+        mat = po.material
+        mat_name = mat.name if mat else 'Item'
+        mat_unit = (mat.unit or '') if mat else ''
+        events = []
+
+        def _qty(value):
+            return f"{float(value or 0.0):,.2f}"
+
+        scope_bits = []
+        if project_names.get(int(po.project_id or 0)):
+            scope_bits.append(project_names[int(po.project_id)])
+        if stage_names.get(int(po.stage_id or 0)):
+            scope_bits.append(stage_names[int(po.stage_id)])
+        scope_text = ' · '.join(scope_bits) if scope_bits else 'Not bound to a project yet (older purchase)'
+        detail = f"{po.supplier.name if po.supplier else ''} · {scope_text}"
+        detail += f" · Rate {fmt_rs(po.unit_price)} · Total {fmt_rs(po.total_amount)}"
+        detail += f" · Payment {(po.payment_status or 'unpaid').title()}"
+        if po.challan_no:
+            detail += f" · Challan {po.challan_no}"
+        if po.notes:
+            detail += f" · {po.notes}"
+        if po.created_at:
+            detail += f" · recorded {po.created_at.strftime('%d %b %Y %H:%M')}"
+        if po.is_void:
+            detail += f" · Voided{po.void_reason or ''}"
+            events.append(make_event(
+                po.date or po.created_at, 'purchase', 'bg-secondary', 'fa-ban',
+                f"Voided order — {_qty(po.quantity)} {mat_unit} {mat_name}".strip(),
+                detail, ref=po.id))
+        else:
+            events.append(make_event(
+                po.date or po.created_at, 'purchase', 'bg-dark', 'fa-cart-shopping',
+                f"Ordered {_qty(po.quantity)} {mat_unit} {mat_name} from {po.supplier.name if po.supplier else ''}".strip(),
+                detail, ref=po.id))
+
+        delivered_qty = 0.0
+        delivered_value = 0.0
+        for d in (Delivery.query
+                  .filter(Delivery.purchase_id == po.id)
+                  .order_by(Delivery.date.asc(), Delivery.id.asc()).all()):
+            detail = ''
+            if project_names.get(int(d.project_id or 0)):
+                detail += project_names[int(d.project_id)]
+            if stage_names.get(int(d.stage_id or 0)):
+                detail += (' · ' if detail else '') + stage_names[int(d.stage_id)]
+            if d.delivery_person:
+                detail += f" · received by {d.delivery_person}"
+            if d.notes:
+                detail += f" · {d.notes}"
+            if d.is_void:
+                detail += f" · Voided{d.void_reason or ''}"
+                events.append(make_event(
+                    d.date or d.created_at, 'delivery', 'bg-secondary', 'fa-ban',
+                    f"Voided delivery — {_qty(d.quantity)} {mat_unit} {mat_name}".strip(),
+                    detail, ref=d.id))
+            else:
+                delivered_qty += float(d.quantity or 0.0)
+                delivered_value += float(d.quantity or 0.0) * float(po.unit_price or 0.0)
+                events.append(make_event(
+                    d.date or d.created_at, 'delivery', 'bg-primary', 'fa-truck-fast',
+                    f"Received {_qty(d.quantity)} {mat_unit} {mat_name} at site",
+                    detail, ref=d.id))
+
+        used_qty = 0.0
+        used_cost = 0.0
+        for u in (UsageLogV2.query
+                  .filter(UsageLogV2.purchase_id == po.id)
+                  .order_by(UsageLogV2.date.asc(), UsageLogV2.id.asc()).all()):
+            detail = ''
+            if project_names.get(int(u.project_id or 0)):
+                detail += project_names[int(u.project_id)]
+            if stage_names.get(int(u.stage_id or 0)):
+                detail += (' · ' if detail else '') + stage_names[int(u.stage_id)]
+            detail += f" · Cost {fmt_rs(u.cost)}"
+            if u.notes:
+                detail += f" · {u.notes}"
+            if u.is_void:
+                detail += f" · Voided{u.void_reason or ''}"
+                events.append(make_event(
+                    u.date or u.created_at, 'usage', 'bg-secondary', 'fa-ban',
+                    f"Voided usage — Used {_qty(u.quantity)} {mat_unit} {mat_name}".strip(),
+                    detail, ref=u.id))
+            else:
+                used_qty += float(u.quantity or 0.0)
+                used_cost += float(u.cost or 0.0)
+                events.append(make_event(
+                    u.date or u.created_at, 'usage', 'bg-danger', 'fa-layer-group',
+                    f"Used {_qty(u.quantity)} {mat_unit} {mat_name}", detail, ref=u.id))
+
+        for row in (SupplierLedger.query
+                    .filter(SupplierLedger.reference_id == po.id,
+                            SupplierLedger.entry_type == 'debit')
+                    .order_by(SupplierLedger.created_at.asc(), SupplierLedger.id.asc()).all()):
+            detail = (row.reference_type or 'Purchase').title()
+            if row.note:
+                detail += f" · {row.note}"
+            if row.is_void:
+                detail += ' · Voided'
+            events.append(make_event(
+                row.created_at, 'billed', 'bg-secondary' if row.is_void else 'bg-dark',
+                'fa-ban' if row.is_void else 'fa-file-invoice',
+                f"{'Voided billing' if row.is_void else 'Billed'} {fmt_rs(row.amount)} in supplier ledger",
+                detail, ref=row.id))
+
+        events, grouped_events = prepare_events(events, newest_first=newest_first)
+        badges = [
+            {'label': 'Ordered', 'value_text': fmt_rs(po.total_amount), 'cls': 'bg-dark'},
+            {'label': 'Delivered', 'value_text': f"{_qty(delivered_qty)} · {fmt_rs(delivered_value)}", 'cls': 'bg-primary'},
+            {'label': 'Used', 'value_text': f"{_qty(used_qty)} · {fmt_rs(used_cost)}", 'cls': 'bg-danger'},
+            {'label': 'Balance at site', 'value_text': f"{_qty(delivered_qty - used_qty)} · {fmt_rs(delivered_value - used_cost)}", 'cls': 'bg-success'},
+        ]
+        recent = PurchaseV2.query.order_by(PurchaseV2.id.desc()).limit(50).all()
+        return render_template(
+            'shared/story_timeline.html',
+            page_title=f'PO #{po.id} chain',
+            heading='Purchase Chain',
+            entity_name=f"PO #{po.id} — {mat_name}",
+            back_url=url_for('hdc_purchase_v2_purchases'),
+            back_label='Back to Purchase Orders',
+            badges=badges,
+            grouped_events=grouped_events,
+            event_count=len(events),
+            newest_first=newest_first,
+            order_new_url=url_for('hdc_purchase_chain', purchase_id=po.id, order='new'),
+            order_old_url=url_for('hdc_purchase_chain', purchase_id=po.id),
+            switch_options=[(int(p.id), f"PO #{p.id} — {(p.material.name if p.material else 'Item')} ({p.supplier.name if p.supplier else ''})") for p in recent],
+            switch_base='/hdc/purchase-v2/purchases/{id}/chain',
+            current_id=int(po.id),
+            empty_text='No chain yet for this purchase order.',
+            note_text=f"Scope: {scope_text}. Payments to this supplier are recorded per supplier (not per PO), so paid amounts live in the Supplier Story — open the supplier page and click Story. Voided rows are shown above and labelled Voided; totals count live rows only.",
         )
 
 
