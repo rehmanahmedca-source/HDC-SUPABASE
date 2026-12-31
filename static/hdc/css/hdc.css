@@ -77,6 +77,74 @@
     --bs-border-color: var(--card-border);
 }
 
+/* Ocean — clean light blue (Phase 8 theme set; same storage as dark/light). */
+[data-theme="ocean"] {
+    color-scheme: light;
+    --accent: #2563eb;
+    --accent-strong: #1d4ed8;
+    --accent-soft: rgba(37, 99, 235, 0.12);
+    --mint: var(--accent);
+    --mint-dark: var(--accent-strong);
+    --mint-soft: var(--accent-soft);
+    --sidebar-bg: linear-gradient(180deg, #12365e 0%, #0b2440 100%);
+    --sidebar-hover: rgba(255, 255, 255, 0.08);
+    --sidebar-active: rgba(255, 255, 255, 0.14);
+    --sidebar-text: #cfe2f5;
+    --sidebar-text-active: #ffffff;
+    --topbar-bg: rgba(255, 255, 255, 0.92);
+    --topbar-border: rgba(15, 23, 42, 0.08);
+    --page-bg: radial-gradient(circle at 12% 10%, #e3f0ff 0%, #eef5fd 30%, #f7faff 100%);
+    --card-bg: #ffffff;
+    --card-border: rgba(37, 99, 235, 0.16);
+    --border-color: var(--card-border);
+    --card-header-bg: #f2f7fe;
+    --surface-subtle: #f2f7fe;
+    --surface-readonly: #e8f1fb;
+    --text: #0f2a4a;
+    --text-muted: #5b7a99;
+    --table-head: #e9f2fc;
+    --table-hover: rgba(37, 99, 235, 0.07);
+    --input-bg: #ffffff;
+    --input-border: #c3d5ec;
+    --modal-bg: #ffffff;
+    --shadow: 0 10px 30px rgba(15, 42, 90, 0.12);
+    --shadow-card: 0 10px 24px rgba(15, 42, 90, 0.06);
+}
+
+/* Forest — clean light green. */
+[data-theme="forest"] {
+    color-scheme: light;
+    --accent: #15803d;
+    --accent-strong: #166534;
+    --accent-soft: rgba(21, 128, 61, 0.12);
+    --mint: var(--accent);
+    --mint-dark: var(--accent-strong);
+    --mint-soft: var(--accent-soft);
+    --sidebar-bg: linear-gradient(180deg, #17301f 0%, #0e2415 100%);
+    --sidebar-hover: rgba(255, 255, 255, 0.08);
+    --sidebar-active: rgba(255, 255, 255, 0.14);
+    --sidebar-text: #d3e8d8;
+    --sidebar-text-active: #ffffff;
+    --topbar-bg: rgba(255, 255, 255, 0.92);
+    --topbar-border: rgba(15, 23, 42, 0.08);
+    --page-bg: radial-gradient(circle at 12% 10%, #e2f4e7 0%, #f0f8f1 30%, #f8fbf8 100%);
+    --card-bg: #ffffff;
+    --card-border: rgba(21, 128, 61, 0.16);
+    --border-color: var(--card-border);
+    --card-header-bg: #f1f8f2;
+    --surface-subtle: #f1f8f2;
+    --surface-readonly: #e7f2e9;
+    --text: #14261a;
+    --text-muted: #5f7a68;
+    --table-head: #e9f5ec;
+    --table-hover: rgba(21, 128, 61, 0.07);
+    --input-bg: #ffffff;
+    --input-border: #bfd8c6;
+    --modal-bg: #ffffff;
+    --shadow: 0 10px 30px rgba(14, 60, 30, 0.12);
+    --shadow-card: 0 10px 24px rgba(14, 60, 30, 0.06);
+}
+
 * { box-sizing: border-box; }
 
 body {

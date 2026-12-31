@@ -157,6 +157,20 @@
       ]
     },
     {
+      "url": "/api/v1/money/account-categories",
+      "endpoint": "api_v1_money_account_categories",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/api/v1/money/accounts",
+      "endpoint": "api_v1_create_money_account",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
       "url": "/api/v1/money/accounts",
       "endpoint": "api_v1_money_accounts",
       "methods": [
@@ -164,10 +178,31 @@
       ]
     },
     {
+      "url": "/api/v1/money/accounts/<int:account_id>",
+      "endpoint": "api_v1_update_money_account",
+      "methods": [
+        "PATCH"
+      ]
+    },
+    {
+      "url": "/api/v1/money/accounts/<int:account_id>/restore",
+      "endpoint": "api_v1_restore_money_account",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
       "url": "/api/v1/money/accounts/<int:account_id>/story",
       "endpoint": "api_v1_account_story",
       "methods": [
         "GET"
+      ]
+    },
+    {
+      "url": "/api/v1/money/accounts/<int:account_id>/void",
+      "endpoint": "api_v1_void_money_account",
+      "methods": [
+        "POST"
       ]
     },
     {
@@ -3076,6 +3111,13 @@
     },
     {
       "url": "/v2",
+      "endpoint": "hdc_v2_shell",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/v2/accounts",
       "endpoint": "hdc_v2_shell",
       "methods": [
         "GET"

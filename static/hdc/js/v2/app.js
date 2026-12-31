@@ -1423,6 +1423,241 @@
     });
   }
 
+  function mountAccounts(view) {
+    C.clear(view);
+    var rs = function (minor) {
+      return 'Rs ' + (Number(minor || 0) / 100).toLocaleString('en-PK');
+    };
+
+    var state = { tree: {}, channels: [], rows: [], editingId: null };
+
+    /* ---- Your accounts ---------------------------------------------- */
+    var listCard = card('Your accounts — cash, bank and company accounts you made');
+    var listMount = C.el('div', 'Loading…');
+    listCard.appendChild(listMount);
+    view.appendChild(listCard);
+
+    function loadAccounts() {
+      return window.V2API.get('/money/accounts?include_void=1').then(function (rows) {
+        state.rows = rows || [];
+        C.clear(listMount);
+        C.DataTable({
+          mount: listMount,
+          columns: [
+            { key: 'name', label: 'Name',
+              format: function (v, r) { return r.is_void ? v + ' (voided)' : v; } },
+            { key: 'category', label: 'Category',
+              format: function (v, r) {
+                return [r.category, r.subcategory, r.account_class_type]
+                  .filter(Boolean).join(' › ');
+              } },
+            { key: 'channel', label: 'Channel' },
+            { key: 'bank_name', label: 'Bank',
+              format: function (v, r) {
+                if (!v && !r.account_number_last4) return '—';
+                return (v || '') + (r.account_number_last4
+                  ? ' ····' + r.account_number_last4 : '');
+              } },
+            { key: 'balance_minor', label: 'Balance',
+              format: function (v) { return rs(v); } }
+          ],
+          rows: state.rows,
+          rowActions: [
+            { label: 'Edit', onClick: function (r) { startEdit(r); } },
+            { label: 'Void', onClick: function (r) {
+                setStatus('Voiding ' + r.name + '…');
+                window.V2API.post('/money/accounts/' + r.id + '/void', {})
+                  .then(function () { setStatus('Voided. History is kept; '
+                    + 'restore brings it back.'); loadAccounts(); })
+                  .catch(function (e) { setStatus('Refused: ' + e.message); });
+              } },
+            { label: 'Restore', onClick: function (r) {
+                window.V2API.post('/money/accounts/' + r.id + '/restore', {})
+                  .then(function () { setStatus('Restored ' + r.name + '.');
+                    loadAccounts(); })
+                  .catch(function (e) { setStatus('Refused: ' + e.message); });
+              } }
+          ],
+          emptyText: 'No accounts yet — add your Cash in Hand or Bank account below.'
+        });
+      }).catch(function (e) {
+        listMount.textContent = 'Accounts unavailable: ' + e.message;
+      });
+    }
+
+    /* ---- Add / edit form -------------------------------------------- */
+    var formCard = card('Add an account (or edit one from the list)');
+    var statusLine = C.el('p', null, 'status-line');
+    function setStatus(text) { statusLine.textContent = text; }
+
+    function field(label, input) {
+      var wrap = C.el('label', null, 'field');
+      wrap.appendChild(C.el('span', label));
+      wrap.appendChild(input);
+      return wrap;
+    }
+    var nameIn = C.el('input'); nameIn.type = 'text';
+    nameIn.placeholder = 'e.g. Cash in Hand, Meezan Bank (Current)';
+    var catSel = C.el('select');
+    var subSel = C.el('select');
+    var leafSel = C.el('select');
+    var chanSel = C.el('select');
+    var openingIn = C.el('input'); openingIn.type = 'number';
+    openingIn.min = '0'; openingIn.step = '0.01';
+    openingIn.placeholder = '0.00';
+    var bankNameIn = C.el('input'); bankNameIn.type = 'text';
+    bankNameIn.placeholder = 'Bank name';
+    var bankNumIn = C.el('input'); bankNumIn.type = 'text';
+    bankNumIn.placeholder = 'Account number';
+    var bankWrap = field('Bank name + account number', bankNameIn);
+    var bankNumWrap = field('', bankNumIn);
+
+    [field('Account name', nameIn), field('Category', catSel),
+     field('Subcategory', subSel), field('Account type', leafSel),
+     field('Channel', chanSel), field('Opening balance (Rs)', openingIn),
+     bankWrap, bankNumWrap].forEach(function (w) { formCard.appendChild(w); });
+
+    var submitBtn = C.el('button', 'Add account');
+    submitBtn.type = 'button';
+    var cancelBtn = C.el('button', 'Cancel edit', 'secondary');
+    cancelBtn.type = 'button';
+    cancelBtn.style.display = 'none';
+    formCard.appendChild(submitBtn);
+    formCard.appendChild(cancelBtn);
+    formCard.appendChild(statusLine);
+    view.appendChild(formCard);
+
+    function fillSelect(sel, values, selected) {
+      C.clear(sel);
+      values.forEach(function (v) {
+        var opt = C.el('option', (v.label || v));
+        opt.value = (v.value !== undefined ? v.value : v);
+        sel.appendChild(opt);
+      });
+      if (selected) sel.value = selected;
+    }
+    function leafNode() {
+      var cat = state.tree[catSel.value];
+      if (!cat) return null;
+      var sub = cat.subcategories[subSel.value];
+      if (!sub) return null;
+      return sub.account_types[leafSel.value] || null;
+    }
+    function refreshSub() {
+      var cat = state.tree[catSel.value];
+      var subs = cat ? Object.keys(cat.subcategories).map(function (k) {
+        return { value: k, label: cat.subcategories[k].label || k };
+      }) : [];
+      fillSelect(subSel, subs);
+      refreshLeaf();
+    }
+    function refreshLeaf() {
+      var cat = state.tree[catSel.value];
+      var sub = cat && cat.subcategories[subSel.value];
+      var leaves = sub ? Object.keys(sub.account_types) : [];
+      fillSelect(leafSel, leaves);
+      refreshChannel();
+    }
+    function refreshChannel() {
+      var leaf = leafNode();
+      var chans = leaf ? (leaf.channels || []) : state.channels;
+      fillSelect(chanSel, chans, leaf ? leaf.default_channel : null);
+      var isBank = chanSel.value === 'bank';
+      bankWrap.classList.toggle('hide-field', !isBank);
+      bankNumWrap.classList.toggle('hide-field', !isBank);
+    }
+    catSel.addEventListener('change', refreshSub);
+    subSel.addEventListener('change', refreshLeaf);
+    leafSel.addEventListener('change', refreshChannel);
+    chanSel.addEventListener('change', refreshChannel);
+
+    function startEdit(row) {
+      state.editingId = row.id;
+      nameIn.value = row.name || '';
+      bankNameIn.value = row.bank_name || '';
+      bankNumIn.value = '';
+      openingIn.value = '';
+      if (row.category && state.tree[row.category]) {
+        catSel.value = row.category; refreshSub();
+        if (row.subcategory) { subSel.value = row.subcategory; refreshLeaf(); }
+        if (row.account_class_type) {
+          leafSel.value = row.account_class_type; refreshChannel();
+        }
+      }
+      if (row.channel) { chanSel.value = row.channel; refreshChannel(); }
+      submitBtn.textContent = 'Save changes';
+      cancelBtn.style.display = '';
+      setStatus('Editing "' + row.name + '". Opening balance cannot be '
+        + 'changed here — it is set when the account is made.');
+      window.scrollTo(0, document.body.scrollHeight);
+    }
+    function stopEdit() {
+      state.editingId = null;
+      nameIn.value = ''; bankNameIn.value = ''; bankNumIn.value = '';
+      openingIn.value = '';
+      submitBtn.textContent = 'Add account';
+      cancelBtn.style.display = 'none';
+    }
+    cancelBtn.addEventListener('click', function () {
+      stopEdit(); setStatus('');
+    });
+
+    submitBtn.addEventListener('click', function () {
+      var name = nameIn.value.trim();
+      if (!name) { setStatus('Give the account a name first.'); return; }
+      var payload = {
+        name: name,
+        category: catSel.value,
+        subcategory: subSel.value,
+        account_class_type: leafSel.value,
+        channel: chanSel.value,
+        bank_name: bankNameIn.value.trim() || undefined,
+        account_number: bankNumIn.value.trim() || undefined
+      };
+      var editing = state.editingId;
+      if (!editing) {
+        var opening = parseFloat(openingIn.value);
+        if (opening > 0 || openingIn.value !== '') {
+          if (isNaN(opening) || opening < 0) {
+            setStatus('Opening balance must be 0 or more.');
+            return;
+          }
+          payload.opening_balance_minor = Math.round(opening * 100);
+        }
+      }
+      submitBtn.disabled = true;
+      var done = function () {
+        submitBtn.disabled = false;
+        stopEdit();
+        if (editing) { setStatus('Saved.'); } else { setStatus('Account added.'); }
+        loadAccounts();
+      };
+      var fail = function (e) {
+        submitBtn.disabled = false;
+        setStatus('Refused: ' + (e.message || e));
+      };
+      if (editing) {
+        window.V2API.request('/money/accounts/' + editing,
+          { method: 'PATCH', body: payload }).then(done).catch(fail);
+      } else {
+        window.V2API.post('/money/accounts', payload).then(done).catch(fail);
+      }
+    });
+
+    /* ---- boot -------------------------------------------------------- */
+    window.V2API.get('/money/account-categories').then(function (data) {
+      state.tree = (data && data.tree) || {};
+      state.channels = (data && data.channels) || [];
+      fillSelect(catSel, Object.keys(state.tree).map(function (k) {
+        return { value: k, label: state.tree[k].label || k };
+      }));
+      refreshSub();
+    }).catch(function (e) {
+      setStatus('Could not load categories: ' + e.message);
+    });
+    loadAccounts();
+  }
+
   var view = document.getElementById('v2-view');
   if (!view) return;
   var path = window.location.pathname;
@@ -1434,5 +1669,6 @@
   else if (path.indexOf('/v2/money') === 0) mountMoney(view);
   else if (path.indexOf('/v2/today') === 0) mountToday(view);
   else if (path.indexOf('/v2/reports') === 0) mountReports(view);
+  else if (path.indexOf('/v2/accounts') === 0) mountAccounts(view);
   else mountShell(view);
 })();
