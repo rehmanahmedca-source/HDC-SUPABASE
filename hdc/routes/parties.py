@@ -14,19 +14,27 @@ created, renamed, recoloured, retired and deleted from this page (see
 with are seeded rows, so the operator can change them like any other.
 """
 
+from datetime import datetime
+
 from flask import flash, redirect, render_template, request, url_for
 from flask_login import login_required
+from sqlalchemy import func, or_
 
 from hdc.extensions import _money_write_required, db
+from hdc.utils.dates import _pkt_today
+from hdc.models.accounts import AccountTransaction
 from hdc.models.cashflow import CashFlowParty, PartyCategory
+from hdc.models.loans import Loan, LoanMovement
+from hdc.models.projects import Project
 from hdc.services.cashflow_register import (
     party_type_label, save_cf_party, sync_workers_as_parties,
     update_cf_party,
 )
 from hdc.services.parties import (
-    build_party_directory, ensure_master_for_party, party_category_name,
-    party_ledger, sync_all_master_parties,
-    sync_project_clients_as_parties, type_choice_groups,
+    _txn_direction, build_party_directory, ensure_master_for_party,
+    party_category_name, party_ledger, party_name_key,
+    sync_all_master_parties, sync_project_clients_as_parties,
+    type_choice_groups,
 )
 from hdc.services.party_categories import (
     PARTY_CATEGORY_COLOURS, PARTY_CATEGORY_ICONS, bulk_assign_category,
@@ -292,4 +300,163 @@ def register(app):
             is_project_owner=(type_bucket == 'client'),
             statement=statement,
             include_void=include_void,
+        )
+
+    @app.route('/hdc/parties/<int:party_id>/story')
+    @login_required
+    def hdc_party_story(party_id):
+        """One person's story, told in sequence (Phase 1).
+
+        Money transactions tagged with this party, plus the movements of
+        this party's loans, as plain sentences grouped by date (oldest
+        first; ``?order=new`` flips it). The transaction behind a loan
+        movement is told once — as the loan event — and excluded from the
+        plain transaction list so nothing is double-counted. Tool rentals
+        are not in this first version (they remain in the Party Ledger's
+        rentals section).
+        """
+        party = db.session.get(CashFlowParty, int(party_id or 0))
+        if party is None:
+            flash('Party not found.', 'danger')
+            return redirect(url_for('hdc_parties'))
+        newest_first = (request.args.get('order') or '').strip().lower() == 'new'
+        key = party_name_key(party.name)
+        name_key = func.lower(func.trim(func.coalesce(Loan.party_name, '')))
+
+        def _rs(value):
+            return f"Rs {float(value or 0.0):,.0f}"
+
+        project_names = {int(p.id): (p.name or '') for p in Project.query.all()}
+        events = []
+        total_in = 0.0
+        total_out = 0.0
+
+        def _add(day, kind, badge, icon, title, detail='', seq=5, ref=0):
+            if day is None:
+                day = _pkt_today()
+            elif isinstance(day, datetime):
+                day = day.date()
+            events.append({'date': day, 'kind': kind, 'badge': badge, 'icon': icon,
+                           'title': title, 'detail': detail,
+                           'seq': seq, 'ref': int(ref or 0)})
+
+        # Loans first (their postings are excluded from plain txns below).
+        loan_txn_ids = set()
+        loans = (Loan.query
+                 .filter(Loan.status != 'void',
+                         or_(Loan.party_id == int(party.id), name_key == key))
+                 .all())
+        for loan in loans:
+            is_taken = (loan.direction or '').strip().lower() == 'received'
+            code = loan.loan_code or f'LN-{loan.id}'
+            for m in (loan.movements or []):
+                if getattr(m, 'is_void', False):
+                    continue
+                if m.account_txn_id:
+                    loan_txn_ids.add(int(m.account_txn_id))
+                amount = float(m.amount or 0.0)
+                kind = (m.kind or '').strip().lower()
+                detail = code
+                if float(m.interest_amount or 0.0) > 0:
+                    detail += f" · interest {_rs(m.interest_amount)}"
+                if kind == 'disbursement' and is_taken:
+                    total_in += amount
+                    _add(m.date, 'loan taken', 'bg-primary', 'fa-hand-holding-dollar',
+                         f"Loan taken — received {_rs(amount)} from {party.name}", detail, seq=0, ref=m.id)
+                elif kind == 'disbursement':
+                    total_out += amount
+                    _add(m.date, 'loan given', 'bg-dark', 'fa-money-bill-transform',
+                         f"Loan given — paid {_rs(amount)} to {party.name}", detail, seq=0, ref=m.id)
+                elif kind == 'repayment':
+                    total_out += amount
+                    _add(m.date, 'loan repaid', 'bg-warning text-dark', 'fa-rotate-left',
+                         f"Loan repaid — paid {_rs(amount)} to {party.name}", detail, seq=1, ref=m.id)
+                elif kind == 'recovery':
+                    total_in += amount
+                    _add(m.date, 'loan recovered', 'bg-success', 'fa-rotate-right',
+                         f"Loan recovered — received {_rs(amount)} from {party.name}", detail, seq=1, ref=m.id)
+                elif kind == 'writeoff':
+                    _add(m.date, 'write-off', 'bg-secondary', 'fa-ban',
+                         f"Loan written off — {_rs(amount)} ({code})", detail, seq=2, ref=m.id)
+                else:
+                    _add(m.date, 'loan', 'bg-secondary', 'fa-handshake-angle',
+                         f"Loan adjustment — {_rs(amount)} ({code})", detail, seq=2, ref=m.id)
+
+        # Plain money transactions tagged with this party (or receipts of
+        # projects this party owns), minus the loan postings told above.
+        owned_project_ids = [int(p.id) for p in Project.query.filter(
+            or_(Project.client_party_id == int(party.id),
+                func.lower(func.trim(func.coalesce(Project.client, ''))) == key)).all()]
+        conds = [func.lower(func.trim(func.coalesce(AccountTransaction.party_name, ''))) == key]
+        if owned_project_ids:
+            conds.append(AccountTransaction.project_id.in_(owned_project_ids))
+        txns = (AccountTransaction.query
+                .filter(AccountTransaction.is_void == False, or_(*conds))  # noqa: E712
+                .order_by(AccountTransaction.date.asc(), AccountTransaction.created_at.asc(),
+                          AccountTransaction.id.asc())
+                .all())
+        for txn in txns:
+            if int(txn.id or 0) in loan_txn_ids:
+                continue
+            amount = float(txn.amount or 0.0)
+            direction = (_txn_direction(txn.type) or '').strip().lower()
+            detail_parts = [(txn.type or '').replace('_', ' ').title()]
+            if txn.from_account:
+                detail_parts.append(f"from {txn.from_account.name}")
+            if txn.to_account:
+                detail_parts.append(f"to {txn.to_account.name}")
+            if project_names.get(int(txn.project_id or 0)):
+                detail_parts.append(project_names[int(txn.project_id)])
+            if txn.note:
+                detail_parts.append(str(txn.note))
+            detail = ' · '.join(p for p in detail_parts if p)
+            if direction == 'receive':
+                total_in += amount
+                _add(txn.date or txn.created_at, 'received', 'bg-success', 'fa-arrow-down',
+                     f"Received {_rs(amount)} from {party.name}", detail, seq=3, ref=txn.id)
+            elif direction == 'pay':
+                total_out += amount
+                _add(txn.date or txn.created_at, 'paid', 'bg-warning text-dark', 'fa-arrow-up',
+                     f"Paid {_rs(amount)} to {party.name}", detail, seq=3, ref=txn.id)
+            else:
+                _add(txn.date or txn.created_at, 'transaction', 'bg-secondary', 'fa-list',
+                     f"{_rs(amount)} — {party.name}", detail, seq=3, ref=txn.id)
+
+        events.sort(key=lambda e: (e['date'], e['seq'], e['ref']))
+        if newest_first:
+            events.reverse()
+        grouped_events = []
+        for event in events:
+            if grouped_events and grouped_events[-1][0] == event['date']:
+                grouped_events[-1][1].append(event)
+            else:
+                grouped_events.append((event['date'], [event]))
+
+        net = total_in - total_out
+        badges = [
+            {'label': 'Received', 'value_text': _rs(total_in), 'cls': 'bg-success'},
+            {'label': 'Paid', 'value_text': _rs(total_out), 'cls': 'bg-warning text-dark'},
+            {'label': 'Net received' if net >= 0 else 'Net paid',
+             'value_text': _rs(abs(net)), 'cls': 'bg-dark'},
+        ]
+        return render_template(
+            'shared/story_timeline.html',
+            page_title=f'Story — {party.name}',
+            heading='Person Story',
+            entity_name=party.name,
+            back_url=url_for('hdc_party_ledger', party_id=party.id),
+            back_label='Back to Party Ledger',
+            badges=badges,
+            grouped_events=grouped_events,
+            event_count=len(events),
+            newest_first=newest_first,
+            order_new_url=url_for('hdc_party_story', party_id=party.id, order='new'),
+            order_old_url=url_for('hdc_party_story', party_id=party.id),
+            switch_options=[(int(p.id), p.name or '') for p in
+                            CashFlowParty.query.filter(CashFlowParty.is_active.isnot(False))
+                            .order_by(CashFlowParty.name.asc()).all()],
+            switch_base='/hdc/parties/{id}/story',
+            current_id=int(party.id),
+            empty_text='No story yet for this person — money received/paid and loan movements will appear here in date order.',
+            note_text='Tool rentals are not in this story yet — they remain in the Party Ledger rentals section. Loan movements are told once (the transaction behind them is not repeated).',
         )

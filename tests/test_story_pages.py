@@ -1,0 +1,173 @@
+"""Phase 1 story pages: Supplier Story, Account Story, Person Story.
+
+Each page reads one entity's history back as plain sentences in date
+order (oldest first). These tests pin the reading sequence, the summary
+badges, the loan de-duplication on the Person Story, and the Story
+buttons on the pages operators already use.
+"""
+
+import unittest
+from datetime import date, datetime
+
+from hdc.extensions import db
+from hdc.models import (
+    Account,
+    AccountTransaction,
+    CashFlowParty,
+    Delivery,
+    Loan,
+    LoanMovement,
+    MaterialV2,
+    Project,
+    PurchaseV2,
+    Stage,
+    Supplier,
+    SupplierLedger,
+    UsageLogV2,
+)
+from tests.qa_support import IsolatedAppTest
+
+
+class StoryPagesTest(IsolatedAppTest):
+    def setUp(self):
+        super().setUp()
+        with self.app.app_context():
+            sup = Supplier(name='Story Supplier')
+            mat = MaterialV2(name='Story Steel', unit='KG')
+            proj = Project(name='Story Site', project_code='STORY-01')
+            cash = Account(name='Story Cash', type='cash')
+            person_acc = Account(name='Story Person Acc', type='person')
+            lender = CashFlowParty(name='Story Lender', party_type='lender')
+            db.session.add_all([sup, mat, proj, cash, person_acc, lender])
+            db.session.flush()
+            stg = Stage(project_id=proj.id, name='Foundation')
+            db.session.add(stg)
+            db.session.flush()
+
+            po = PurchaseV2(supplier_id=sup.id, material_id=mat.id,
+                            project_id=proj.id, stage_id=stg.id,
+                            quantity=10.0, unit_price=500.0, total_amount=5000.0,
+                            payment_status='unpaid', date=date(2026, 3, 1))
+            db.session.add(po)
+            db.session.flush()
+            db.session.add_all([
+                Delivery(purchase_id=po.id, material_id=mat.id,
+                         project_id=proj.id, stage_id=stg.id,
+                         quantity=6.0, date=date(2026, 3, 5)),
+                UsageLogV2(purchase_id=po.id, material_id=mat.id,
+                           project_id=proj.id, stage_id=stg.id,
+                           quantity=4.0, cost=2000.0, date=date(2026, 3, 10)),
+                SupplierLedger(supplier_id=sup.id, entry_type='credit',
+                               amount=3000.0, reference_type='payment',
+                               note='Paid March',
+                               created_at=datetime(2026, 3, 12, 10, 0)),
+            ])
+            db.session.flush()
+
+            def txn(typ, frm, to, amount, day, note=None):
+                row = AccountTransaction(
+                    date=day, amount=amount, amount_minor=int(amount * 100),
+                    type=typ, category='income' if typ == 'party_receipt' else 'expense',
+                    from_account_id=frm.id, to_account_id=to.id,
+                    executed_by_account_id=cash.id,
+                    party_name='Story Lender', note=note)
+                db.session.add(row)
+                db.session.flush()
+                return row
+
+            # Loan disbursement posting (told once, as the loan event).
+            loan_txn = txn('party_receipt', person_acc, cash, 100000.0,
+                           date(2026, 3, 2), note='Loan disbursement')
+            txn('party_receipt', person_acc, cash, 7000.0,
+                date(2026, 3, 3), note='Plain receipt')
+            txn('party_payment', cash, person_acc, 2000.0,
+                date(2026, 3, 9), note='Plain payment')
+
+            loan = Loan(loan_code='LN-STORY-1', direction='received',
+                        party_id=lender.id, party_name='Story Lender',
+                        party_type='lender', principal=100000.0,
+                        principal_minor=10000000, start_date=date(2026, 3, 2),
+                        status='open', account_id=cash.id)
+            db.session.add(loan)
+            db.session.flush()
+            db.session.add(LoanMovement(
+                loan_id=loan.id, kind='disbursement', date=date(2026, 3, 2),
+                account_id=cash.id, amount=100000.0, amount_minor=10000000,
+                principal_amount=100000.0, principal_amount_minor=10000000,
+                interest_amount=0.0, account_txn_id=loan_txn.id,
+                source_type='manual', is_void=False))
+            db.session.commit()
+
+            self.sup_id = sup.id
+            self.cash_id = cash.id
+            self.lender_id = lender.id
+
+    def test_supplier_story_reads_in_sequence(self):
+        resp = self.client.get(f'/hdc/purchase-v2/suppliers/{self.sup_id}/story')
+        self.assertEqual(resp.status_code, 200)
+        body = resp.get_data(as_text=True)
+        self.assertIn('Ordered: Rs 5,000', body)
+        self.assertIn('Paid: Rs 3,000', body)
+        self.assertIn('To pay: Rs 2,000', body)
+        i_ordered = body.index('Ordered 10.00 KG Story Steel')
+        i_delivered = body.index('Delivered 6.00 KG Story Steel')
+        i_used = body.index('Used 4.00 KG Story Steel')
+        i_paid = body.index('Paid Rs 3,000 to Story Supplier')
+        self.assertLess(i_ordered, i_delivered)
+        self.assertLess(i_delivered, i_used)
+        self.assertLess(i_used, i_paid)
+
+        page = self.client.get(f'/hdc/purchase-v2/suppliers/{self.sup_id}')
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(f'/hdc/purchase-v2/suppliers/{self.sup_id}/story',
+                      page.get_data(as_text=True))
+
+    def test_account_story_money_in_out(self):
+        resp = self.client.get(f'/hdc/accounts/{self.cash_id}/story')
+        self.assertEqual(resp.status_code, 200)
+        body = resp.get_data(as_text=True)
+        self.assertIn('Money in: Rs 107,000', body)
+        self.assertIn('Money out: Rs 2,000', body)
+        self.assertIn('Net in: Rs 105,000', body)
+        self.assertIn('Received Rs 100,000 from Story Person Acc', body)
+        self.assertIn('Paid Rs 2,000 to Story Person Acc', body)
+        self.assertLess(body.index('Received Rs 100,000'),
+                        body.index('Paid Rs 2,000'))
+
+        page = self.client.get(f'/hdc/accounts/{self.cash_id}/ledger')
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(f'/hdc/accounts/{self.cash_id}/story',
+                      page.get_data(as_text=True))
+
+    def test_party_story_loan_told_once(self):
+        resp = self.client.get(f'/hdc/parties/{self.lender_id}/story')
+        self.assertEqual(resp.status_code, 200)
+        body = resp.get_data(as_text=True)
+        self.assertIn('Received: Rs 107,000', body)
+        self.assertIn('Paid: Rs 2,000', body)
+        # The disbursement is told as the loan event, not twice.
+        self.assertIn('Loan taken — received Rs 100,000 from Story Lender', body)
+        self.assertNotIn('Received Rs 100,000 from Story Lender', body)
+        self.assertIn('Received Rs 7,000 from Story Lender', body)
+        self.assertIn('Paid Rs 2,000 to Story Lender', body)
+        self.assertLess(body.index('Loan taken'),
+                        body.index('Received Rs 7,000'))
+        self.assertLess(body.index('Received Rs 7,000'),
+                        body.index('Paid Rs 2,000'))
+
+        page = self.client.get(f'/hdc/parties/{self.lender_id}')
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(f'/hdc/parties/{self.lender_id}/story',
+                      page.get_data(as_text=True))
+
+    def test_supplier_story_latest_first_flips(self):
+        resp = self.client.get(
+            f'/hdc/purchase-v2/suppliers/{self.sup_id}/story?order=new')
+        self.assertEqual(resp.status_code, 200)
+        body = resp.get_data(as_text=True)
+        self.assertLess(body.index('Paid Rs 3,000 to Story Supplier'),
+                        body.index('Ordered 10.00 KG Story Steel'))
+
+
+if __name__ == '__main__':
+    unittest.main()

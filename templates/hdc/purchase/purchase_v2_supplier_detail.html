@@ -14,6 +14,9 @@
         {{ (supplier.status or 'active')|title }}
     </span>
     <div class="ms-auto d-flex flex-wrap gap-2">
+        <a href="{{ url_for('hdc_supplier_story', supplier_id=supplier.id) }}" class="btn btn-sm btn-dark" title="Read everything with this supplier, in date order">
+            <i class="fas fa-book-open me-1"></i>Story
+        </a>
         <a href="{{ url_for('hdc_purchase_v2_supplier_print', supplier_id=supplier.id) }}" target="_blank" class="btn btn-sm btn-outline-secondary">
             <i class="fas fa-print me-1"></i>Print / PDF
         </a>
