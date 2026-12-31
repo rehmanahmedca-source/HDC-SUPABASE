@@ -13,7 +13,7 @@ from sqlalchemy import func
 from hdc.extensions import db
 from hdc.models.accounts import Expense, ExpenseCategory, OwnerPayment
 from hdc.models.materials import Purchase, PurchaseV2, UsageLogV2
-from hdc.services.story import search_records
+from hdc.services.story import search_records, today_overview
 from hdc.models.projects import Project, Stage
 from hdc.models.subcontract import SubcontractPayment, Subcontractor
 from hdc.models.workforce import Attendance, TimeEntry, Worker
@@ -40,6 +40,18 @@ def register(app):
         return render_template('shared/global_search.html',
                                q=q, groups=result['groups'],
                                recent_pos=recent_pos)
+
+    @app.route('/hdc/today')
+    @login_required
+    def hdc_today():
+        """Today page (Phase 4): what happened today + what needs attention.
+
+        One calm first screen: today's orders/receipts/usage/money, then
+        the attention list (pending deliveries, suppliers to pay, loans
+        due, unused stock). Gathering lives in the story engine
+        (``today_overview``); voided rows never count.
+        """
+        return render_template('shared/today.html', overview=today_overview())
 
     # --- Dashboard -------------------------------------------------------------
     @app.route('/hdc/')

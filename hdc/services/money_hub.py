@@ -585,7 +585,7 @@ def get_pending_payables_detailed(worker_snapshots=None):
     # Subcontractors
     subs_pending = []
     try:
-        subs = Subcontractor.query.filter(Subcontractor.active_status == True).order_by(Subcontractor.name.asc()).all()
+        subs = Subcontractor.query.filter(Subcontractor.active_status.isnot(False)).order_by(Subcontractor.name.asc()).all()
         if subs:
             # Batched equivalents of the per-row properties (payable_amount,
             # total_cleared, logged progress): three grouped queries instead
