@@ -7,13 +7,18 @@ original @app.route decorator and endpoint name.
 from datetime import datetime
 
 from flask import flash, jsonify, redirect, render_template, request, url_for
-from flask_login import login_required
+from flask_login import current_user, login_required
 from sqlalchemy import func
 
 from hdc.extensions import _admin_only, db
 from hdc.models.accounts import Account, Expense, ExpenseCategory, OwnerPayment
 from hdc.models.cashflow import CashFlowParty
 from hdc.models.materials import Purchase, PurchaseV2, Supplier, UsageLogV2
+from hdc.services.audit import log_action
+from hdc.services.data_health import (
+    health_summary, negative_stock_scopes, restore_voided_delivery,
+    run_stale_cost_repair, void_live_usage,
+)
 from hdc.services.listing import paginate_list, parse_pagination
 from hdc.services.story import (
     account_story_events, event_to_plain, is_newest_first, party_story_events,
@@ -124,6 +129,69 @@ def register(app):
         raw_events, totals = party_story_events(party)
         totals = {'received': totals['in'], 'paid': totals['out']}
         return _story_json('party', party_id, party.name or '', raw_events, totals)
+
+    # --- Data Health (Phase 6) ---------------------------------------------------
+    # Preview-first repairs for the old messed records: the page shows
+    # every affected record and the exact result of each option, and a
+    # repair only runs when an administrator presses its button.
+    # Void/Restore only — nothing here deletes a record.
+    @app.route('/hdc/data-health')
+    @login_required
+    def hdc_data_health():
+        if _admin_only():
+            return redirect(url_for('hdc_dashboard'))
+        scopes = negative_stock_scopes()
+        return render_template('shared/data_health.html',
+                               summary=health_summary(scopes), scopes=scopes)
+
+    @app.route('/hdc/data-health/restore-delivery/<int:delivery_id>', methods=['POST'])
+    @login_required
+    def hdc_data_health_restore_delivery(delivery_id):
+        if _admin_only():
+            return redirect(url_for('hdc_dashboard'))
+        try:
+            row = restore_voided_delivery(delivery_id)
+        except ValueError as exc:
+            flash(str(exc), 'warning')
+            return redirect(url_for('hdc_data_health'))
+        log_action(current_user, 'restore',
+                   f'{current_user.username.title()} restored delivery #{row.id} '
+                   f'from Data Health (negative stock fix)', 'delivery', row.id)
+        db.session.commit()
+        flash(f'Delivery #{row.id} restored.', 'success')
+        return redirect(url_for('hdc_data_health'))
+
+    @app.route('/hdc/data-health/void-usage/<int:usage_id>', methods=['POST'])
+    @login_required
+    def hdc_data_health_void_usage(usage_id):
+        if _admin_only():
+            return redirect(url_for('hdc_dashboard'))
+        try:
+            row = void_live_usage(usage_id)
+        except ValueError as exc:
+            flash(str(exc), 'warning')
+            return redirect(url_for('hdc_data_health'))
+        log_action(current_user, 'void',
+                   f'{current_user.username.title()} voided usage #{row.id} '
+                   f'from Data Health (negative stock fix)', 'usage', row.id)
+        db.session.commit()
+        flash(f'Usage #{usage_id} voided. It can be restored from the Usage page history if needed.', 'success')
+        return redirect(url_for('hdc_data_health'))
+
+    @app.route('/hdc/data-health/repair-costs', methods=['POST'])
+    @login_required
+    def hdc_data_health_repair_costs():
+        if _admin_only():
+            return redirect(url_for('hdc_dashboard'))
+        updated, delta = run_stale_cost_repair()
+        log_action(current_user, 'repair',
+                   f'{current_user.username.title()} repriced {updated} stale '
+                   f'usage cost(s) from Data Health (delta Rs {delta:,.0f})',
+                   'usage_cost', 0)
+        db.session.commit()
+        flash(f'Repriced {updated} usage record(s); total cost adjusted by '
+              f'Rs {delta:,.0f}.', 'success')
+        return redirect(url_for('hdc_data_health'))
 
     # --- Dashboard -------------------------------------------------------------
     @app.route('/hdc/')

@@ -1,0 +1,145 @@
+{% extends "shared/base.html" %}
+{% block title %}Data Health{% endblock %}
+{% block page_heading %}Data Health{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap gap-2 align-items-center mt-1 mb-3">
+    <span class="badge {% if summary.negative_count %}bg-danger{% else %}bg-success{% endif %}">
+        <i class="fas fa-boxes-stacked me-1"></i>Negative stock scopes: {{ summary.negative_count }}
+    </span>
+    <span class="badge {% if summary.stale_count %}bg-warning text-dark{% else %}bg-secondary{% endif %}">
+        <i class="fas fa-tag me-1"></i>Stale usage costs: {{ summary.stale_count }}
+    </span>
+    <span class="badge {% if summary.over_delivered %}bg-danger{% else %}bg-secondary{% endif %}">
+        Over-delivered POs: {{ summary.over_delivered|length }}
+    </span>
+    <span class="badge bg-secondary">
+        Material mismatches: {{ summary.mismatches.deliveries + summary.mismatches.usages }}
+    </span>
+</div>
+
+<div class="alert alert-info small">
+    <i class="fas fa-eye me-1"></i><strong>Preview first.</strong> Nothing on this page changes
+    until you press a repair button — and every button asks you to confirm first. Repairs are
+    <strong>Void / Restore only</strong>: no record is ever deleted, and every action is written
+    to the event log.
+</div>
+
+<div class="card hdc-card mb-4">
+    <div class="card-header hdc-card-header">
+        <i class="fas fa-boxes-stacked me-2"></i>Group 1 — Used more than delivered (negative stock)
+        <span class="badge bg-light text-dark ms-2">{{ summary.negative_count }}</span>
+    </div>
+    <div class="card-body">
+        {% if not scopes %}
+        <p class="text-success fw-bold mb-0"><i class="fas fa-circle-check me-1"></i>All clear — no stock scope uses more than was delivered.</p>
+        {% else %}
+        <p class="text-muted small">These scopes went negative when deliveries were voided but their usages stayed live. Each scope offers two honest options with the exact result — pick the one that matches reality.</p>
+        {% for scope in scopes %}
+        <div class="border rounded p-3 mb-3">
+            <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+                <h6 class="fw-bold mb-0">{{ scope.po_label }} · {{ scope.material_name }} ({{ scope.unit }})</h6>
+                <span class="text-muted small">{{ scope.supplier_name }} → {{ scope.project_name }} / {{ scope.stage_name }}</span>
+                <span class="badge bg-danger">Balance −{{ "{:,.2f}".format(scope.deficit) }} {{ scope.unit }} (Rs {{ "{:,.0f}".format(scope.deficit_rs) }})</span>
+            </div>
+            <p class="small mb-3">Delivered <strong>{{ "{:,.2f}".format(scope.delivered) }}</strong> ·
+               Used <strong>{{ "{:,.2f}".format(scope.used) }}</strong> ·
+               Short by <strong>{{ "{:,.2f}".format(scope.deficit) }} {{ scope.unit }}</strong></p>
+
+            <div class="row g-3">
+                <div class="col-lg-6">
+                    <h6 class="fw-bold"><i class="fas fa-truck-fast me-1"></i>Option A — Restore voided deliveries</h6>
+                    {% if scope.restore_plan.delivery_ids %}
+                        {% if scope.restore_plan.ok %}
+                        <p class="small text-success">Restoring delivery #{{ scope.restore_plan.delivery_ids|join(', #') }} ({{ "{:,.2f}".format(scope.restore_plan.qty) }} {{ scope.unit }}) makes Delivered {{ "{:,.2f}".format(scope.restore_plan.delivered_after) }} and the balance {{ "{:,.2f}".format(scope.restore_plan.balance_after) }}. The usages stay as they are.</p>
+                        {% else %}
+                        <p class="small text-warning">{{ scope.restore_plan.reason }}</p>
+                        {% endif %}
+                    {% else %}
+                        <p class="small text-muted">{{ scope.restore_plan.reason }}</p>
+                    {% endif %}
+                    {% if scope.voided_deliveries %}
+                    <ul class="list-group list-group-flush small">
+                        {% for d in scope.voided_deliveries %}
+                        <li class="list-group-item d-flex justify-content-between align-items-center gap-2">
+                            <span>Delivery #{{ d.id }} · {{ d.date.strftime('%d %b %Y') if d.date else '—' }} · {{ "{:,.2f}".format(d.quantity) }} {{ scope.unit }}
+                            {% if d.void_reason %}<span class="text-muted">(voided: {{ d.void_reason }})</span>{% endif %}</span>
+                            {% if d.in_restore_plan and scope.restore_plan.ok %}
+                            <form method="post" action="{{ url_for('hdc_data_health_restore_delivery', delivery_id=d.id) }}" class="ms-auto"
+                                  onsubmit="return confirm('Restore delivery #{{ d.id }}? It becomes live again and this stock balance rises by {{ "{:,.2f}".format(d.quantity) }} {{ scope.unit }}.');">
+                                <button type="submit" class="btn btn-sm btn-success"><i class="fas fa-rotate-left me-1"></i>Restore</button>
+                            </form>
+                            {% endif %}
+                        </li>
+                        {% endfor %}
+                    </ul>
+                    {% else %}
+                    <p class="small text-muted mb-0">No voided deliveries in this scope.</p>
+                    {% endif %}
+                </div>
+                <div class="col-lg-6">
+                    <h6 class="fw-bold"><i class="fas fa-layer-group me-1"></i>Option B — Void the excess usages</h6>
+                    <p class="small">Voiding usage #{{ scope.void_plan.usage_ids|join(', #') }} removes {{ "{:,.2f}".format(scope.void_plan.qty) }} {{ scope.unit }} (Rs {{ "{:,.0f}".format(scope.void_plan.cost_removed) }}) from Used and makes the balance {{ "{:,.2f}".format(scope.void_plan.balance_after) }}. Voided records stay restorable from history.</p>
+                    <ul class="list-group list-group-flush small">
+                        {% for u in scope.live_usages %}
+                        <li class="list-group-item d-flex justify-content-between align-items-center gap-2">
+                            <span>Usage #{{ u.id }} · {{ u.date.strftime('%d %b %Y') if u.date else '—' }} · {{ "{:,.2f}".format(u.quantity) }} {{ scope.unit }} · Rs {{ "{:,.0f}".format(u.cost) }}</span>
+                            {% if u.in_void_plan %}
+                            <form method="post" action="{{ url_for('hdc_data_health_void_usage', usage_id=u.id) }}" class="ms-auto"
+                                  onsubmit="return confirm('Void usage #{{ u.id }} ({{ "{:,.2f}".format(u.quantity) }} {{ scope.unit }}, Rs {{ "{:,.0f}".format(u.cost) }})? It stops counting in Used totals but remains in history and restorable.');">
+                                <button type="submit" class="btn btn-sm btn-outline-danger"><i class="fas fa-ban me-1"></i>Void usage</button>
+                            </form>
+                            {% endif %}
+                        </li>
+                        {% endfor %}
+                    </ul>
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+        {% endif %}
+    </div>
+</div>
+
+<div class="card hdc-card mb-4">
+    <div class="card-header hdc-card-header">
+        <i class="fas fa-tag me-2"></i>Group 2 — Stale usage costs
+        <span class="badge bg-light text-dark ms-2">{{ summary.stale_count }}</span>
+    </div>
+    <div class="card-body">
+        {% if summary.stale_count %}
+        <p class="small">{{ summary.stale_count }} live usage(s) carry a cost that no longer matches their PO rate (total difference Rs {{ "{:,.0f}".format(summary.stale_delta) }}). Repricing them to the current PO rate removes the gap between Purchased and Used numbers. The app also does this automatically on startup — this button simply runs the same safe repair now.</p>
+        <form method="post" action="{{ url_for('hdc_data_health_repair_costs') }}"
+              onsubmit="return confirm('Reprice {{ summary.stale_count }} stale usage cost(s) to their PO rates?');">
+            <button type="submit" class="btn btn-sm btn-warning"><i class="fas fa-screwdriver-wrench me-1"></i>Reprice stale costs now</button>
+        </form>
+        {% else %}
+        <p class="text-success fw-bold mb-0"><i class="fas fa-circle-check me-1"></i>All clear — every live usage cost matches its PO rate.</p>
+        {% endif %}
+    </div>
+</div>
+
+<div class="card hdc-card mb-4">
+    <div class="card-header hdc-card-header"><i class="fas fa-shield-halved me-2"></i>Other integrity checks</div>
+    <div class="card-body small">
+        <ul class="list-group list-group-flush">
+            <li class="list-group-item d-flex justify-content-between">
+                <span>POs delivered beyond ordered quantity</span>
+                <strong class="{% if summary.over_delivered %}text-danger{% else %}text-success{% endif %}">{{ summary.over_delivered|length }} {% if not summary.over_delivered %}— clean{% endif %}</strong>
+            </li>
+            {% for po in summary.over_delivered %}
+            <li class="list-group-item">PO #{{ po.purchase_id }}: delivered {{ "{:,.2f}".format(po.delivered) }} of {{ "{:,.2f}".format(po.ordered) }} ordered (excess {{ "{:,.2f}".format(po.excess) }})</li>
+            {% endfor %}
+            <li class="list-group-item d-flex justify-content-between">
+                <span>Deliveries/usages on the wrong material for their PO</span>
+                <strong class="{% if summary.mismatches.deliveries or summary.mismatches.usages %}text-danger{% else %}text-success{% endif %}">{{ summary.mismatches.deliveries }} deliveries · {{ summary.mismatches.usages }} usages{% if not (summary.mismatches.deliveries or summary.mismatches.usages) %} — clean{% endif %}</strong>
+            </li>
+            <li class="list-group-item d-flex justify-content-between">
+                <span>Live usages with no PO link</span>
+                <strong class="{% if summary.unlinked_usages %}text-warning{% else %}text-success{% endif %}">{{ summary.unlinked_usages }}{% if not summary.unlinked_usages %} — clean{% endif %}</strong>
+            </li>
+        </ul>
+        <p class="text-muted mt-3 mb-0">Supplier payments booked per supplier (not per PO) and the empty loan book are <strong>not</strong> errors — they are visible honestly on the Supplier Story and the Loans page, so no repair exists for them here.</p>
+    </div>
+</div>
+{% endblock %}

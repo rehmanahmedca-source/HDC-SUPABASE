@@ -68,6 +68,14 @@
             </div>
         </a>
     </div>
+    <div class="col-md-4">
+        <a href="{{ url_for('hdc_data_health') }}" class="text-decoration-none">
+            <div class="card hdc-card h-100">
+                <div class="card-header hdc-card-header"><i class="fas fa-shield-halved me-2"></i>Data Health</div>
+                <div class="card-body text-muted small">Preview old record problems (negative stock, stale costs) and approve Void/Restore fixes one by one. Admin only.</div>
+            </div>
+        </a>
+    </div>
 </div>
 
 <div class="card hdc-card mt-2 mb-3 {% if section != 'project' or not project_section_on %}d-none{% endif %}">
