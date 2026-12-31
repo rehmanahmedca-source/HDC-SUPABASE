@@ -1658,6 +1658,317 @@
     loadAccounts();
   }
 
+  function mountEntries(view) {
+    C.clear(view);
+    var rs = function (minor) {
+      return 'Rs ' + (Number(minor || 0) / 100).toLocaleString('en-PK');
+    };
+    var qtyFmt = function (v) {
+      var n = Number(v || 0);
+      return (Math.round(n * 100) / 100).toString();
+    };
+
+    /* ---- Filters --------------------------------------------------- */
+    var filterCard = card('Search entries — combine filters, they work together (AND)');
+    var controls = {};
+
+    function labeledSelect(label, options) {
+      var wrap = C.el('label', null, 'field');
+      wrap.appendChild(C.el('span', label));
+      var sel = C.el('select');
+      options.forEach(function (pair) {
+        var opt = C.el('option', pair[1]);
+        opt.value = pair[0];
+        sel.appendChild(opt);
+      });
+      wrap.appendChild(sel);
+      filterCard.appendChild(wrap);
+      return sel;
+    }
+    function labeledInput(label, type, placeholder) {
+      var wrap = C.el('label', null, 'field');
+      wrap.appendChild(C.el('span', label));
+      var inp = C.el('input');
+      inp.type = type;
+      if (placeholder) inp.placeholder = placeholder;
+      wrap.appendChild(inp);
+      filterCard.appendChild(wrap);
+      return inp;
+    }
+    function fillOptions(sel, rows, labelFn) {
+      sel.innerHTML = '';
+      var all = C.el('option', 'All');
+      all.value = '';
+      sel.appendChild(all);
+      rows.forEach(function (r) {
+        var opt = C.el('option', labelFn(r));
+        opt.value = r.id;
+        sel.appendChild(opt);
+      });
+    }
+    function asRows(res) {
+      if (Array.isArray(res)) return res;
+      if (res && res.items) return res.items;
+      return [];
+    }
+
+    controls.type = labeledSelect('Type', [
+      ['purchase', 'Purchases'], ['delivery', 'Deliveries'],
+      ['usage', 'Usages'], ['all', 'All types']
+    ]);
+    controls.supplier = labeledSelect('Supplier', [['', 'All']]);
+    controls.project = labeledSelect('Project', [['', 'All']]);
+    controls.stage = labeledSelect('Stage', [['', 'All']]);
+    controls.material = labeledSelect('Material', [['', 'All']]);
+    controls.status = labeledSelect('Status', [
+      ['live', 'Live only'], ['void', 'Voided only'], ['all', 'Live + voided']
+    ]);
+    controls.q = labeledInput('Search text', 'search',
+      'Material, supplier or challan…');
+    controls.from = labeledInput('Date from', 'date');
+    controls.to = labeledInput('Date to', 'date');
+
+    var btnRow = C.el('div', null, 'row no-print');
+    var searchBtn = C.el('button', 'Search');
+    searchBtn.type = 'button';
+    var clearBtn = C.el('button', 'Clear all filters', 'secondary');
+    clearBtn.type = 'button';
+    var statusLine = C.el('span', null, 'status-line');
+    btnRow.appendChild(searchBtn);
+    btnRow.appendChild(clearBtn);
+    btnRow.appendChild(statusLine);
+    filterCard.appendChild(btnRow);
+    view.appendChild(filterCard);
+
+    window.V2API.get('/suppliers?per_page=100').then(function (res) {
+      fillOptions(controls.supplier, asRows(res), function (s) { return s.name; });
+    });
+    window.V2API.get('/materials?per_page=100').then(function (res) {
+      fillOptions(controls.material, asRows(res), function (m) { return m.name; });
+    });
+    window.V2API.get('/projects?per_page=100').then(function (res) {
+      fillOptions(controls.project, asRows(res), function (p) { return p.name; });
+    });
+    controls.project.addEventListener('change', function () {
+      fillOptions(controls.stage, [], function (s) { return s.name; });
+      var pid = controls.project.value;
+      if (!pid) return;
+      window.V2API.get('/projects/' + pid).then(function (res) {
+        var stages = (res && res.stages) || [];
+        fillOptions(controls.stage, stages, function (s) { return s.name; });
+      });
+    });
+
+    /* ---- Results (expandable rows) --------------------------------- */
+    var resultCard = card('Entries');
+    var resultMount = C.el('div', 'Pick filters and press Search.');
+    var pager = C.el('div', null, 'row no-print');
+    var prevBtn = C.el('button', '← Prev', 'secondary');
+    var nextBtn = C.el('button', 'Next →', 'secondary');
+    var pageInfo = C.el('span', null, 'meta-text');
+    prevBtn.type = 'button'; nextBtn.type = 'button';
+    pager.appendChild(prevBtn);
+    pager.appendChild(nextBtn);
+    pager.appendChild(pageInfo);
+    resultCard.appendChild(resultMount);
+    resultCard.appendChild(pager);
+    view.appendChild(resultCard);
+
+    var page = 1;
+    var expandedCache = {};
+    var expandedOpen = {};
+
+    function currentParams() {
+      var params = {
+        type: controls.type.value,
+        status: controls.status.value,
+        page: page,
+        per_page: 25
+      };
+      [['supplier', 'supplier_id'], ['project', 'project_id'],
+       ['stage', 'stage_id'], ['material', 'material_id']
+      ].forEach(function (pair) {
+        if (controls[pair[0]].value) params[pair[1]] = controls[pair[0]].value;
+      });
+      var q = controls.q.value.trim();
+      if (q) params.q = q;
+      if (controls.from.value) params.date_from = controls.from.value;
+      if (controls.to.value) params.date_to = controls.to.value;
+      return params;
+    }
+
+    function detailRow(entry) {
+      var tr = C.el('tr');
+      var td = C.el('td');
+      td.colSpan = 10;
+      td.appendChild(C.el('span', 'Loading PO #' + entry.purchase_id + '…'));
+      tr.appendChild(td);
+      return { tr: tr, td: td };
+    }
+
+    function renderDetail(td, entry, po) {
+      C.clear(td);
+      var head = C.el('strong',
+        'PO #' + po.id + ' — ordered ' + qtyFmt(po.quantity) + ' ' + (entry.unit || '')
+        + ' × ' + rs(po.unit_price_minor) + ' = ' + rs(po.total_minor)
+        + ' · delivered ' + qtyFmt(po.delivered_qty)
+        + ' · used ' + qtyFmt(po.used_qty)
+        + ' · balance ' + qtyFmt(po.balance_qty));
+      td.appendChild(head);
+      function miniTable(title, rows, cols) {
+        td.appendChild(C.el('h4', title));
+        if (!rows.length) {
+          td.appendChild(C.el('p', 'None yet.'));
+          return;
+        }
+        var t = C.el('table');
+        var thead = C.el('thead');
+        var hr = C.el('tr');
+        cols.forEach(function (c) { hr.appendChild(C.el('th', c.label)); });
+        thead.appendChild(hr);
+        t.appendChild(thead);
+        var tb = C.el('tbody');
+        rows.forEach(function (r) {
+          var tr = C.el('tr');
+          cols.forEach(function (c) {
+            tr.appendChild(C.el('td', c.render(r)));
+          });
+          tb.appendChild(tr);
+        });
+        t.appendChild(tb);
+        td.appendChild(t);
+      }
+      miniTable('Deliveries received', po.deliveries || [], [
+        { label: 'Date', render: function (r) { return r.date || '—'; } },
+        { label: 'Qty', render: function (r) { return qtyFmt(r.quantity); } },
+        { label: 'Person', render: function (r) { return r.delivery_person || '—'; } },
+        { label: 'Note', render: function (r) {
+            return (r.notes || '') + (r.is_void ? ' (voided)' : '');
+          } }
+      ]);
+      miniTable('Usages (consumed)', po.usages || [], [
+        { label: 'Date', render: function (r) { return r.date || '—'; } },
+        { label: 'Qty', render: function (r) { return qtyFmt(r.quantity); } },
+        { label: 'Cost', render: function (r) { return rs(r.cost_minor); } },
+        { label: 'Note', render: function (r) {
+            return (r.notes || '') + (r.is_void ? ' (voided)' : '');
+          } }
+      ]);
+    }
+
+    function renderResults(data) {
+      var rows = (data && data.entries) || [];
+      C.clear(resultMount);
+      if (!rows.length) {
+        resultMount.appendChild(C.el('p', 'No entries match these filters.'));
+        return;
+      }
+      var table = C.el('table');
+      var thead = C.el('thead');
+      var hr = C.el('tr');
+      ['', 'Date', 'Type', 'Supplier', 'Material', 'Project › Stage', 'Qty',
+       'Rate', 'Amount', 'Challan / Status'].forEach(function (h) {
+        hr.appendChild(C.el('th', h));
+      });
+      thead.appendChild(hr);
+      table.appendChild(thead);
+      var tbody = C.el('tbody');
+      rows.forEach(function (entry) {
+        var tr = C.el('tr');
+        var toggle = C.el('button', expandedOpen[entry.purchase_id] ? '▾' : '▸',
+          'secondary');
+        toggle.type = 'button';
+        var cellVals = [
+          entry.date || '—', entry.type, entry.supplier_name || '—',
+          entry.material_name + (entry.unit ? ' (' + entry.unit + ')' : ''),
+          [entry.project_name, entry.stage_name].filter(Boolean).join(' › ') || '—',
+          qtyFmt(entry.quantity), rs(entry.unit_price_minor), rs(entry.amount_minor),
+          (entry.challan_no || '') + (entry.is_void ? ' · VOIDED' : '')
+        ];
+        var btnTd = C.el('td');
+        btnTd.appendChild(toggle);
+        tr.appendChild(btnTd);
+        cellVals.forEach(function (v) { tr.appendChild(C.el('td', v)); });
+        tbody.appendChild(tr);
+
+        var holder = detailRow(entry);
+        if (expandedOpen[entry.purchase_id]) {
+          tbody.appendChild(holder.tr);
+          fillDetail(holder.td, entry);
+        }
+        toggle.addEventListener('click', function () {
+          if (expandedOpen[entry.purchase_id]) {
+            expandedOpen[entry.purchase_id] = false;
+            if (holder.tr.parentNode) holder.tr.parentNode.removeChild(holder.tr);
+            toggle.textContent = '▸';
+          } else {
+            expandedOpen[entry.purchase_id] = true;
+            tbody.appendChild(holder.tr);
+            toggle.textContent = '▾';
+            fillDetail(holder.td, entry);
+          }
+        });
+      });
+      table.appendChild(tbody);
+      resultMount.appendChild(table);
+    }
+
+    function fillDetail(td, entry) {
+      var pid = entry.purchase_id;
+      if (expandedCache[pid]) {
+        renderDetail(td, entry, expandedCache[pid]);
+        return;
+      }
+      window.V2API.get('/purchase-orders/' + pid).then(function (po) {
+        expandedCache[pid] = po;
+        renderDetail(td, entry, po);
+      }).catch(function (e) {
+        td.textContent = 'Could not load PO #' + pid + ': ' + e.message;
+      });
+    }
+
+    function runSearch() {
+      var params = currentParams();
+      var qs = Object.keys(params).map(function (k) {
+        return encodeURIComponent(k) + '=' + encodeURIComponent(params[k]);
+      }).join('&');
+      window.V2API.get('/entries?' + qs).then(function (data) {
+        var n = ((data && data.entries) || []).length;
+        pageInfo.textContent = 'Page ' + page + (n >= 25 ? ' — press Next for more' : '');
+        renderResults(data);
+      }).catch(function (e) {
+        statusLine.textContent = 'Search refused: ' + (e.message || e);
+      });
+    }
+
+    searchBtn.addEventListener('click', function () {
+      page = 1;
+      statusLine.textContent = '';
+      runSearch();
+    });
+    clearBtn.addEventListener('click', function () {
+      controls.type.value = 'purchase';
+      controls.status.value = 'live';
+      ['supplier', 'project', 'stage', 'material'].forEach(function (k) {
+        controls[k].value = '';
+      });
+      controls.q.value = '';
+      controls.from.value = '';
+      controls.to.value = '';
+      page = 1;
+      runSearch();
+    });
+    prevBtn.addEventListener('click', function () {
+      if (page > 1) { page -= 1; runSearch(); }
+    });
+    nextBtn.addEventListener('click', function () {
+      page += 1; runSearch();
+    });
+
+
+    runSearch();
+  }
+
   var view = document.getElementById('v2-view');
   if (!view) return;
   var path = window.location.pathname;
@@ -1666,6 +1977,7 @@
   else if (path.indexOf('/v2/projects') === 0) mountProjects(view);
   else if (path.indexOf('/v2/materials') === 0) mountMaterials(view);
   else if (path.indexOf('/v2/stock') === 0) mountStock(view);
+  else if (path.indexOf('/v2/entries') === 0) mountEntries(view);
   else if (path.indexOf('/v2/money') === 0) mountMoney(view);
   else if (path.indexOf('/v2/today') === 0) mountToday(view);
   else if (path.indexOf('/v2/reports') === 0) mountReports(view);

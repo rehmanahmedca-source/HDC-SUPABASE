@@ -107,6 +107,7 @@ def register(app):
     @app.route('/v2/projects')
     @app.route('/v2/materials')
     @app.route('/v2/stock')
+    @app.route('/v2/entries')
     @app.route('/v2/money')
     @app.route('/v2/today')
     @app.route('/v2/reports')

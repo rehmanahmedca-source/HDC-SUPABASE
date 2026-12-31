@@ -24,7 +24,7 @@ from datetime import datetime
 
 from flask import request
 from flask_login import current_user
-from sqlalchemy import func
+from sqlalchemy import func, or_
 
 from hdc.extensions import db
 from hdc.models.materials import (
@@ -733,6 +733,185 @@ def register(app):
         _audit('restore', f'restored usage #{row.id}', 'usage', row.id)
         db.session.commit()
         return ok(_movement_dict(row, 'usage'))
+
+    # ------------------------------------------------------------------
+    # Entries search — multi-filter across purchases/deliveries/usages
+    # ------------------------------------------------------------------
+    @app.route('/api/v1/entries')
+    @_require_read
+    def api_v1_entries():
+        """Cross-filtered entry search (the owner's "Entries" section).
+
+        Every filter ANDs with the others: type (purchase|delivery|
+        usage|all), supplier_id, material_id, project_id, stage_id,
+        date_from/date_to (inclusive), status (live|void|all),
+        q (material / supplier / challan text).  Each row carries
+        quantity, rate and amount (minor units) and dates; purchase
+        rows expand in the UI via the PO detail endpoint.
+        """
+        from datetime import date as _date
+
+        etype = (request.args.get('type') or 'purchase').strip().lower()
+        if etype not in ('purchase', 'delivery', 'usage', 'all'):
+            return err('validation',
+                       'type must be purchase, delivery, usage or all.', 400)
+        status = (request.args.get('status') or 'live').strip().lower()
+        if status not in ('live', 'void', 'all'):
+            return err('validation',
+                       'status must be live, void or all.', 400)
+
+        def _parse_day(name):
+            raw = (request.args.get(name) or '').strip()
+            if not raw:
+                return None, None
+            try:
+                return _date.fromisoformat(raw), None
+            except ValueError:
+                return None, err('validation',
+                                 f'{name} must be YYYY-MM-DD.', 400)
+
+        date_from, bad = _parse_day('date_from')
+        if bad:
+            return bad
+        date_to, bad = _parse_day('date_to')
+        if bad:
+            return bad
+
+        supplier_id = request.args.get('supplier_id', type=int)
+        material_id = request.args.get('material_id', type=int)
+        project_id = request.args.get('project_id', type=int)
+        stage_id = request.args.get('stage_id', type=int)
+        q = (request.args.get('q') or '').strip()
+
+        def _status_filter(model):
+            if status == 'live':
+                return model.is_void == False  # noqa: E712
+            if status == 'void':
+                return model.is_void == True  # noqa: E712
+            return None
+
+        def _apply_common(query, model):
+            f = _status_filter(model)
+            if f is not None:
+                query = query.filter(f)
+            if material_id:
+                query = query.filter(model.material_id == material_id)
+            if project_id:
+                query = query.filter(model.project_id == project_id)
+            if stage_id:
+                query = query.filter(model.stage_id == stage_id)
+            if date_from:
+                query = query.filter(model.date >= date_from)
+            if date_to:
+                query = query.filter(model.date <= date_to)
+            return query
+
+        raw_rows = []  # (sort_date_str, id, dict)
+
+        if etype in ('purchase', 'all'):
+            query = PurchaseV2.query
+            query = _apply_common(query, PurchaseV2)
+            if supplier_id:
+                query = query.filter(PurchaseV2.supplier_id == supplier_id)
+            if q:
+                query = query.outerjoin(
+                    MaterialV2, MaterialV2.id == PurchaseV2.material_id) \
+                    .outerjoin(Supplier,
+                               Supplier.id == PurchaseV2.supplier_id) \
+                    .filter(or_(contains(MaterialV2.name, q),
+                                contains(Supplier.name, q),
+                                contains(PurchaseV2.challan_no, q)))
+            for po in query.all():
+                raw_rows.append((po, 'purchase', po))
+
+        def _movement_rows(model, kind):
+            query = (db.session.query(model, PurchaseV2)
+                     .join(PurchaseV2,
+                           PurchaseV2.id == model.purchase_id))
+            query = _apply_common(query, model)
+            if supplier_id:
+                query = query.filter(
+                    PurchaseV2.supplier_id == supplier_id)
+            if q:
+                query = query.outerjoin(
+                    MaterialV2, MaterialV2.id == model.material_id) \
+                    .outerjoin(Supplier,
+                               Supplier.id == PurchaseV2.supplier_id) \
+                    .filter(or_(contains(MaterialV2.name, q),
+                                contains(Supplier.name, q),
+                                contains(PurchaseV2.challan_no, q)))
+            return [(row, kind, po) for row, po in query.all()]
+
+        if etype in ('delivery', 'all'):
+            raw_rows.extend(_movement_rows(Delivery, 'delivery'))
+        if etype in ('usage', 'all'):
+            raw_rows.extend(_movement_rows(UsageLogV2, 'usage'))
+
+        # Batch name/unit maps (no per-row lazy loads).
+        supplier_ids = {po.supplier_id for _r, _k, po in raw_rows if po}
+        material_ids = {r.material_id for r, _k, _po in raw_rows if r.material_id}
+        project_ids = {r.project_id for r, _k, _po in raw_rows if r.project_id}
+        stage_ids = {r.stage_id for r, _k, _po in raw_rows if r.stage_id}
+        supplier_names = {s.id: s.name for s in
+                          Supplier.query.filter(
+                              Supplier.id.in_(supplier_ids)).all()} \
+            if supplier_ids else {}
+        material_info = {m.id: (m.name, m.unit or '') for m in
+                         MaterialV2.query.filter(
+                             MaterialV2.id.in_(material_ids)).all()} \
+            if material_ids else {}
+        project_names = {p.id: p.name for p in
+                         Project.query.filter(
+                             Project.id.in_(project_ids)).all()} \
+            if project_ids else {}
+        stage_names = {s.id: s.name for s in
+                       Stage.query.filter(
+                           Stage.id.in_(stage_ids)).all()} \
+            if stage_ids else {}
+
+        entries = []
+        for row, kind, po in raw_rows:
+            rate = float(po.unit_price or 0.0) if po else 0.0
+            qty = float(row.quantity or 0.0)
+            if kind == 'purchase':
+                amount_minor = _minor(row.total_amount)
+            elif kind == 'delivery':
+                amount_minor = _minor(qty * rate)
+            else:
+                amount_minor = _minor(row.cost)
+            mat_name, mat_unit = material_info.get(
+                row.material_id, ('Item', ''))
+            entries.append({
+                'type': kind,
+                'id': row.id,
+                'purchase_id': po.id if po else row.id,
+                'date': row.date.isoformat() if row.date else None,
+                'supplier_id': po.supplier_id if po else None,
+                'supplier_name': supplier_names.get(
+                    po.supplier_id if po else None, ''),
+                'material_id': row.material_id,
+                'material_name': mat_name,
+                'unit': mat_unit,
+                'project_id': row.project_id,
+                'project_name': project_names.get(row.project_id, ''),
+                'stage_id': row.stage_id,
+                'stage_name': stage_names.get(row.stage_id, ''),
+                'quantity': qty,
+                'unit_price_minor': _minor(rate),
+                'amount_minor': amount_minor,
+                'challan_no': po.challan_no if po else None,
+                'is_void': bool(row.is_void),
+                '_sort': ((row.date.isoformat() if row.date else ''), row.id),
+            })
+        entries.sort(key=lambda r: r['_sort'], reverse=True)
+        for entry in entries:
+            entry.pop('_sort', None)
+
+        page, per_page = parse_pagination(request.args, default_per_page=25,
+                                          max_per_page=100)
+        sliced, meta = paginate_list(entries, page=page, per_page=per_page)
+        return ok({'entries': sliced, 'type': etype, 'status': status},
+                  meta=meta)
 
     # ------------------------------------------------------------------
     # Stock balances (projections per PO scope)
