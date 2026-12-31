@@ -129,6 +129,13 @@
       ]
     },
     {
+      "url": "/api/v1/entries",
+      "endpoint": "api_v1_entries",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
       "url": "/api/v1/health",
       "endpoint": "api_v1_health",
       "methods": [
@@ -3125,6 +3132,13 @@
     },
     {
       "url": "/v2/demo",
+      "endpoint": "hdc_v2_shell",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/v2/entries",
       "endpoint": "hdc_v2_shell",
       "methods": [
         "GET"
