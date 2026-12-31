@@ -15,6 +15,7 @@ from hdc.models.materials import Delivery, Material, MaterialCategory, MaterialS
 from hdc.models.projects import Project, Stage
 from hdc.services.accounts import _accounts_post_supplier_credit_row, _accounts_set_void_by_source, _accounts_upsert_purchase_paid_txn
 from hdc.services.audit import log_action
+from hdc.services.story import fmt_rs, is_newest_first, prepare_events, supplier_story_events
 from hdc.services.material_categories import (
     UNCATEGORIZED_ID,
     UNCATEGORIZED_LABEL,
@@ -1085,122 +1086,19 @@ def register(app):
     @app.route('/hdc/purchase-v2/suppliers/<int:supplier_id>/story')
     @login_required
     def hdc_supplier_story(supplier_id):
-        """One supplier's story, told in sequence (Phase 1).
-
-        Ordered → delivered → used → paid, as plain sentences grouped by
-        date (oldest first like a book; ``?order=new`` flips it). Debit
-        ledger rows are not listed separately: each one mirrors a purchase
-        order already told as an "Ordered" event, so listing both would
-        double-count the same moment.
-        """
+        """One supplier's story, told in sequence (Phase 1; engine in Phase 2)."""
         supplier = Supplier.query.get_or_404(supplier_id)
-        newest_first = (request.args.get('order') or '').strip().lower() == 'new'
-        project_names = {int(p.id): (p.name or '') for p in Project.query.all()}
-        stage_names = {int(s.id): (s.name or '') for s in Stage.query.all()}
-
-        def _qty(value):
-            return f"{float(value or 0.0):,.2f}"
-
-        def _rs(value):
-            return f"Rs {float(value or 0.0):,.0f}"
-
-        _seq = {'purchase': 0, 'delivery': 1, 'usage': 2, 'payment': 3}
-        events = []
-
-        def _add(day, kind, badge, icon, title, detail='', ref=0):
-            if day is None:
-                day = _pkt_today()
-            elif isinstance(day, datetime):
-                day = day.date()
-            events.append({'date': day, 'kind': kind, 'badge': badge, 'icon': icon,
-                           'title': title, 'detail': detail,
-                           'seq': _seq.get(kind, 9), 'ref': int(ref or 0)})
-
-        pos = (PurchaseV2.query
-               .filter(PurchaseV2.supplier_id == supplier.id, PurchaseV2.is_void == False)
-               .all())
-        po_ids = [int(p.id) for p in pos]
-        ordered_total = 0.0
-        for po in pos:
-            ordered_total += float(po.total_amount or 0.0)
-            mat = po.material
-            detail = f"PO #{po.id}"
-            if project_names.get(int(po.project_id or 0)):
-                detail += f" · {project_names[int(po.project_id)]}"
-            if stage_names.get(int(po.stage_id or 0)):
-                detail += f" · {stage_names[int(po.stage_id)]}"
-            detail += f" · Rate {_rs(po.unit_price)} · Total {_rs(po.total_amount)}"
-            _add(po.date or po.created_at, 'purchase', 'bg-dark', 'fa-cart-shopping',
-                 f"Ordered {_qty(po.quantity)} {(mat.unit if mat else '') or ''} {(mat.name if mat else 'Item')} from {supplier.name}".strip(),
-                 detail, ref=po.id)
-
-        delivered_value = 0.0
-        if po_ids:
-            for d in (Delivery.query
-                      .filter(Delivery.purchase_id.in_(po_ids), Delivery.is_void == False)
-                      .all()):
-                rate = float(d.purchase.unit_price or 0.0) if d.purchase else 0.0
-                delivered_value += float(d.quantity or 0.0) * rate
-                mat = d.material
-                detail = f"PO #{d.purchase_id}"
-                if project_names.get(int(d.project_id or 0)):
-                    detail += f" · to {project_names[int(d.project_id)]}"
-                if stage_names.get(int(d.stage_id or 0)):
-                    detail += f" · {stage_names[int(d.stage_id)]}"
-                _add(d.date or d.created_at, 'delivery', 'bg-primary', 'fa-truck-fast',
-                     f"Delivered {_qty(d.quantity)} {(mat.unit if mat else '') or ''} {(mat.name if mat else 'Item')} to site",
-                     detail, ref=d.id)
-
-            used_total = 0.0
-            for u in (UsageLogV2.query
-                      .filter(UsageLogV2.purchase_id.in_(po_ids), UsageLogV2.is_void == False)
-                      .all()):
-                used_total += float(u.cost or 0.0)
-                mat = u.material
-                detail = f"PO #{u.purchase_id}"
-                if project_names.get(int(u.project_id or 0)):
-                    detail += f" · {project_names[int(u.project_id)]}"
-                if stage_names.get(int(u.stage_id or 0)):
-                    detail += f" · {stage_names[int(u.stage_id)]}"
-                detail += f" · Cost {_rs(u.cost)}"
-                _add(u.date or u.created_at, 'usage', 'bg-danger', 'fa-layer-group',
-                     f"Used {_qty(u.quantity)} {(mat.unit if mat else '') or ''} {(mat.name if mat else 'Item')}",
-                     detail, ref=u.id)
-        else:
-            used_total = 0.0
-
-        paid_total = 0.0
-        for row in (SupplierLedger.query
-                    .filter(SupplierLedger.supplier_id == supplier.id,
-                            SupplierLedger.entry_type == 'credit',
-                            SupplierLedger.is_void == False)
-                    .all()):
-            paid_total += float(row.amount or 0.0)
-            ref_label = (row.reference_type or 'payment').strip().replace('_', ' ').title()
-            detail = ref_label
-            if row.note:
-                detail += f" · {row.note}"
-            _add(row.created_at, 'payment', 'bg-success', 'fa-money-bill-wave',
-                 f"Paid {_rs(row.amount)} to {supplier.name}", detail, ref=row.id)
-
-        events.sort(key=lambda e: (e['date'], e['seq'], e['ref']))
-        if newest_first:
-            events.reverse()
-        grouped_events = []
-        for event in events:
-            if grouped_events and grouped_events[-1][0] == event['date']:
-                grouped_events[-1][1].append(event)
-            else:
-                grouped_events.append((event['date'], [event]))
-
-        balance = ordered_total - paid_total
+        newest_first = is_newest_first(request.args.get('order'))
+        raw_events, totals = supplier_story_events(supplier)
+        events, grouped_events = prepare_events(raw_events, newest_first=newest_first)
+        balance = float(totals['ordered']) - float(totals['paid'])
         badges = [
-            {'label': 'Ordered', 'value_text': _rs(ordered_total), 'cls': 'bg-dark'},
-            {'label': 'Delivered', 'value_text': _rs(delivered_value), 'cls': 'bg-primary'},
-            {'label': 'Used', 'value_text': _rs(used_total), 'cls': 'bg-danger'},
-            {'label': 'Paid', 'value_text': _rs(paid_total), 'cls': 'bg-success'},
+            {'label': 'Ordered', 'value_text': fmt_rs(totals['ordered']), 'cls': 'bg-dark'},
+            {'label': 'Delivered', 'value_text': fmt_rs(totals['delivered']), 'cls': 'bg-primary'},
+            {'label': 'Used', 'value_text': fmt_rs(totals['used']), 'cls': 'bg-danger'},
+            {'label': 'Paid', 'value_text': fmt_rs(totals['paid']), 'cls': 'bg-success'},
             {'label': 'To pay' if balance > 0 else 'Advance with supplier',
-             'value_text': _rs(abs(balance)), 'cls': 'bg-warning text-dark'},
+             'value_text': fmt_rs(abs(balance)), 'cls': 'bg-warning text-dark'},
         ]
         return render_template(
             'shared/story_timeline.html',

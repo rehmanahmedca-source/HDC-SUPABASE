@@ -37,6 +37,7 @@ from hdc.services.permissions import may_access_path, permission_for, permission
 from hdc.services.record_permissions import record_allowed
 from hdc.services.purchase import _site_supplier_supplied_rows
 from hdc.services.receipts import _owner_payment_recent_entries, _receipt_company_profile
+from hdc.services.story import is_newest_first, prepare_events, project_story_events
 from hdc.services.reporting import _build_stage_event_ledger
 from hdc.services.subcontract import _log_subcontract_event, assign_subcontractors_from_form, selected_subcontractor_ids
 from hdc.services.timekeeping import _has_recent_duplicate
@@ -438,139 +439,15 @@ def register(app):
         def hdc_project_story(pid):
             """One project's story, told in sequence.
 
-            The registers answer "what is the total?" but not "what
-            happened first, then what?". This page reads one project back
-            as a plain chronological story — ordered → received → used,
-            with the project's money (client receipts, expenses,
-            subcontractor payments) woven into the same dates. Oldest
-            first by default (read it like a book); ``?order=new`` flips
-            it. Supplier payments are deliberately excluded: they are
-            booked per supplier, not per project, so attributing one to
-            this project would be a guess.
+            The event gathering lives in the Phase 2 story engine
+            (``hdc.services.story.project_story_events``); this page is
+            only fetch-project → engine → render. Supplier payments are
+            excluded there (booked per supplier, not per project).
             """
             project = Project.query.get_or_404(pid)
-            newest_first = (request.args.get('order') or '').strip().lower() == 'new'
-            stage_names = {int(s.id): (s.name or '') for s in
-                           Stage.query.filter(Stage.project_id == pid).all()}
-            subcontractor_names = {int(s.id): (s.name or '') for s in Subcontractor.query.all()}
-
-            def _qty(value):
-                return f"{float(value or 0.0):,.2f}"
-
-            def _rs(value):
-                return f"Rs {float(value or 0.0):,.0f}"
-
-            _seq = {'purchase': 0, 'delivery': 1, 'usage': 2,
-                    'receipt': 3, 'expense': 4, 'subcontract': 5}
-            events = []
-
-            def _add(day, kind, badge, icon, title, detail=''):
-                if day is None:
-                    day = _pkt_today()
-                elif not isinstance(day, type(_pkt_today())):
-                    day = day.date() if hasattr(day, 'date') else day
-                events.append({'date': day, 'kind': kind, 'badge': badge,
-                               'icon': icon, 'title': title, 'detail': detail,
-                               'seq': _seq.get(kind, 9)})
-
-            purchased_total = 0.0
-            for po in (PurchaseV2.query
-                       .filter(PurchaseV2.project_id == pid, PurchaseV2.is_void == False)
-                       .all()):
-                purchased_total += float(po.total_amount or 0.0)
-                mat_name = po.material.name if po.material else 'Item'
-                mat_unit = (po.material.unit or '') if po.material else ''
-                sup_name = po.supplier.name if po.supplier else ''
-                detail = f"PO #{po.id}"
-                if stage_names.get(int(po.stage_id or 0)):
-                    detail += f" · {stage_names[int(po.stage_id)]}"
-                detail += f" · Rate {_rs(po.unit_price)} · Total {_rs(po.total_amount)}"
-                if po.challan_no:
-                    detail += f" · Challan {po.challan_no}"
-                _add(po.date or po.created_at, 'purchase', 'bg-dark', 'fa-cart-shopping',
-                     f"Ordered {_qty(po.quantity)} {mat_unit} {mat_name} from {sup_name}".strip(),
-                     detail)
-
-            delivered_total = 0.0
-            for d in (Delivery.query
-                      .filter(Delivery.project_id == pid, Delivery.is_void == False)
-                      .all()):
-                rate = float(d.purchase.unit_price or 0.0) if d.purchase else 0.0
-                delivered_total += float(d.quantity or 0.0) * rate
-                mat_name = d.material.name if d.material else 'Item'
-                mat_unit = (d.material.unit or '') if d.material else ''
-                sup_name = d.purchase.supplier.name if (d.purchase and d.purchase.supplier) else ''
-                detail = f"PO #{d.purchase_id}"
-                if stage_names.get(int(d.stage_id or 0)):
-                    detail += f" · {stage_names[int(d.stage_id)]}"
-                if sup_name:
-                    detail += f" · from {sup_name}"
-                if d.delivery_person:
-                    detail += f" · received by {d.delivery_person}"
-                _add(d.date or d.created_at, 'delivery', 'bg-primary', 'fa-truck-fast',
-                     f"Received {_qty(d.quantity)} {mat_unit} {mat_name} at site", detail)
-
-            used_total = 0.0
-            for u in (UsageLogV2.query
-                      .filter(UsageLogV2.project_id == pid, UsageLogV2.is_void == False)
-                      .all()):
-                used_total += float(u.cost or 0.0)
-                mat_name = u.material.name if u.material else 'Item'
-                mat_unit = (u.material.unit or '') if u.material else ''
-                detail = f"PO #{u.purchase_id}" if u.purchase_id else 'Material usage'
-                if stage_names.get(int(u.stage_id or 0)):
-                    detail += f" · {stage_names[int(u.stage_id)]}"
-                detail += f" · Cost {_rs(u.cost)}"
-                _add(u.date or u.created_at, 'usage', 'bg-danger', 'fa-layer-group',
-                     f"Used {_qty(u.quantity)} {mat_unit} {mat_name}", detail)
-
-            received_total = 0.0
-            for pay in (OwnerPayment.query
-                        .filter(OwnerPayment.project_id == pid, OwnerPayment.is_void == False)
-                        .all()):
-                received_total += float(pay.amount or 0.0)
-                detail = (pay.remarks or '').strip() or 'Client / owner payment'
-                _add(pay.date or pay.activity_at, 'receipt', 'bg-success',
-                     'fa-hand-holding-dollar',
-                     f"Client paid {_rs(pay.amount)}", detail)
-
-            expense_total = 0.0
-            for ex in (Expense.query
-                       .filter(Expense.project_id == pid, Expense.is_void == False)
-                       .all()):
-                expense_total += float(ex.amount or 0.0)
-                cat = ex.expense_category.name if ex.expense_category else 'Expense'
-                detail = stage_names.get(int(ex.stage_id or 0), '') or 'Project expense'
-                if ex.remarks:
-                    detail = f"{detail} · {ex.remarks}" if detail != 'Project expense' else ex.remarks
-                _add(ex.date or ex.created_at, 'expense', 'bg-warning text-dark',
-                     'fa-receipt', f"{cat} — {_rs(ex.amount)}", detail)
-
-            subcontract_total = 0.0
-            for sp in (SubcontractPayment.query
-                       .filter(SubcontractPayment.project_id == pid,
-                               SubcontractPayment.is_void == False)
-                       .all()):
-                subcontract_total += float(sp.amount or 0.0)
-                name = subcontractor_names.get(int(sp.subcontractor_id or 0), 'Subcontractor')
-                detail = stage_names.get(int(sp.stage_id or 0), '') or 'Subcontractor payment'
-                if (sp.entry_type or '').strip().lower() == 'settlement':
-                    detail += ' · settlement'
-                _add(sp.date or sp.created_at, 'subcontract', 'bg-secondary',
-                     'fa-people-roof', f"Paid {_rs(sp.amount)} to {name}", detail)
-
-            events.sort(key=lambda e: (e['date'], e['seq']))
-            if newest_first:
-                events.reverse()
-            # Group here, preserving the chosen reading order (Jinja's
-            # groupby would re-sort the dates ascending).
-            grouped_events = []
-            for event in events:
-                if grouped_events and grouped_events[-1][0] == event['date']:
-                    grouped_events[-1][1].append(event)
-                else:
-                    grouped_events.append((event['date'], [event]))
-
+            newest_first = is_newest_first(request.args.get('order'))
+            raw_events, summary = project_story_events(pid)
+            events, grouped_events = prepare_events(raw_events, newest_first=newest_first)
             return render_template(
                 'projects/project_story.html',
                 project=project,
@@ -578,14 +455,7 @@ def register(app):
                 grouped_events=grouped_events,
                 newest_first=newest_first,
                 projects=Project.query.order_by(Project.name.asc()).all(),
-                summary={
-                    'purchased': purchased_total,
-                    'delivered': delivered_total,
-                    'used': used_total,
-                    'received': received_total,
-                    'expenses': expense_total,
-                    'subcontract': subcontract_total,
-                })
+                summary=summary)
 
         @app.route('/hdc/projects/<int:pid>/edit', methods=['GET', 'POST'])
         @_money_write_required()

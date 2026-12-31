@@ -160,6 +160,30 @@ class StoryPagesTest(IsolatedAppTest):
         self.assertIn(f'/hdc/parties/{self.lender_id}/story',
                       page.get_data(as_text=True))
 
+    def test_story_engine_shared_shape_and_order(self):
+        # Phase 2: one engine behind all four story pages. Pin the shared
+        # event shape, ordering/grouping, actor handling and plain form.
+        from hdc.services.story import (
+            event_to_plain, fmt_rs, make_event, prepare_events,
+        )
+        evts = [
+            make_event(datetime(2026, 3, 5, 9, 0), 'delivery', 'bg-primary',
+                       'fa-truck-fast', 'Received 6.00 KG Story Steel', 'PO #1'),
+            make_event(date(2026, 3, 1), 'purchase', 'bg-dark',
+                       'fa-cart-shopping', 'Ordered 10.00 KG Story Steel',
+                       'PO #1', ref=7, actor='admin'),
+        ]
+        ordered, grouped = prepare_events(evts)
+        self.assertEqual(ordered[0]['kind'], 'purchase')
+        self.assertEqual(ordered[0]['date'], date(2026, 3, 1))
+        self.assertTrue(ordered[0]['detail'].endswith('by admin'))
+        self.assertEqual(len(grouped), 2)
+        newest, _ = prepare_events(evts, newest_first=True)
+        self.assertEqual(newest[0]['kind'], 'delivery')
+        plain = event_to_plain(ordered[0])
+        self.assertEqual(plain['date'], '2026-03-01')
+        self.assertEqual(fmt_rs(1500), 'Rs 1,500')
+
     def test_supplier_story_latest_first_flips(self):
         resp = self.client.get(
             f'/hdc/purchase-v2/suppliers/{self.sup_id}/story?order=new')
