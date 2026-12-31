@@ -17,7 +17,7 @@ from sqlalchemy import func
 
 from hdc.extensions import db
 from hdc.models.accounts import Alert, Expense, ExpenseCategory, OwnerPayment
-from hdc.models.materials import Material, MaterialUsage, Purchase, UsageLogV2
+from hdc.models.materials import Material, MaterialUsage, Purchase, PurchaseV2, UsageLogV2
 from hdc.models.office import OfficeExpense
 from hdc.models.projects import Project, Stage
 from hdc.models.subcontract import SubcontractLabourAttendance, SubcontractPayment, SubcontractTeamAttendance, Subcontractor
@@ -595,6 +595,27 @@ def register(app):
         out = io.StringIO()
         w   = csv.writer(out)
         w.writerow(['Date','Type','Project','Stage','Material','Unit','Qty','Rate','Total','Supplier','Return Ref','Reason','Approved By'])
+        if Purchase.query.count() == 0:
+            # Phase 5: the legacy Purchase table is empty in current
+            # databases (Purchases live in Purchase V2), so the old
+            # export silently produced a header-only file that looked
+            # like missing data. Export the real purchase orders
+            # instead, in the same columns. Databases that still hold
+            # legacy rows keep the original export below, untouched.
+            for po in (PurchaseV2.query
+                       .filter(PurchaseV2.is_void == False)
+                       .order_by(PurchaseV2.date.asc(), PurchaseV2.id.asc()).all()):
+                mat = po.material
+                w.writerow([po.date, 'purchase',
+                            po.project.name if po.project else '',
+                            po.stage.name if po.stage else '',
+                            mat.name if mat else '', mat.unit if mat else '',
+                            po.quantity, po.unit_price, po.total_amount,
+                            po.supplier.name if po.supplier else '',
+                            po.challan_no or '', po.notes or '', ''])
+            out.seek(0)
+            return Response(out.getvalue(), mimetype='text/csv',
+                headers={'Content-Disposition': 'attachment; filename=materials_report.csv'})
         for pur, mat, p in (db.session.query(Purchase, Material, Project)
                             .join(Material, Purchase.material_id == Material.id)
                             .join(Project, Purchase.project_id == Project.id)

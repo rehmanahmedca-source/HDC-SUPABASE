@@ -6,14 +6,20 @@ original @app.route decorator and endpoint name.
 
 from datetime import datetime
 
-from flask import flash, redirect, render_template, request, url_for
+from flask import flash, jsonify, redirect, render_template, request, url_for
 from flask_login import login_required
 from sqlalchemy import func
 
-from hdc.extensions import db
-from hdc.models.accounts import Expense, ExpenseCategory, OwnerPayment
-from hdc.models.materials import Purchase, PurchaseV2, UsageLogV2
-from hdc.services.story import search_records, today_overview
+from hdc.extensions import _admin_only, db
+from hdc.models.accounts import Account, Expense, ExpenseCategory, OwnerPayment
+from hdc.models.cashflow import CashFlowParty
+from hdc.models.materials import Purchase, PurchaseV2, Supplier, UsageLogV2
+from hdc.services.listing import paginate_list, parse_pagination
+from hdc.services.story import (
+    account_story_events, event_to_plain, is_newest_first, party_story_events,
+    prepare_events, project_story_events, search_records, supplier_story_events,
+    today_overview,
+)
 from hdc.models.projects import Project, Stage
 from hdc.models.subcontract import SubcontractPayment, Subcontractor
 from hdc.models.workforce import Attendance, TimeEntry, Worker
@@ -52,6 +58,72 @@ def register(app):
         (``today_overview``); voided rows never count.
         """
         return render_template('shared/today.html', overview=today_overview())
+
+    # --- Story API (Phase 5) ------------------------------------------------------
+    def _story_json(entity_type, entity_id, entity_name, raw_events, totals):
+        """One JSON shape for every story: entity + totals + paged events.
+
+        Events are plain dicts (ISO dates) from the story engine, newest
+        or oldest first via ``?order=new``, paged via the shared listing
+        pattern (``?page=&per_page=``, default 100, max 500) with a
+        ``meta`` block that always states the full total.
+        """
+        newest_first = is_newest_first(request.args.get('order'))
+        ordered, _grouped = prepare_events(raw_events, newest_first=newest_first)
+        page, per_page = parse_pagination(request.args, default_per_page=100,
+                                          max_per_page=500)
+        page_events, meta = paginate_list(ordered, page=page, per_page=per_page)
+        return jsonify(
+            ok=True,
+            entity={'type': entity_type, 'id': int(entity_id), 'name': entity_name},
+            newest_first=newest_first,
+            totals=totals,
+            events=[event_to_plain(e) for e in page_events],
+            meta=meta,
+        )
+
+    def _story_missing(entity_type, entity_id):
+        return jsonify(ok=False, message=f'{entity_type} #{entity_id} not found.'), 404
+
+    @app.route('/hdc/api/story/project/<int:pid>')
+    @login_required
+    def hdc_api_project_story(pid):
+        project = Project.query.get(pid)
+        if project is None:
+            return _story_missing('Project', pid)
+        raw_events, summary = project_story_events(pid)
+        return _story_json('project', pid, project.name or '', raw_events, summary)
+
+    @app.route('/hdc/api/story/supplier/<int:supplier_id>')
+    @login_required
+    def hdc_api_supplier_story(supplier_id):
+        supplier = Supplier.query.get(supplier_id)
+        if supplier is None:
+            return _story_missing('Supplier', supplier_id)
+        raw_events, totals = supplier_story_events(supplier)
+        return _story_json('supplier', supplier_id, supplier.name or '', raw_events, totals)
+
+    @app.route('/hdc/api/story/account/<int:account_id>')
+    @login_required
+    def hdc_api_account_story(account_id):
+        if _admin_only():
+            return jsonify(ok=False, message='Admin access required.'), 403
+        account = Account.query.get(account_id)
+        if account is None or account.is_void:
+            return _story_missing('Account', account_id)
+        raw_events, totals = account_story_events(account)
+        totals = {'money_in': totals['in'], 'money_out': totals['out']}
+        return _story_json('account', account_id, account.name or '', raw_events, totals)
+
+    @app.route('/hdc/api/story/party/<int:party_id>')
+    @login_required
+    def hdc_api_party_story(party_id):
+        party = CashFlowParty.query.get(party_id)
+        if party is None:
+            return _story_missing('Party', party_id)
+        raw_events, totals = party_story_events(party)
+        totals = {'received': totals['in'], 'paid': totals['out']}
+        return _story_json('party', party_id, party.name or '', raw_events, totals)
 
     # --- Dashboard -------------------------------------------------------------
     @app.route('/hdc/')
