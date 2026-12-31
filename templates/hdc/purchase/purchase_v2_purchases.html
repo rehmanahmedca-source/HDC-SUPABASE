@@ -1,4 +1,5 @@
 {% extends "shared/base.html" %}
+{% from "shared/_combo_field.html" import combo_select %}
 {% block title %}Purchase Orders{% endblock %}
 {% block page_heading %}Purchase Orders{% endblock %}
 
@@ -137,19 +138,18 @@
             </div>
             <div class="row g-2 mb-3">
                 <div class="col-md-6">
-                    <label class="form-label fw-semibold">Project <span class="text-danger">*</span></label>
-                    <select name="project_id" id="newPurProject" class="form-select" required>
-                        <option value="">Select project</option>
-                        {% for p in projects %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
-                    </select>
-                    <div class="form-text">Every purchase belongs to one project and stage; deliveries can only go there.</div>
+                    {{ combo_select('project_id', 'newPurProject', project_options,
+                       label='Project *', placeholder='Search project…',
+                       hint='Every purchase belongs to one project and stage; deliveries can only go there.',
+                       required=true, toggle=true, max_items=0) }}
                 </div>
                 <div class="col-md-6">
-                    <label class="form-label fw-semibold">Stage <span class="text-danger">*</span></label>
-                    <select name="stage_id" id="newPurStage" class="form-select" required>
-                        <option value="">Select stage</option>
-                        {% for s in stages %}<option value="{{ s.id }}" data-project-id="{{ s.project_id }}">{{ s.name }}</option>{% endfor %}
-                    </select>
+                    {{ combo_select('stage_id', 'newPurStage', stage_options,
+                       label='Stage *', placeholder='Search stage…',
+                       required=true, toggle=true, max_items=0,
+                       depends_on='newPurProject', depends_key='project-id',
+                       depends_wait='Choose the project first',
+                       depends_none='No stages on this project yet') }}
                 </div>
             </div>
             <div class="d-flex justify-content-between align-items-center mb-2">
@@ -319,19 +319,18 @@
                             </select>
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label fw-semibold">Project</label>
-                            <select name="project_id" id="editPurProject" class="form-select">
-                                <option value="">Leave as is</option>
-                                {% for p in projects %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
-                            </select>
+                            {{ combo_select('project_id', 'editPurProject', project_options,
+                               label='Project', placeholder='Leave as is — or search…',
+                               toggle=true, max_items=0) }}
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label fw-semibold">Stage</label>
-                            <select name="stage_id" id="editPurStage" class="form-select">
-                                <option value="">Leave as is</option>
-                                {% for s in stages %}<option value="{{ s.id }}" data-project-id="{{ s.project_id }}">{{ s.name }}</option>{% endfor %}
-                            </select>
-                            <div class="form-text">Locked once deliveries exist.</div>
+                            {{ combo_select('stage_id', 'editPurStage', stage_options,
+                               label='Stage', placeholder='Leave as is — or search…',
+                               hint='Locked once deliveries exist.',
+                               toggle=true, max_items=0,
+                               depends_on='editPurProject', depends_key='project-id',
+                               depends_wait='Choose the project first',
+                               depends_none='No stages on this project yet') }}
                         </div>
                         <div class="col-6 col-md-3">
                             <label class="form-label fw-semibold">Quantity <span class="text-danger">*</span></label>
@@ -498,9 +497,8 @@ function openEditPurchaseModal(id, suppId, matId, qty, rate, payStatus, date, ch
     setSelectVal('editSupplier', suppId);
     setSelectVal('editMaterial', matId);
     setSelectVal('editCategory', categoryId || '');
-    setSelectVal('editPurProject', projectId || '');
-    filterPurStages('editPurProject', 'editPurStage');
-    setSelectVal('editPurStage', stageId || '');
+    setComboVal('editPurProject', projectId || '');
+    setComboVal('editPurStage', stageId || '');
     document.getElementById('editQty').value = qty;
     document.getElementById('editRate').value = rate;
     setSelectVal('editPayStatus', payStatus);
@@ -518,6 +516,17 @@ function openEditPurchaseModal(id, suppId, matId, qty, rate, payStatus, date, ch
     document.getElementById('editQty').oninput = refreshEditTotal;
     document.getElementById('editRate').oninput = refreshEditTotal;
     new bootstrap.Modal(document.getElementById('editPurchaseModal')).show();
+}
+// Combo selects: set the hidden select, mirror its label into the visible
+// search input, and fire change so dependent stage lists refresh.
+function setComboVal(id, val) {
+    setSelectVal(id, val);
+    var sel = document.getElementById(id);
+    if (!sel) return;
+    var opt = sel.options[sel.selectedIndex];
+    var input = document.getElementById(id + 'Input');
+    if (input) input.value = (opt && opt.value) ? opt.text : '';
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
 }
 function setSelectVal(id, val) {
     var el = document.getElementById(id);
@@ -546,28 +555,8 @@ function setSelectVal(id, val) {
     projSel.addEventListener('change', filterStages);
     filterStages();
 })();
-// Create/edit purchase forms: Stage options follow the chosen Project.
-function filterPurStages(projectId, stageId) {
-    var projSel = document.getElementById(projectId);
-    var stageSel = document.getElementById(stageId);
-    if (!projSel || !stageSel) return;
-    var pid = projSel.value || '';
-    for (var i = 0; i < stageSel.options.length; i++) {
-        var opt = stageSel.options[i];
-        if (!opt.value) { opt.hidden = false; continue; }
-        opt.hidden = !!pid && opt.getAttribute('data-project-id') !== pid;
-    }
-    if (stageSel.selectedIndex >= 0 && stageSel.options[stageSel.selectedIndex].hidden) {
-        stageSel.selectedIndex = 0;
-    }
-}
-(function () {
-    [['newPurProject', 'newPurStage'], ['editPurProject', 'editPurStage']].forEach(function (pair) {
-        var p = document.getElementById(pair[0]);
-        if (!p) return;
-        p.addEventListener('change', function () { filterPurStages(pair[0], pair[1]); });
-        filterPurStages(pair[0], pair[1]);
-    });
-})();
+// Create/edit purchase forms: the Stage combo is data-driven off the
+// Project combo (data-hdc-depends-on in the markup, wired by
+// core/combo.js) — it only offers the chosen project's stages.
 </script>
 {% endblock %}

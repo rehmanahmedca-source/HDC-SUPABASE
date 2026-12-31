@@ -560,6 +560,9 @@ def register(app):
             selected_material_id=material_id,
             projects=projects,
             stages=stages,
+            project_options=[(p.id, f'{p.name} ({p.project_code})' if p.project_code else p.name)
+                             for p in projects],
+            stage_options=[(s.id, s.name, {'project-id': s.project_id}) for s in stages],
             selected_project_id=filter_project_id,
             selected_stage_id=filter_stage_id,
             filter_po_number=po_raw,
