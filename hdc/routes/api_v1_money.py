@@ -37,7 +37,11 @@ from hdc.models.materials import Supplier
 from hdc.models.projects import Project
 from hdc.models.subcontract import Subcontractor
 from hdc.models.workforce import Worker
-from hdc.services.accounts import _account_balance_map
+from hdc.services.accounts import _account_balance_map, _create_account
+from hdc.services.account_classification import (
+    CHANNELS, classification_tree, default_channel, is_valid,
+    legacy_to_classification, required_entity,
+)
 from hdc.services.api_common import _require_read, _require_write, err, ok
 from hdc.services.audit import log_action
 from hdc.services.cashflow_register import _cf_category_is_worker_wage
@@ -129,6 +133,73 @@ def _entry_dict(entry, category_names=None):
     }
 
 
+def _account_dict(account, balance_minor=None):
+    number = (account.account_number or '').strip()
+    return {
+        'id': account.id,
+        'name': account.name,
+        'type': account.type,
+        'category': account.class_category,
+        'subcategory': account.class_subcategory,
+        'account_class_type': account.class_account_type,
+        'channel': account.channel,
+        'bank_name': account.bank_name,
+        # Number is private-ish: show only the tail, never the full PAN.
+        'account_number_last4': number[-4:] if len(number) >= 4 else None,
+        'balance_minor': balance_minor,
+        'is_void': bool(account.is_void),
+    }
+
+
+def _legacy_type_for(category, subcategory):
+    """Legacy Account.type implied by a classification subcategory."""
+    if subcategory == 'Bank':
+        return 'bank'
+    if subcategory == 'Cash':
+        return 'cash'
+    if subcategory == 'Client Receivables':
+        return 'client'
+    if subcategory == 'Supplier Payables':
+        return 'vendor'
+    return 'company'
+
+
+def _classification_from_payload(payload, current=None):
+    """(category, subcategory, leaf_type, channel, error_message).
+
+    Any part may be omitted to keep the current values (PATCH); for
+    creation the caller supplies the full triple or we derive the
+    default triple from the legacy type.
+    """
+    category = (payload.get('category')
+                or (current.class_category if current else None) or None)
+    subcategory = (payload.get('subcategory')
+                   or (current.class_subcategory if current else None) or None)
+    leaf_type = (payload.get('account_class_type')
+                 or (current.class_account_type if current else None) or None)
+    channel = (payload.get('channel')
+               or (current.channel if current else None) or None)
+    if current is None and (not category and not subcategory
+                            and not leaf_type):
+        legacy_type = (payload.get('type') or 'cash').strip().lower()
+        category, subcategory, leaf_type = legacy_to_classification(
+            legacy_type)
+    if not (category and subcategory and leaf_type):
+        return None, None, None, None, (
+            'category, subcategory and account_class_type are required '
+            '(pick them from /money/account-categories).')
+    if not is_valid(category, subcategory, leaf_type):
+        return None, None, None, None, (
+            f'Invalid classification: {category} / {subcategory} / '
+            f'{leaf_type} is not a valid combination.')
+    if channel is not None and channel not in CHANNELS:
+        return None, None, None, None, (
+            f'channel must be one of: {", ".join(CHANNELS)}.')
+    if not channel:
+        channel = default_channel(category, subcategory, leaf_type)
+    return category, subcategory, leaf_type, channel, None
+
+
 def register(app):
 
     # ------------------------------------------------------------------
@@ -138,13 +209,144 @@ def register(app):
     @_require_read
     def api_v1_money_accounts():
         balances = _account_balance_map()
-        accounts = (Account.query
-                    .filter(Account.is_void == False)  # noqa: E712
-                    .order_by(Account.name.asc()).all())
-        return ok([{
-            'id': a.id, 'name': a.name, 'type': a.type,
-            'balance_minor': _minor(balances.get(a.id, 0.0)),
-        } for a in accounts])
+        query = Account.query
+        if request.args.get('include_void') not in ('1', 'true'):
+            query = query.filter(Account.is_void == False)  # noqa: E712
+        accounts = query.order_by(Account.name.asc()).all()
+        return ok([_account_dict(a, _minor(balances.get(a.id, 0.0)))
+                   for a in accounts])
+
+    @app.route('/api/v1/money/account-categories')
+    @_require_read
+    def api_v1_money_account_categories():
+        return ok({'tree': classification_tree(),
+                   'channels': list(CHANNELS)})
+
+    @app.route('/api/v1/money/accounts', methods=['POST'])
+    @_require_write
+    def api_v1_create_money_account():
+        payload = request.get_json(silent=True) or {}
+        name = (payload.get('name') or '').strip()
+        if not name:
+            return err('validation', 'name is required.', 400)
+        category, subcategory, leaf_type, channel, error = \
+            _classification_from_payload(payload)
+        if error:
+            return err('validation', error, 400)
+        legacy_type = (payload.get('type') or '').strip().lower() \
+            or _legacy_type_for(category, subcategory)
+        if payload.get('amount_minor') is not None or \
+                payload.get('opening_balance_minor') is not None:
+            raw_minor = payload.get('opening_balance_minor')
+            if raw_minor is None:
+                raw_minor = payload.get('amount_minor')
+            try:
+                opening = int(raw_minor) / 100.0
+            except (TypeError, ValueError):
+                return err('validation',
+                           'opening_balance_minor must be an integer.', 400)
+        else:
+            try:
+                opening = float(payload.get('opening_balance') or 0.0)
+            except (TypeError, ValueError):
+                return err('validation',
+                           'opening_balance must be a number.', 400)
+        row, message = _create_account(
+            name, legacy_type, opening_balance=opening,
+            bank_name=payload.get('bank_name') or '',
+            account_number=payload.get('account_number') or '',
+            iban=payload.get('iban') or '',
+            account_mode=('bank' if legacy_type == 'bank' else 'cash'))
+        if row is None:
+            db.session.rollback()
+            return err('validation', message, 400)
+        row.class_category = category
+        row.class_subcategory = subcategory
+        row.class_account_type = leaf_type
+        row.channel = channel
+        row.linked_entity_type = required_entity(
+            category, subcategory, leaf_type) or 'none'
+        db.session.commit()
+        log_action(current_user, 'create',
+                   f'created account #{row.id} ({row.name}) via /api/v1 '
+                   f'[{category}/{subcategory}/{leaf_type}, {channel}]',
+                   'account', row.id)
+        return ok(_account_dict(row, _minor(row.opening_balance)), status=201)
+
+    @app.route('/api/v1/money/accounts/<int:account_id>', methods=['PATCH'])
+    @_require_write
+    def api_v1_update_money_account(account_id):
+        account = db.session.get(Account, account_id)
+        if account is None:
+            return err('not_found', 'Account not found.', 404)
+        payload = request.get_json(silent=True) or {}
+        category, subcategory, leaf_type, channel, error = \
+            _classification_from_payload(payload, current=account)
+        if error:
+            return err('validation', error, 400)
+        name = (payload.get('name') or '').strip()
+        if name and name != account.name:
+            clash = (Account.query
+                     .filter(Account.is_void == False,  # noqa: E712
+                             func.lower(func.trim(Account.name))
+                             == name.lower(),
+                             Account.id != account.id)
+                     .first())
+            if clash is not None:
+                return err('validation',
+                           'An account with this name already exists.', 409)
+            account.name = name
+        account.class_category = category
+        account.class_subcategory = subcategory
+        account.class_account_type = leaf_type
+        account.channel = channel
+        account.linked_entity_type = required_entity(
+            category, subcategory, leaf_type) or 'none'
+        for field in ('bank_name', 'account_number', 'iban'):
+            if field in payload:
+                setattr(account, field,
+                        (str(payload.get(field) or '').strip() or None))
+        db.session.commit()
+        log_action(current_user, 'update',
+                   f'updated account #{account.id} via /api/v1',
+                   'account', account.id)
+        balances = _account_balance_map()
+        return ok(_account_dict(account,
+                                _minor(balances.get(account.id, 0.0))))
+
+    @app.route('/api/v1/money/accounts/<int:account_id>/void',
+               methods=['POST'])
+    @_require_write
+    def api_v1_void_money_account(account_id):
+        account = db.session.get(Account, account_id)
+        if account is None:
+            return err('not_found', 'Account not found.', 404)
+        if account.is_void:
+            return err('conflict', 'Account is already voided.', 409)
+        account.is_void = True
+        db.session.commit()
+        log_action(current_user, 'void',
+                   f'voided account #{account.id} via /api/v1',
+                   'account', account.id)
+        return ok(_account_dict(account))
+
+    @app.route('/api/v1/money/accounts/<int:account_id>/restore',
+               methods=['POST'])
+    @_require_write
+    def api_v1_restore_money_account(account_id):
+        account = db.session.get(Account, account_id)
+        if account is None:
+            return err('not_found', 'Account not found.', 404)
+        if not account.is_void:
+            return err('conflict', 'Account is not voided.', 409)
+        account.is_void = False
+        db.session.commit()
+        log_action(current_user, 'restore',
+                   f'restored account #{account.id} via /api/v1',
+                   'account', account.id)
+        balances = _account_balance_map()
+        return ok(_account_dict(account,
+                                _minor(balances.get(account.id, 0.0))))
 
     @app.route('/api/v1/money/pending')
     @_require_read

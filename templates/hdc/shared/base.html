@@ -33,8 +33,9 @@
     <script>
         (function(){
             var t = localStorage.getItem('hdc_theme') || 'light';
+            if (['light','dark','ocean','forest'].indexOf(t) < 0) t = 'light';
             document.documentElement.setAttribute('data-theme', t);
-            document.documentElement.setAttribute('data-bs-theme', t);
+            document.documentElement.setAttribute('data-bs-theme', t === 'dark' ? 'dark' : 'light');
         })();
     </script>
     <!-- No JavaScript: the drawer cannot be toggled, so fall back to the
@@ -252,9 +253,12 @@ body[data-hdc-custom-access="true"][data-hdc-page-write="false"] form[method="PO
                     {% endif %}
                 </a>
                 {% endif %}
-                <button id="themeToggle" type="button" class="btn-theme" title="Toggle Dark/Light Mode" aria-label="Toggle Dark/Light Mode">
-                    <i class="fas fa-moon" id="themeIcon" aria-hidden="true"></i>
-                </button>
+                <select id="themeSelect" class="btn-theme" title="Theme" aria-label="Theme">
+                    <option value="light">Light</option>
+                    <option value="dark">Dark</option>
+                    <option value="ocean">Ocean</option>
+                    <option value="forest">Forest</option>
+                </select>
                 <div class="topbar-user">
                     <i class="fas fa-user-circle me-1" aria-hidden="true"></i>
                     <span>{{ current_user.username }}</span>
