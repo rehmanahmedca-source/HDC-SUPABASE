@@ -914,6 +914,113 @@ def register(app):
                   meta=meta)
 
     # ------------------------------------------------------------------
+    # Stage balances — delivered / used / lying per (project, stage, material)
+    # ------------------------------------------------------------------
+    @app.route('/api/v1/stock/stage-balances')
+    @_require_read
+    def api_v1_stock_stage_balances():
+        """How much reached a stage, how much was used, how much is lying.
+
+        Aggregates every live delivery and usage by
+        (project, stage, material) across all POs: delivered qty +
+        value (each PO at its own rate), used qty + stored cost,
+        and the remainder — quantity and money both.  This is the
+        "half delivered, half used, half lying at the stage" answer.
+        """
+        project_id = request.args.get('project_id', type=int)
+        stage_id = request.args.get('stage_id', type=int)
+        if project_id and db.session.get(Project, project_id) is None:
+            return err('not_found', 'Project not found.', 404)
+        if stage_id and db.session.get(Stage, stage_id) is None:
+            return err('not_found', 'Stage not found.', 404)
+
+        def _scope_filters(query, model):
+            if project_id:
+                query = query.filter(model.project_id == project_id)
+            if stage_id:
+                query = query.filter(model.stage_id == stage_id)
+            return query
+
+        delivered = {}
+        dq = _scope_filters(
+            (db.session.query(Delivery.material_id, Delivery.project_id,
+                              Delivery.stage_id,
+                              func.coalesce(func.sum(Delivery.quantity), 0.0),
+                              func.coalesce(func.sum(
+                                  Delivery.quantity * PurchaseV2.unit_price),
+                                  0.0),
+                              func.count(func.distinct(Delivery.purchase_id)))
+             .join(PurchaseV2, PurchaseV2.id == Delivery.purchase_id)
+             .filter(Delivery.is_void == False,  # noqa: E712
+                     PurchaseV2.is_void == False)),  # noqa: E712
+            Delivery)
+        for mat, proj, stg, qty, val, po_count in (
+                dq.group_by(Delivery.material_id, Delivery.project_id,
+                            Delivery.stage_id).all()):
+            delivered[(mat, proj, stg)] = (float(qty or 0.0),
+                                           float(val or 0.0), int(po_count or 0))
+
+        used = {}
+        uq = _scope_filters(
+            (db.session.query(UsageLogV2.material_id,
+                              UsageLogV2.project_id, UsageLogV2.stage_id,
+                              func.coalesce(func.sum(UsageLogV2.quantity), 0.0),
+                              func.coalesce(func.sum(UsageLogV2.cost), 0.0))
+             .outerjoin(PurchaseV2,
+                        PurchaseV2.id == UsageLogV2.purchase_id)
+             .filter(UsageLogV2.is_void == False,  # noqa: E712
+                     or_(UsageLogV2.purchase_id.is_(None),
+                         PurchaseV2.is_void == False))),  # noqa: E712
+            UsageLogV2)
+        for mat, proj, stg, qty, val in (
+                uq.group_by(UsageLogV2.material_id, UsageLogV2.project_id,
+                            UsageLogV2.stage_id).all()):
+            used[(mat, proj, stg)] = (float(qty or 0.0), float(val or 0.0))
+
+        keys = (set(delivered) | set(used)) - {(None, None, None)}
+        material_ids = {k[0] for k in keys if k[0]}
+        project_ids = {k[1] for k in keys if k[1]}
+        stage_ids = {k[2] for k in keys if k[2]}
+        materials = {m.id: m for m in MaterialV2.query.filter(
+            MaterialV2.id.in_(material_ids)).all()} if material_ids else {}
+        projects = {p.id: p.name for p in Project.query.filter(
+            Project.id.in_(project_ids)).all()} if project_ids else {}
+        stages = {s.id: s.name for s in Stage.query.filter(
+            Stage.id.in_(stage_ids)).all()} if stage_ids else {}
+
+        rows = []
+        for (mat_id, proj_id, stg_id) in keys:
+            d_qty, d_val, po_count = delivered.get(
+                (mat_id, proj_id, stg_id), (0.0, 0.0, 0))
+            u_qty, u_val = used.get((mat_id, proj_id, stg_id), (0.0, 0.0))
+            remaining_qty = d_qty - u_qty
+            mat = materials.get(mat_id)
+            rows.append({
+                'project_id': proj_id,
+                'project_name': projects.get(proj_id, ''),
+                'stage_id': stg_id,
+                'stage_name': stages.get(stg_id, ''),
+                'material_id': mat_id,
+                'material_name': mat.name if mat else 'Item',
+                'unit': (mat.unit or '') if mat else '',
+                'delivered_qty': d_qty,
+                'used_qty': u_qty,
+                'remaining_qty': remaining_qty,
+                'rate_minor': _minor(d_val / d_qty) if d_qty > _EPS else 0,
+                'delivered_value_minor': _minor(d_val),
+                'used_cost_minor': _minor(u_val),
+                'remaining_value_minor': _minor(d_val - u_val),
+                'po_count': po_count,
+                'negative': remaining_qty < -_EPS,
+            })
+        rows.sort(key=lambda r: (r['project_name'], r['stage_name'],
+                                 r['material_name']))
+        page, per_page = parse_pagination(request.args, default_per_page=50,
+                                          max_per_page=200)
+        sliced, meta = paginate_list(rows, page=page, per_page=per_page)
+        return ok(sliced, meta=meta)
+
+    # ------------------------------------------------------------------
     # Stock balances (projections per PO scope)
     # ------------------------------------------------------------------
     @app.route('/api/v1/stock')

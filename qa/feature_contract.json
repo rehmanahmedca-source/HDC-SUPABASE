@@ -444,6 +444,13 @@
       ]
     },
     {
+      "url": "/api/v1/stock/stage-balances",
+      "endpoint": "api_v1_stock_stage_balances",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
       "url": "/api/v1/suppliers",
       "endpoint": "api_v1_create_supplier",
       "methods": [

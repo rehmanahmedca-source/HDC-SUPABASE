@@ -462,6 +462,98 @@
     C.clear(view);
     var rs = function (v) { return 'Rs ' + Number(v || 0).toLocaleString('en-PK'); };
 
+
+    /* ---------- stage balance card (delivered / used / lying) ---------- */
+    var stageCard = card('Stage balance — delivered, used, and still lying at the stage');
+    var stageProjSel = C.el('select');
+    var stageStageSel = C.el('select');
+    function stageField(label, sel) {
+      var w = C.el('label', null, 'field');
+      w.appendChild(C.el('span', label));
+      w.appendChild(sel);
+      return w;
+    }
+    stageCard.appendChild(stageField('Project', stageProjSel));
+    stageCard.appendChild(stageField('Stage', stageStageSel));
+    var stageMount = C.el('div', 'Loading…');
+    stageCard.appendChild(stageMount);
+    view.appendChild(stageCard);
+
+    function stageFill(sel, rows, labelFn) {
+      C.clear(sel);
+      var all = C.el('option', 'All');
+      all.value = '';
+      sel.appendChild(all);
+      rows.forEach(function (r) {
+        var opt = C.el('option', labelFn(r));
+        opt.value = r.id;
+        sel.appendChild(opt);
+      });
+    }
+    function loadStageBalance() {
+      var qs = [];
+      if (stageProjSel.value) qs.push('project_id=' + stageProjSel.value);
+      if (stageStageSel.value) qs.push('stage_id=' + stageStageSel.value);
+      var url = '/stock/stage-balances?per_page=200'
+        + (qs.length ? '&' + qs.join('&') : '');
+      window.V2API.get(url).then(function (rows) {
+        C.clear(stageMount);
+        var list = rows || [];
+        if (!list.length) {
+          stageMount.appendChild(C.el('p',
+            'Nothing delivered yet for this selection.'));
+          return;
+        }
+        C.DataTable({
+          mount: stageMount,
+          columns: [
+            { key: 'stage_name', label: 'Project › Stage',
+              format: function (v, r) {
+                return [r.project_name, r.stage_name].filter(Boolean).join(' › ');
+              } },
+            { key: 'material_name', label: 'Material',
+              format: function (v, r) { return v + (r.unit ? ' (' + r.unit + ')' : ''); } },
+            { key: 'delivered_qty', label: 'Delivered',
+              format: function (v) { return Number(v || 0).toLocaleString('en-PK'); } },
+            { key: 'used_qty', label: 'Used',
+              format: function (v) { return Number(v || 0).toLocaleString('en-PK'); } },
+            { key: 'remaining_qty', label: 'Lying (remaining)',
+              format: function (v, r) {
+                var s = Number(v || 0).toLocaleString('en-PK');
+                return r.negative ? '⚠ ' + s + ' — used more than delivered' : s;
+              } },
+            { key: 'rate_minor', label: 'Rate',
+              format: function (v) { return rs(v / 100); } },
+            { key: 'delivered_value_minor', label: 'Delivered Rs',
+              format: function (v) { return rs(v / 100); } },
+            { key: 'used_cost_minor', label: 'Used Rs',
+              format: function (v) { return rs(v / 100); } },
+            { key: 'remaining_value_minor', label: 'Lying Rs',
+              format: function (v) { return rs(v / 100); } }
+          ],
+          rows: list
+        });
+      }).catch(function (e) {
+        stageMount.textContent = 'Stage balance unavailable: ' + e.message;
+      });
+    }
+    window.V2API.get('/projects?per_page=100').then(function (res) {
+      var rows = Array.isArray(res) ? res : ((res && res.items) || []);
+      stageFill(stageProjSel, rows, function (p) { return p.name; });
+    });
+    stageProjSel.addEventListener('change', function () {
+      stageFill(stageStageSel, [], function (s) { return s.name; });
+      loadStageBalance();
+      var pid = stageProjSel.value;
+      if (!pid) return;
+      window.V2API.get('/projects/' + pid).then(function (res) {
+        stageFill(stageStageSel, (res && res.stages) || [],
+          function (s) { return s.name; });
+      });
+    });
+    stageStageSel.addEventListener('change', loadStageBalance);
+    loadStageBalance();
+
     /* ---------- detail card (chain + receive/use) ---------- */
     var detailCard = card('Purchase order detail — chain');
     var detailMount = C.el('div', 'Select View on an order to see its chain, and record deliveries/usages against it.');
