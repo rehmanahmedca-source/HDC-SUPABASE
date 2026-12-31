@@ -156,15 +156,34 @@ def find_auth_user_by_email(email):
     return None
 
 
-def provision_or_adopt_user(user, raw_password):
+def _local_owner_of_identity(supabase_id, email, exclude_user_id=None):
+    """Another local HDC user already linked to this identity, or None."""
+    from hdc.models.auth import HDCUser
+
+    query = HDCUser.query.filter(
+        (HDCUser.supabase_id == str(supabase_id))
+        | (HDCUser.auth_email == email))
+    if exclude_user_id:
+        query = query.filter(HDCUser.id != int(exclude_user_id))
+    return query.first()
+
+
+def provision_or_adopt_user(user, raw_password, *, adopt_if_unlinked_only=False):
     """Provision a user, adopting the pre-existing Auth identity when present.
 
     A data wipe deletes ``hdc_user`` rows but cannot delete Supabase Auth
     identities from here, so recreating the bootstrap admin afterwards would
     fail with "email already exists".  Adoption re-links that identity and
     resets its password (and clears any suspension) so the operator can
-    always sign in with the bootstrap credentials again.  Reserved for the
-    bootstrap path — ordinary user creation stays strict.
+    always sign in with the bootstrap credentials again.
+
+    ``adopt_if_unlinked_only`` (ordinary user creation / password reset):
+    adoption is allowed only when the existing identity is NOT linked to
+    another local HDC user — the orphaned-identity case (local row deleted,
+    identity left behind), which otherwise hard-fails creation with
+    "A user with this email address has already been registered".  When
+    another local user owns the identity, refuse with a clear message
+    instead of silently taking over their login.
     """
     email = auth_email_for(getattr(user, 'username', ''), user=user)
     try:
@@ -177,6 +196,14 @@ def provision_or_adopt_user(user, raw_password):
         supabase_id = _auth_user_id(existing) if existing else None
         if not supabase_id:
             raise create_exc
+        if adopt_if_unlinked_only:
+            owner = _local_owner_of_identity(
+                supabase_id, email, getattr(user, 'id', None))
+            if owner is not None:
+                raise SupabaseAuthError(
+                    'That login already belongs to the HDC user '
+                    f'"{owner.username}". Suspend or delete that user '
+                    'first, or choose a different username.')
         try:
             admin_update_user(
                 supabase_id, password=raw_password, ban_duration='0s',
@@ -194,7 +221,8 @@ def provision_or_adopt_user(user, raw_password):
 def reset_user_password(user, raw_password):
     """Reset the Supabase Auth identity for an HDC user."""
     if not getattr(user, 'supabase_id', None):
-        provision_user(user, raw_password)
+        provision_or_adopt_user(user, raw_password,
+                                adopt_if_unlinked_only=True)
         return
     try:
         admin_update_user(user.supabase_id, password=raw_password)
