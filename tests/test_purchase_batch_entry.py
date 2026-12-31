@@ -799,6 +799,79 @@ class PurchaseBatchEntryTest(IsolatedAppTest):
         self.assertIn('Rs 2,000', body)
         self.assertIn('Rs 3,000', body)
 
+    def test_supplier_project_statement_totals_and_expandable_entries(self):
+        with self.app.app_context():
+            sup_b = Supplier(name='Stmt Supplier B')
+            mat = MaterialV2(name='Stmt Cement', unit='BAG')
+            db.session.add_all([sup_b, mat])
+            db.session.flush()
+            po1 = PurchaseV2(supplier_id=self.sup_id, material_id=mat.id,
+                             project_id=self.proj_id, stage_id=self.stage_id,
+                             quantity=10.0, unit_price=500.0, total_amount=5000.0,
+                             payment_status='unpaid', date=date(2026, 3, 1))
+            po2 = PurchaseV2(supplier_id=sup_b.id, material_id=mat.id,
+                             project_id=self.proj_id, stage_id=self.stage_id,
+                             quantity=5.0, unit_price=600.0, total_amount=3000.0,
+                             payment_status='unpaid', date=date(2026, 3, 2))
+            db.session.add_all([po1, po2])
+            db.session.flush()
+            db.session.add_all([
+                Delivery(purchase_id=po1.id, material_id=mat.id,
+                         project_id=self.proj_id, stage_id=self.stage_id,
+                         quantity=6.0, date=date(2026, 3, 5)),
+                Delivery(purchase_id=po1.id, material_id=mat.id,
+                         project_id=self.proj_id, stage_id=self.stage_id,
+                         quantity=4.0, date=date(2026, 3, 12)),
+                Delivery(purchase_id=po2.id, material_id=mat.id,
+                         project_id=self.proj_id, stage_id=self.stage_id,
+                         quantity=3.0, date=date(2026, 4, 5)),
+                UsageLogV2(purchase_id=po1.id, material_id=mat.id,
+                           project_id=self.proj_id, stage_id=self.stage_id,
+                           quantity=4.0, cost=2000.0, date=date(2026, 3, 10)),
+            ])
+            db.session.commit()
+            ids = {'sup_a': self.sup_id, 'sup_b': sup_b.id, 'mat': mat.id}
+
+        def body(params):
+            resp = self.client.get('/hdc/purchase-v2/supplier-project-statement?' + params)
+            self.assertEqual(resp.status_code, 200)
+            return resp.get_data(as_text=True)
+
+        # Bare page renders (crawl safety) with no filters required.
+        self.assertEqual(self.client.get(
+            '/hdc/purchase-v2/supplier-project-statement').status_code, 200)
+
+        # Supplier A + project + March: PO1 only (PO2 is another supplier).
+        march = body(f"supplier_id={ids['sup_a']}&project_id={self.proj_id}"
+                     "&date_from=2026-03-01&date_to=2026-03-31")
+        self.assertIn('Stmt Cement', march)
+        self.assertIn('Purchased: Rs 5,000', march)
+        self.assertIn('Rs 2,000', march)   # used
+        self.assertIn('Rs 3,000', march)   # balance
+        self.assertIn('Fully delivered', march)
+        self.assertIn('Partly used', march)
+        # Expandable entry history: two deliveries + one usage, with dates.
+        self.assertIn('2 deliveries · 1 usages', march)
+        self.assertIn(f"stmt-entries-{ids['mat']}", march)
+        self.assertIn('2026-03-05', march)
+        self.assertIn('2026-03-12', march)
+        self.assertIn('2026-03-10', march)
+        # Supplier B's April delivery is outside this statement entirely.
+        self.assertNotIn('2026-04-05', march)
+
+        # April-only range for supplier A: nothing happened, item absent.
+        april = body(f"supplier_id={ids['sup_a']}&project_id={self.proj_id}"
+                     "&date_from=2026-04-01&date_to=2026-04-30")
+        self.assertNotIn('Stmt Cement', april)
+
+        # Supplier B, no date range: PO2 partly delivered, unused.
+        sup_b_body = body(f"supplier_id={ids['sup_b']}&project_id={self.proj_id}")
+        self.assertIn('Purchased: Rs 3,000', sup_b_body)
+        self.assertIn('Partly delivered', sup_b_body)
+        self.assertIn('Unused', sup_b_body)
+        self.assertIn('2026-04-05', sup_b_body)
+        self.assertIn('Rs 1,800', sup_b_body)  # delivered 3 x 600 = balance
+
 
 if __name__ == '__main__':
     unittest.main()

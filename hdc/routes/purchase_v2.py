@@ -1755,6 +1755,171 @@ def register(app):
         )
 
 
+    @app.route('/hdc/purchase-v2/supplier-project-statement', methods=['GET'])
+    @login_required
+    def hdc_purchase_v2_supplier_project_statement():
+        """Supplier x Project material statement.
+
+        One row per item (material) for the selected supplier/project/
+        stage/date scope: purchased (ordered) qty+Rs, delivered qty+Rs,
+        used qty+Rs and the remaining balance, with delivered/usage
+        status. Each row expands to every delivery and usage entry behind
+        the totals, so "how many times it happened" is one click away.
+
+        The date range applies to each event by its own date: PO date for
+        Purchased, delivery date for Delivered, usage date for Used.
+        Purchased counts POs bound to the selected scope; legacy unbound
+        purchases still appear through their deliveries/usages.
+        """
+        supplier_id = request.args.get('supplier_id', type=int)
+        filter_project_id = request.args.get('project_id', type=int)
+        filter_stage_id = request.args.get('stage_id', type=int)
+        date_from = _parse_date((request.args.get('date_from') or '').strip(), fallback=None)
+        date_to = _parse_date((request.args.get('date_to') or '').strip(), fallback=None)
+
+        pq = PurchaseV2.query.filter(PurchaseV2.is_void == False)
+        if supplier_id:
+            pq = pq.filter(PurchaseV2.supplier_id == supplier_id)
+        if filter_project_id:
+            pq = pq.filter(PurchaseV2.project_id == filter_project_id)
+        if filter_stage_id:
+            pq = pq.filter(PurchaseV2.stage_id == filter_stage_id)
+        if date_from:
+            pq = pq.filter(PurchaseV2.date >= date_from)
+        if date_to:
+            pq = pq.filter(PurchaseV2.date <= date_to)
+        purchased_rows = pq.all()
+
+        dq = (db.session.query(Delivery)
+              .join(PurchaseV2, PurchaseV2.id == Delivery.purchase_id)
+              .filter(Delivery.is_void == False))
+        if supplier_id:
+            dq = dq.filter(PurchaseV2.supplier_id == supplier_id)
+        if filter_project_id:
+            dq = dq.filter(Delivery.project_id == filter_project_id)
+        if filter_stage_id:
+            dq = dq.filter(Delivery.stage_id == filter_stage_id)
+        if date_from:
+            dq = dq.filter(Delivery.date >= date_from)
+        if date_to:
+            dq = dq.filter(Delivery.date <= date_to)
+        delivery_rows = dq.order_by(Delivery.date.asc(), Delivery.created_at.asc(), Delivery.id.asc()).all()
+
+        uq = (db.session.query(UsageLogV2)
+              .outerjoin(PurchaseV2, UsageLogV2.purchase_id == PurchaseV2.id)
+              .filter(UsageLogV2.is_void == False))
+        if supplier_id:
+            uq = uq.filter(PurchaseV2.supplier_id == supplier_id)
+        if filter_project_id:
+            uq = uq.filter(UsageLogV2.project_id == filter_project_id)
+        if filter_stage_id:
+            uq = uq.filter(UsageLogV2.stage_id == filter_stage_id)
+        if date_from:
+            uq = uq.filter(UsageLogV2.date >= date_from)
+        if date_to:
+            uq = uq.filter(UsageLogV2.date <= date_to)
+        usage_rows = uq.order_by(UsageLogV2.date.asc(), UsageLogV2.created_at.asc(), UsageLogV2.id.asc()).all()
+
+        project_names = dict(db.session.query(Project.id, Project.name).all())
+        stage_names = dict(db.session.query(Stage.id, Stage.name).all())
+        material_ids = ({int(r.material_id) for r in purchased_rows}
+                        | {int(r.material_id) for r in delivery_rows}
+                        | {int(r.material_id) for r in usage_rows})
+        materials = {int(m.id): m for m in MaterialV2.query.filter(MaterialV2.id.in_(material_ids)).all()} if material_ids else {}
+
+        items = {}
+
+        def _item(mid):
+            return items.setdefault(int(mid), {
+                'material': materials.get(int(mid)),
+                'purchased_qty': 0.0, 'purchased_amount': 0.0, 'po_count': 0,
+                'delivered_qty': 0.0, 'delivered_amount': 0.0, 'delivery_count': 0,
+                'used_qty': 0.0, 'used_cost': 0.0, 'usage_count': 0,
+                'entries': [],
+            })
+
+        for po in purchased_rows:
+            it = _item(po.material_id)
+            it['purchased_qty'] += float(po.quantity or 0.0)
+            it['purchased_amount'] += float(po.total_amount or 0.0)
+            it['po_count'] += 1
+        for d in delivery_rows:
+            it = _item(d.material_id)
+            rate = float(d.purchase.unit_price or 0.0) if d.purchase else 0.0
+            qty = float(d.quantity or 0.0)
+            it['delivered_qty'] += qty
+            it['delivered_amount'] += qty * rate
+            it['delivery_count'] += 1
+            it['entries'].append({
+                'kind': 'Delivery', 'date': d.date, 'created_at': d.created_at, 'sort_id': int(d.id),
+                'po_id': int(d.purchase_id or 0),
+                'project_name': project_names.get(int(d.project_id or 0), '—'),
+                'stage_name': stage_names.get(int(d.stage_id or 0), '—') if d.stage_id else '—',
+                'qty': qty, 'rate': rate, 'amount': qty * rate,
+            })
+        for u in usage_rows:
+            it = _item(u.material_id)
+            qty = float(u.quantity or 0.0)
+            cost = float(u.cost or 0.0)
+            it['used_qty'] += qty
+            it['used_cost'] += cost
+            it['usage_count'] += 1
+            it['entries'].append({
+                'kind': 'Usage', 'date': u.date, 'created_at': u.created_at, 'sort_id': int(u.id),
+                'po_id': int(u.purchase_id or 0),
+                'project_name': project_names.get(int(u.project_id or 0), '—'),
+                'stage_name': stage_names.get(int(u.stage_id or 0), '—') if u.stage_id else '—',
+                'qty': qty, 'rate': (cost / qty if qty > 1e-9 else 0.0), 'amount': cost,
+            })
+
+        rows = []
+        for mid, it in items.items():
+            if it['material'] is None:
+                continue
+            it['entries'].sort(key=lambda e: (e['date'] or _pkt_today(), e['created_at'] or _pkt_now_naive(), e['sort_id']))
+            it['balance_qty'] = round(it['delivered_qty'] - it['used_qty'], 2)
+            it['balance_amount'] = round(it['delivered_amount'] - it['used_cost'], 2)
+            if it['purchased_qty'] <= 1e-9:
+                it['delivery_status'] = '—'
+            elif it['delivered_qty'] >= it['purchased_qty'] - 1e-9:
+                it['delivery_status'] = 'Fully delivered'
+            elif it['delivered_qty'] > 1e-9:
+                it['delivery_status'] = 'Partly delivered'
+            else:
+                it['delivery_status'] = 'Not delivered'
+            if it['delivered_qty'] <= 1e-9:
+                it['usage_status'] = '—'
+            elif it['used_qty'] >= it['delivered_qty'] - 1e-9:
+                it['usage_status'] = 'Fully used'
+            elif it['used_qty'] > 1e-9:
+                it['usage_status'] = 'Partly used'
+            else:
+                it['usage_status'] = 'Unused'
+            rows.append(it)
+        rows.sort(key=lambda r: (r['material'].name or '').lower())
+
+        totals = {
+            'purchased_amount': float(sum(r['purchased_amount'] for r in rows)),
+            'delivered_amount': float(sum(r['delivered_amount'] for r in rows)),
+            'used_cost': float(sum(r['used_cost'] for r in rows)),
+            'balance_amount': float(sum(r['balance_amount'] for r in rows)),
+        }
+
+        from hdc.services.lookups import active_projects_query
+        return render_template('purchase/purchase_v2_supplier_project.html',
+            rows=rows,
+            totals=totals,
+            suppliers=Supplier.query.filter(Supplier.is_void == False).order_by(Supplier.name.asc()).all(),
+            projects=active_projects_query().order_by(Project.name.asc()).all(),
+            stages=Stage.query.order_by(Stage.name.asc()).all(),
+            selected_supplier_id=supplier_id,
+            selected_project_id=filter_project_id,
+            selected_stage_id=filter_stage_id,
+            filter_date_from=(date_from.isoformat() if date_from else ''),
+            filter_date_to=(date_to.isoformat() if date_to else ''),
+        )
+
+
     @app.route('/hdc/purchase-v2/delivered/<int:delivery_id>/void', methods=['POST'])
     @login_required
     @_money_write_required()
