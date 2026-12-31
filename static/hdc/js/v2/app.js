@@ -25,7 +25,7 @@
       ['Projects', 'Project + stages + team in one sitting. Live in Phase 2 — open the Projects tab.'],
       ['People', 'One person, one record, every role. Live in Phase 2 — open the People tab.'],
       ['Stock', 'Order → receive → use, chained. Live in Phase 3 — open the Stock tab.'],
-      ['Money', 'One door, one journal. Lands in Phase 4.']
+      ['Money', 'One door, one journal. Live in Phase 4 — open the Money tab.']
     ].forEach(function (pair) {
       var div = C.el('div', null, 'card');
       div.appendChild(C.el('h3', pair[0]));
@@ -788,6 +788,303 @@
     loadStock();
   }
 
+  function mountMoney(view) {
+    C.clear(view);
+
+    /* ---- Record (kind-first) ------------------------------------- */
+    var kinds = [
+      ['money_in', 'Money in'], ['money_out', 'Money out'],
+      ['expense', 'Expense'], ['transfer', 'Transfer'],
+      ['supplier_payment', 'Pay supplier'],
+      ['subcontractor_payment', 'Pay subcontractor'],
+      ['worker_payment', 'Pay worker'],
+      ['client_receipt', 'Client receipt'],
+      ['loan_taken', 'Loan taken'], ['loan_given', 'Loan given'],
+      ['loan_repay', 'Repay loan'], ['loan_recover', 'Recover loan']
+    ];
+    var kind = 'money_in';
+
+    var data = { accounts: [], categories: [], subcontractors: [],
+                 workers: [], pending: null };
+    var selected = { subcontractor_id: null, worker_id: null,
+                     supplier_id: null, project_id: null };
+
+    var recordCard = card('Record money — pick what happened, then one form');
+    var chipRow = C.el('div', null, 'chip-row');
+    var kindButtons = {};
+    kinds.forEach(function (pair) {
+      var btn = C.el('button', pair[1]);
+      btn.type = 'button';
+      btn.classList.add('chip');
+      btn.addEventListener('click', function () {
+        kind = pair[0];
+        refreshKind();
+      });
+      kindButtons[pair[0]] = btn;
+      chipRow.appendChild(btn);
+    });
+    recordCard.appendChild(chipRow);
+
+    var fields = {};
+    function field(label, input) {
+      var wrap = C.el('label', null, 'field');
+      wrap.appendChild(C.el('span', label));
+      wrap.appendChild(input);
+      wrap.classList.add('hide-field');
+      return wrap;
+    }
+    var suggestions = C.el('div', null, 'suggest-row');
+
+    function numInput(placeholder) {
+      var inp = C.el('input');
+      inp.type = 'number'; inp.min = '0'; inp.step = '0.01';
+      inp.placeholder = placeholder || '';
+      return inp;
+    }
+    function textInput(placeholder) {
+      var inp = C.el('input'); inp.type = 'text';
+      inp.placeholder = placeholder || '';
+      return inp;
+    }
+    function selectInput() {
+      var sel = C.el('select'); return sel;
+    }
+
+    fields.amount = field('Amount (Rs)', numInput('0.00'));
+    fields.account = field('Account', selectInput());
+    fields.destination = field('To account (transfer)', selectInput());
+    fields.category = field('Category', selectInput());
+    fields.party = field('Party name', textInput('Who?'));
+    fields.supplier = field('Supplier', selectInput());
+    fields.subcontractor = field('Subcontractor', selectInput());
+    fields.worker = field('Worker', selectInput());
+    fields.project = field('Project', selectInput());
+    fields.note = field('Note (optional)', textInput(''));
+    Object.keys(fields).forEach(function (k) { recordCard.appendChild(fields[k]); });
+    recordCard.appendChild(suggestions);
+
+    var statusLine = C.el('p', null, 'status-line');
+    recordCard.appendChild(statusLine);
+    var submitBtn = C.el('button', 'Record');
+    submitBtn.type = 'button';
+    recordCard.appendChild(submitBtn);
+    view.appendChild(recordCard);
+
+    function show(key, on) {
+      fields[key].classList.toggle('hide-field', !on);
+    }
+    function fillSelect(sel, rows, labelFn, valueFn) {
+      C.clear(sel);
+      rows.forEach(function (r) {
+        var opt = C.el('option', labelFn(r));
+        opt.value = valueFn ? valueFn(r) : r.id;
+        sel.appendChild(opt);
+      });
+    }
+    function filled(kindKey) {
+      show('amount', true); show('account', true); show('note', true);
+      show('destination', kindKey === 'transfer');
+      show('category', ['money_out', 'expense', 'money_in',
+                        'client_receipt'].indexOf(kindKey) >= 0);
+      show('party', ['money_out', 'expense', 'money_in',
+                     'loan_taken', 'loan_given', 'loan_repay',
+                     'loan_recover'].indexOf(kindKey) >= 0);
+      show('supplier', kindKey === 'supplier_payment');
+      show('subcontractor', kindKey === 'subcontractor_payment');
+      show('worker', kindKey === 'worker_payment');
+      show('project', kindKey === 'client_receipt');
+      C.clear(suggestions);
+      if (kindKey === 'client_receipt') {
+        var cats = (data.categories || []).filter(function (c) {
+          return c.is_project_receipt;
+        });
+        fillSelect(fields.category.querySelector('select'), cats,
+                   function (c) { return c.name; });
+        if (cats.length) {
+          statusLine.textContent = 'Receipt categories flagged on the server: '
+            + cats.map(function (c) { return c.name; }).join(', ');
+        } else {
+          statusLine.textContent =
+            'No is_project_receipt category exists yet — flag one in the current app first.';
+        }
+      }
+      if (kindKey === 'supplier_payment' && data.pending) {
+        renderSuggestions('suppliers', 'supplier_payment',
+                          function (r) { return r.id; }, 'supplier_id');
+      }
+      if (kindKey === 'subcontractor_payment' && data.pending) {
+        renderSuggestions('subcontractors', 'subcontractor_payment',
+                          function (r) { return r.id; }, 'subcontractor_id');
+      }
+      if (kindKey === 'worker_payment' && data.pending) {
+        renderSuggestions('workers', 'worker_payment',
+                          function (r) { return r.id; }, 'worker_id');
+      }
+      Object.keys(kindButtons).forEach(function (k) {
+        kindButtons[k].classList.toggle('active', k === kindKey);
+      });
+    }
+    function renderSuggestions(listKey, forKind, idFn, idField) {
+      var rows = (data.pending || {})[listKey] || [];
+      if (!rows.length) return;
+      var label = C.el('span', 'Pending — click to pre-fill:');
+      suggestions.appendChild(label);
+      rows.slice(0, 8).forEach(function (r) {
+        var btn = C.el('button',
+          r.name + ' — Rs ' + (r.payable_minor / 100).toFixed(2) + ' due');
+        btn.type = 'button'; btn.classList.add('chip');
+        btn.addEventListener('click', function () {
+          setSelected(idField, idFn(r));
+          fields.amount.querySelector('input').value =
+            (r.payable_minor / 100).toFixed(2);
+          statusLine.textContent =
+            'Pre-filled from pending. Posting settles it once — a second '
+            + 'payment of the same payable will be refused by the engine.';
+        });
+        suggestions.appendChild(btn);
+      });
+    }
+    function setSelected(fieldName, value) {
+      selected[fieldName] = value;
+    }
+
+    function loadPickers() {
+      return Promise.all([
+        window.V2API.get('/money/accounts'),
+        window.V2API.get('/money/categories'),
+        window.V2API.get('/money/subcontractors'),
+        window.V2API.get('/money/workers'),
+        window.V2API.get('/money/pending'),
+        window.V2API.get('/suppliers?per_page=100'),
+        window.V2API.get('/projects?per_page=100')
+      ]).then(function (results) {
+        data.accounts = results[0] || [];
+        data.categories = results[1] || [];
+        data.subcontractors = results[2] || [];
+        data.workers = results[3] || [];
+        data.pending = results[4] || {};
+        fillSelect(fields.account.querySelector('select'), data.accounts,
+                   function (a) { return a.name; });
+        fillSelect(fields.destination.querySelector('select'), data.accounts,
+                   function (a) { return a.name; });
+        var outCats = data.categories.filter(function (c) {
+          return c.direction !== 'in';
+        });
+        fillSelect(fields.category.querySelector('select'), outCats,
+                   function (c) { return c.name; });
+        fillSelect(fields.subcontractor.querySelector('select'),
+                   data.subcontractors,
+                   function (s) { return s.name; });
+        fillSelect(fields.worker.querySelector('select'), data.workers,
+                   function (w) { return w.name; });
+        var supplierRows = (results[5] && results[5].items) || results[5] || [];
+        fillSelect(fields.supplier.querySelector('select'), supplierRows,
+                   function (s2) { return s2.name; });
+        var projectRows = (results[6] && results[6].items) || results[6] || [];
+        data.projects = projectRows;
+        fillSelect(fields.project.querySelector('select'), projectRows,
+                   function (p) { return p.name; });
+        filled(kind);
+      }).catch(function (e) {
+        statusLine.textContent = 'Could not load pickers: ' + e.message;
+      });
+    }
+
+    submitBtn.addEventListener('click', function () {
+      var amountVal = parseFloat(fields.amount.querySelector('input').value);
+      if (!amountVal || amountVal <= 0) {
+        statusLine.textContent = 'Enter an amount first.';
+        return;
+      }
+      var payload = {
+        kind: kind,
+        amount_minor: Math.round(amountVal * 100),
+        account_id: parseInt(fields.account.querySelector('select').value, 10),
+        note: fields.note.querySelector('input').value.trim() || undefined,
+        idempotency_key: 'v2-' + Date.now() + '-' +
+          Math.random().toString(36).slice(2, 10)
+      };
+      var catSel = fields.category.querySelector('select');
+      if (catSel && catSel.value) {
+        if (kind === 'client_receipt') {
+          payload.category_id = parseInt(catSel.value, 10);
+        } else {
+          payload.category_id = parseInt(catSel.value, 10);
+          payload.category_name = catSel.options[catSel.selectedIndex].text;
+        }
+      }
+      if (kind === 'transfer') {
+        payload.destination_account_id =
+          parseInt(fields.destination.querySelector('select').value, 10);
+      }
+      if (kind === 'supplier_payment') {
+        payload.supplier_id = selected.supplier_id
+          || parseInt(fields.supplier.querySelector('select').value, 10);
+      }
+      if (kind === 'subcontractor_payment') {
+        payload.subcontractor_id = selected.subcontractor_id
+          || parseInt(fields.subcontractor.querySelector('select').value, 10);
+      }
+      if (kind === 'worker_payment') {
+        payload.worker_id = selected.worker_id
+          || parseInt(fields.worker.querySelector('select').value, 10);
+      }
+      if (kind === 'client_receipt') {
+        payload.project_id = selected.project_id
+          || parseInt(fields.project.querySelector('select').value, 10);
+      }
+      var partyVal = fields.party.querySelector('input').value.trim();
+      if (partyVal) payload.party_name = partyVal;
+      submitBtn.disabled = true;
+      window.V2API.post('/money/entries', payload).then(function (res) {
+        submitBtn.disabled = false;
+        statusLine.textContent = res.replayed
+          ? 'Already posted once (idempotent) — nothing doubled. Entry #'
+            + res.id
+          : 'Posted. Entry #' + res.id + ' · Rs '
+            + (res.amount_minor / 100).toFixed(2);
+        loadJournal();
+      }).catch(function (e) {
+        submitBtn.disabled = false;
+        statusLine.textContent = 'Refused: ' + (e.message || e);
+      });
+    });
+
+    /* ---- Journal -------------------------------------------------- */
+    var journalCard = card('Journal — recent entries (live)');
+    var journalTable = C.el('div');
+    journalCard.appendChild(journalTable);
+    view.appendChild(journalCard);
+
+    function loadJournal() {
+      window.V2API.get('/money/entries?per_page=25').then(function (rows) {
+        C.clear(journalTable);
+        if (!rows || !rows.length) {
+          journalTable.appendChild(C.el('p', 'No entries yet.'));
+          return;
+        }
+        C.DataTable({
+          mount: journalTable,
+          columns: [
+            { key: 'date', label: 'Date' },
+            { key: 'direction', label: 'Kind' },
+            { key: 'party_name', label: 'Party' },
+            { key: 'category_name', label: 'Category' },
+            { key: 'amount_minor', label: 'Amount (Rs)',
+              format: function (v) { return (Number(v || 0) / 100).toFixed(2); } },
+            { key: 'note', label: 'Note' }
+          ],
+          rows: rows
+        });
+      }).catch(function (e) {
+        journalTable.appendChild(C.el('p', 'Journal unavailable: ' + e.message));
+      });
+    }
+
+    loadPickers();
+    loadJournal();
+  }
+
   var view = document.getElementById('v2-view');
   if (!view) return;
   var path = window.location.pathname;
@@ -796,5 +1093,6 @@
   else if (path.indexOf('/v2/projects') === 0) mountProjects(view);
   else if (path.indexOf('/v2/materials') === 0) mountMaterials(view);
   else if (path.indexOf('/v2/stock') === 0) mountStock(view);
+  else if (path.indexOf('/v2/money') === 0) mountMoney(view);
   else mountShell(view);
 })();

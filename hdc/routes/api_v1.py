@@ -107,6 +107,7 @@ def register(app):
     @app.route('/v2/projects')
     @app.route('/v2/materials')
     @app.route('/v2/stock')
+    @app.route('/v2/money')
     @login_required
     def hdc_v2_shell():
         return render_template('v2/v2_app.html')
