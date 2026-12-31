@@ -141,12 +141,14 @@
                     {{ combo_select('project_id', 'newPurProject', project_options,
                        label='Project *', placeholder='Search project…',
                        hint='Every purchase belongs to one project and stage; deliveries can only go there.',
-                       required=true, toggle=true, max_items=0) }}
+                       required=true, toggle=true, max_items=0,
+                       empty_text='No match — keep typing to search.') }}
                 </div>
                 <div class="col-md-6">
                     {{ combo_select('stage_id', 'newPurStage', stage_options,
                        label='Stage *', placeholder='Search stage…',
                        required=true, toggle=true, max_items=0,
+                       empty_text='No match — keep typing to search.',
                        depends_on='newPurProject', depends_key='project-id',
                        depends_wait='Choose the project first',
                        depends_none='No stages on this project yet') }}
@@ -321,7 +323,8 @@
                         <div class="col-md-6">
                             {{ combo_select('project_id', 'editPurProject', project_options,
                                label='Project', placeholder='Leave as is — or search…',
-                               toggle=true, max_items=0) }}
+                               toggle=true, max_items=0,
+                               empty_text='No match — keep typing to search.') }}
                         </div>
                         <div class="col-md-6">
                             {{ combo_select('stage_id', 'editPurStage', stage_options,
