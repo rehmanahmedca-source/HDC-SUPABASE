@@ -34,7 +34,8 @@ def _private_json(payload, status=200):
 def _provision_identity(user, raw_password):
     """Provision Supabase identity without ever falling back to local auth."""
     try:
-        supabase_auth.provision_user(user, raw_password)
+        supabase_auth.provision_or_adopt_user(
+            user, raw_password, adopt_if_unlinked_only=True)
         return True
     except Exception as exc:
         # The broad provider boundary keeps a network/SDK error from leaving a
