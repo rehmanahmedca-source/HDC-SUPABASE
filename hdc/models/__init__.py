@@ -12,6 +12,7 @@ from hdc.models.workforce import Attendance, AttendanceDay, AttendanceMark, Labo
 from hdc.models.cashflow import AccountReconciliation, CashDayAccountPosition, CashDayLock, CashFlowCategory, CashFlowEntry, CashFlowEntryAudit, CashFlowEntryItem, CashFlowParty, CashFlowSubcategory, PartyCategory
 from hdc.models.core import RuntimeFlag
 from hdc.models.loans import Loan, LoanMovement
+from hdc.models.persons import Person, PersonRole, ProjectTeamMember
 from hdc.models.tool_rental import (Tool, ToolAudit, ToolAuditLine, ToolCategory, ToolMovementLog,
                            ToolRental, ToolRentalAccountTxn, ToolRentalDiscount, ToolRentalItem,
                            ToolRentalPayment, ToolRentalReturn, ToolRentalReturnItem, ToolRentalTransfer,
@@ -85,7 +86,10 @@ __all__ = [
     "PayrollRun",
     "PersonalExpense",
     "PersonalExpenseCategory",
+    "Person",
+    "PersonRole",
     "Project",
+    "ProjectTeamMember",
     "RuntimeFlag",
     "Purchase",
     "PurchaseV2",

@@ -102,9 +102,21 @@ class MigrationsTest(IsolatedAppTest):
 
     def test_repo_baseline_migration_applies_cleanly(self):
         scratch = _scratch(self, 'hdc_mig_baselinedb')
+        # Production prerequisite: 0002 FK-references hdc_project.
+        # The scratch DB starts empty, so stand in a minimal stub.
+        with psycopg.connect(scratch, autocommit=True) as conn:
+            conn.execute('CREATE TABLE hdc_project (id BIGINT PRIMARY KEY)')
         repo_migrations = Path(__file__).resolve().parents[1] / 'migrations'
         migrations = load_migrations(repo_migrations)
-        self.assertEqual([m.version for m in migrations], ['0001_baseline'])
+        self.assertEqual([m.version for m in migrations],
+                         ['0001_baseline', '0002_persons'])
         with psycopg.connect(scratch) as conn:
             report = apply_pending(conn, migrations)
-        self.assertEqual(report['applied'], ['0001_baseline'])
+            tables = conn.execute(
+                "SELECT count(*) FROM information_schema.tables "
+                "WHERE table_schema='public' AND table_name IN "
+                "('hdc_person','hdc_person_role','hdc_project_team')"
+            ).fetchone()[0]
+        self.assertEqual(report['applied'],
+                         ['0001_baseline', '0002_persons'])
+        self.assertEqual(tables, 3)

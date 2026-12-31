@@ -122,6 +122,104 @@
       ]
     },
     {
+      "url": "/api/v1/materials",
+      "endpoint": "api_v1_create_material",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "url": "/api/v1/materials",
+      "endpoint": "api_v1_materials",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/api/v1/materials/categories",
+      "endpoint": "api_v1_material_categories",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/api/v1/persons",
+      "endpoint": "api_v1_create_person",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "url": "/api/v1/persons",
+      "endpoint": "api_v1_persons",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/api/v1/persons/<int:person_id>",
+      "endpoint": "api_v1_person_detail",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/api/v1/persons/<int:person_id>",
+      "endpoint": "api_v1_update_person",
+      "methods": [
+        "PATCH"
+      ]
+    },
+    {
+      "url": "/api/v1/persons/<int:person_id>/restore",
+      "endpoint": "api_v1_restore_person",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "url": "/api/v1/persons/<int:person_id>/void",
+      "endpoint": "api_v1_void_person",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "url": "/api/v1/projects",
+      "endpoint": "api_v1_create_project",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "url": "/api/v1/projects",
+      "endpoint": "api_v1_projects",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/api/v1/projects/<int:project_id>",
+      "endpoint": "api_v1_project_detail",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/api/v1/projects/<int:project_id>/stages",
+      "endpoint": "api_v1_add_stage",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "url": "/api/v1/projects/<int:project_id>/team",
+      "endpoint": "api_v1_assign_team",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
       "url": "/api/v1/suppliers",
       "endpoint": "api_v1_create_supplier",
       "methods": [
@@ -136,10 +234,38 @@
       ]
     },
     {
+      "url": "/api/v1/suppliers/<int:supplier_id>",
+      "endpoint": "api_v1_supplier_detail",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/api/v1/suppliers/<int:supplier_id>",
+      "endpoint": "api_v1_update_supplier",
+      "methods": [
+        "PATCH"
+      ]
+    },
+    {
+      "url": "/api/v1/suppliers/<int:supplier_id>/restore",
+      "endpoint": "api_v1_restore_supplier",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
       "url": "/api/v1/suppliers/<int:supplier_id>/story",
       "endpoint": "api_v1_supplier_story",
       "methods": [
         "GET"
+      ]
+    },
+    {
+      "url": "/api/v1/suppliers/<int:supplier_id>/void",
+      "endpoint": "api_v1_void_supplier",
+      "methods": [
+        "POST"
       ]
     },
     {
@@ -2758,6 +2884,27 @@
       "methods": [
         "GET"
       ]
+    },
+    {
+      "url": "/v2/materials",
+      "endpoint": "hdc_v2_shell",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/v2/people",
+      "endpoint": "hdc_v2_shell",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/v2/projects",
+      "endpoint": "hdc_v2_shell",
+      "methods": [
+        "GET"
+      ]
     }
   ],
   "models": [
@@ -2938,6 +3085,14 @@
       "table": "hdc_payroll_run"
     },
     {
+      "model": "Person",
+      "table": "hdc_person"
+    },
+    {
+      "model": "PersonRole",
+      "table": "hdc_person_role"
+    },
+    {
       "model": "PersonalExpense",
       "table": "hdc_personal_expense"
     },
@@ -2948,6 +3103,10 @@
     {
       "model": "Project",
       "table": "hdc_project"
+    },
+    {
+      "model": "ProjectTeamMember",
+      "table": "hdc_project_team"
     },
     {
       "model": "Purchase",
