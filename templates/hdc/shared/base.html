@@ -229,6 +229,10 @@ body[data-hdc-custom-access="true"][data-hdc-page-write="false"] form[method="PO
                 </span>
             </div>
             <div class="topbar-right">
+                <form method="GET" action="{{ url_for('hdc_global_search') }}" class="d-none d-md-flex align-items-center gap-1" role="search" title="Search PO #, person, project, material, amount or date">
+                    <input type="search" name="q" class="form-control form-control-sm" style="width:230px" placeholder="Search anything…" aria-label="Search records" value="{{ request.args.get('q', '') if request.path == '/hdc/search' else '' }}">
+                    <button type="submit" class="btn-theme" aria-label="Search records"><i class="fas fa-search"></i></button>
+                </form>
                 <button id="quickJumpBtn" type="button" class="btn-quick-jump" title="Quick jump to any page (Ctrl+K or /)" aria-label="Quick jump to page">
                     <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
                     <span class="quick-jump-label">Jump</span>

@@ -263,6 +263,10 @@
                     <td class="small text-muted">{{ r.challan_no or '-' }}</td>
                     <td class="small text-muted">{{ r.notes or '' }}</td>
                     <td>
+                        <a class="btn btn-sm btn-dark me-1" title="Open this PO's full chain: ordered → delivered → used (360°)"
+                           href="{{ url_for('hdc_purchase_chain', purchase_id=r.id) }}" aria-label="Open PO chain">
+                            <i class="fas fa-link"></i>
+                        </a>
                         <button class="btn btn-sm btn-outline-primary me-1" title="Edit"
                             onclick="openEditPurchaseModal({{ r.id }}, '{{ r.supplier_id }}', '{{ r.material_id }}',
                                 '{{ r.quantity }}', '{{ r.unit_price }}', '{{ r.payment_status or 'unpaid' }}',

@@ -101,6 +101,7 @@ class StoryPagesTest(IsolatedAppTest):
             self.sup_id = sup.id
             self.cash_id = cash.id
             self.lender_id = lender.id
+            self.po_id = po.id
 
     def test_supplier_story_reads_in_sequence(self):
         resp = self.client.get(f'/hdc/purchase-v2/suppliers/{self.sup_id}/story')
@@ -158,6 +159,65 @@ class StoryPagesTest(IsolatedAppTest):
         page = self.client.get(f'/hdc/parties/{self.lender_id}')
         self.assertEqual(page.status_code, 200)
         self.assertIn(f'/hdc/parties/{self.lender_id}/story',
+                      page.get_data(as_text=True))
+
+    def test_global_search_finds_everything(self):
+        def get(q):
+            resp = self.client.get('/hdc/search', query_string={'q': q})
+            self.assertEqual(resp.status_code, 200)
+            return resp.get_data(as_text=True)
+
+        # By PO number -> chain link.
+        body = get(str(self.po_id))
+        self.assertIn(f'/hdc/purchase-v2/purchases/{self.po_id}/chain', body)
+        # By material and by supplier names.
+        self.assertIn('Story Steel', get('Story Steel'))
+        self.assertIn(f'/hdc/purchase-v2/suppliers/{self.sup_id}/story', get('Story Supplier'))
+        # By person name -> Person Story.
+        self.assertIn(f'/hdc/parties/{self.lender_id}/story', get('Story Lender'))
+        # By exact amount -> money group finds the PO total.
+        self.assertIn(f'PO #{self.po_id}', get('5000'))
+        # By note text -> the plain receipt transaction.
+        self.assertIn('Plain receipt', get('Plain receipt'))
+        # By date -> that day's received delivery.
+        self.assertIn('Received 6.00 KG Story Steel', get('2026-03-05'))
+        # today/yesterday and nonsense never error.
+        self.assertEqual(self.client.get('/hdc/search', query_string={'q': 'today'}).status_code, 200)
+        self.assertIn('Nothing found', get('zzz-no-such-record'))
+        # Empty search renders the page with recent POs.
+        self.assertIn('Most recent purchase orders', get(''))
+        # The topbar search box is on ordinary pages too.
+        dash = self.client.get('/hdc/').get_data(as_text=True)
+        self.assertIn('/hdc/search', dash)
+        self.assertIn('name="q"', dash)
+
+    def test_purchase_chain_includes_voided_labelled(self):
+        with self.app.app_context():
+            db.session.add(UsageLogV2(
+                purchase_id=self.po_id,
+                material_id=MaterialV2.query.filter_by(name='Story Steel').one().id,
+                project_id=Project.query.filter_by(name='Story Site').one().id,
+                stage_id=Stage.query.filter_by(name='Foundation').one().id,
+                quantity=9.0, cost=4500.0, date=date(2026, 3, 2), is_void=True))
+            db.session.commit()
+
+        resp = self.client.get(f'/hdc/purchase-v2/purchases/{self.po_id}/chain')
+        self.assertEqual(resp.status_code, 200)
+        body = resp.get_data(as_text=True)
+        self.assertIn('Ordered: Rs 5,000', body)
+        self.assertIn('Used: 4.00 · Rs 2,000', body)  # live only (void excluded)
+        i_ordered = body.index('Ordered 10.00 KG Story Steel')
+        i_received = body.index('Received 6.00 KG Story Steel')
+        i_used = body.index('Used 4.00 KG Story Steel')
+        self.assertLess(i_ordered, i_received)
+        self.assertLess(i_received, i_used)
+        # The voided usage is still visible, labelled — never hidden.
+        self.assertIn('Voided usage — Used 9.00 KG Story Steel', body)
+
+        # The Purchases register carries the one-click chain button.
+        page = self.client.get('/hdc/purchase-v2/purchases')
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(f'/hdc/purchase-v2/purchases/{self.po_id}/chain',
                       page.get_data(as_text=True))
 
     def test_story_engine_shared_shape_and_order(self):
