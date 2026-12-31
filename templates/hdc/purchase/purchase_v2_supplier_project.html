@@ -1,0 +1,181 @@
+{% extends "shared/base.html" %}
+{% block title %}Supplier × Project Statement{% endblock %}
+{% block page_heading %}Supplier × Project Statement{% endblock %}
+
+{% block content %}
+{% from "shared/_section_nav.html" import section_nav with context %}
+{{ section_nav('purchase', 'supplier_project') }}
+<div class="d-flex flex-wrap gap-2 align-items-center mt-1 mb-3">
+    <a href="{{ url_for('hdc_purchase_v2_page') }}" class="btn btn-sm btn-outline-secondary">
+        <i class="fas fa-arrow-left me-1"></i>Back
+    </a>
+    <span class="badge bg-dark">Purchased: Rs {{ "{:,.0f}".format(totals.purchased_amount or 0) }}</span>
+    <span class="badge bg-secondary">Delivered: Rs {{ "{:,.0f}".format(totals.delivered_amount or 0) }}</span>
+    <span class="badge bg-danger">Used: Rs {{ "{:,.0f}".format(totals.used_cost or 0) }}</span>
+    <span class="badge bg-success">Balance: Rs {{ "{:,.0f}".format(totals.balance_amount or 0) }}</span>
+</div>
+
+<div class="card hdc-card mb-4">
+    <div class="card-header hdc-card-header"><i class="fas fa-filter me-2"></i>Filters</div>
+    <div class="card-body">
+        <form method="GET" class="row g-2 align-items-end">
+            <div class="col-md-3">
+                <label class="form-label fw-semibold">Supplier</label>
+                <select name="supplier_id" class="form-select">
+                    <option value="">All Suppliers</option>
+                    {% for s in suppliers %}
+                    <option value="{{ s.id }}" {% if selected_supplier_id == s.id %}selected{% endif %}>{{ s.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label fw-semibold">Project</label>
+                <select name="project_id" id="stmtProject" class="form-select">
+                    <option value="">All Projects</option>
+                    {% for p in projects %}
+                    <option value="{{ p.id }}" {% if selected_project_id == p.id %}selected{% endif %}>{{ p.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label fw-semibold">Stage</label>
+                <select name="stage_id" id="stmtStage" class="form-select">
+                    <option value="">All Stages</option>
+                    {% for s in stages %}
+                    <option value="{{ s.id }}" data-project-id="{{ s.project_id }}" {% if selected_stage_id == s.id %}selected{% endif %}>{{ s.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label fw-semibold">Date From</label>
+                <input type="date" name="date_from" class="form-control" value="{{ filter_date_from }}">
+            </div>
+            <div class="col-md-2">
+                <label class="form-label fw-semibold">Date To</label>
+                <input type="date" name="date_to" class="form-control" value="{{ filter_date_to }}">
+            </div>
+            <div class="col-12 d-flex gap-2">
+                <button class="btn btn-mint" type="submit"><i class="fas fa-search me-1"></i>Apply</button>
+                <a class="btn btn-outline-secondary" href="{{ url_for('hdc_purchase_v2_supplier_project_statement') }}">Clear</a>
+            </div>
+        </form>
+        <p class="small text-muted mt-2 mb-0">
+            One row per item: purchased (ordered) → delivered → used → <strong>balance (still unused)</strong>.
+            Click ▼ on an item to expand every delivery and usage entry behind its totals.
+            The date range applies per event: purchase date for Purchased, delivery date for Delivered, usage date for Used.
+            Purchased counts purchase orders bound to the selected project/stage; older unbound purchases appear through their deliveries/usages.
+        </p>
+    </div>
+</div>
+
+<div class="card hdc-card">
+    <div class="card-header hdc-card-header"><i class="fas fa-file-invoice me-2"></i>Material Statement</div>
+    <div class="table-responsive">
+        <table class="table hdc-table table-sm align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>Item</th>
+                    <th>Unit</th>
+                    <th class="text-end">Purchased Qty</th>
+                    <th class="text-end">Purchased Rs</th>
+                    <th class="text-end">Delivered Qty</th>
+                    <th class="text-end">Delivered Rs</th>
+                    <th class="text-end">Used Qty</th>
+                    <th class="text-end">Used Rs</th>
+                    <th class="text-end">Balance Qty</th>
+                    <th class="text-end">Balance Rs</th>
+                    <th>Status</th>
+                    <th style="min-width:170px">Entries</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for r in rows %}
+                <tr {{ r|hdc_row_attrs }}>
+                    <td class="fw-semibold">{{ r.material.name }}</td>
+                    <td>{{ r.material.unit or '' }}</td>
+                    <td class="text-end">{{ "{:,.2f}".format(r.purchased_qty or 0) }}</td>
+                    <td class="text-end">Rs {{ "{:,.0f}".format(r.purchased_amount or 0) }}</td>
+                    <td class="text-end">{{ "{:,.2f}".format(r.delivered_qty or 0) }}</td>
+                    <td class="text-end">Rs {{ "{:,.0f}".format(r.delivered_amount or 0) }}</td>
+                    <td class="text-end">{{ "{:,.2f}".format(r.used_qty or 0) }}</td>
+                    <td class="text-end">Rs {{ "{:,.0f}".format(r.used_cost or 0) }}</td>
+                    <td class="text-end fw-bold {% if (r.balance_qty or 0) > 0 %}text-success{% else %}text-muted{% endif %}">{{ "{:,.2f}".format(r.balance_qty or 0) }}</td>
+                    <td class="text-end fw-bold {% if (r.balance_amount or 0) > 0 %}text-success{% else %}text-muted{% endif %}">Rs {{ "{:,.0f}".format(r.balance_amount or 0) }}</td>
+                    <td>
+                        <span class="badge {% if r.delivery_status == 'Fully delivered' %}bg-success{% elif r.delivery_status == 'Partly delivered' %}bg-warning text-dark{% elif r.delivery_status == 'Not delivered' %}bg-danger{% else %}bg-secondary{% endif %}">{{ r.delivery_status }}</span>
+                        <span class="badge {% if r.usage_status == 'Fully used' %}bg-success{% elif r.usage_status == 'Partly used' %}bg-warning text-dark{% elif r.usage_status == 'Unused' %}bg-info text-dark{% else %}bg-secondary{% endif %}">{{ r.usage_status }}</span>
+                    </td>
+                    <td>
+                        <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="collapse"
+                                data-bs-target="#stmt-entries-{{ r.material.id }}" aria-expanded="false"
+                                title="Show every delivery and usage entry">
+                            <i class="fas fa-chevron-down me-1"></i>{{ r.delivery_count }} deliveries · {{ r.usage_count }} usages
+                        </button>
+                    </td>
+                </tr>
+                <tr>
+                    <td colspan="12" class="p-0 border-0">
+                        <div class="collapse" id="stmt-entries-{{ r.material.id }}">
+                            <div class="p-2 bg-light">
+                                {% if r.entries %}
+                                <table class="table table-sm align-middle mb-0">
+                                    <thead>
+                                        <tr>
+                                            <th>Date</th><th>Type</th><th class="text-end">PO #</th>
+                                            <th>Project</th><th>Stage</th>
+                                            <th class="text-end">Qty</th><th class="text-end">Rate</th><th class="text-end">Amount</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {% for e in r.entries %}
+                                        <tr>
+                                            <td class="small">{{ e.date.strftime('%Y-%m-%d') if e.date else '-' }}</td>
+                                            <td><span class="badge {% if e.kind == 'Delivery' %}bg-primary{% else %}bg-dark{% endif %}">{{ e.kind }}</span></td>
+                                            <td class="text-end">{{ e.po_id or '-' }}</td>
+                                            <td class="small">{{ e.project_name }}</td>
+                                            <td class="small">{{ e.stage_name }}</td>
+                                            <td class="text-end">{{ "{:,.2f}".format(e.qty or 0) }}</td>
+                                            <td class="text-end">Rs {{ "{:,.0f}".format(e.rate or 0) }}</td>
+                                            <td class="text-end">Rs {{ "{:,.0f}".format(e.amount or 0) }}</td>
+                                        </tr>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                                {% else %}
+                                <div class="small text-muted py-1">No delivery/usage entries in the selected period.</div>
+                                {% endif %}
+                            </div>
+                        </div>
+                    </td>
+                </tr>
+                {% else %}
+                <tr><td colspan="12" class="text-center text-muted py-4">No material data for the selected filters.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+    var projSel = document.getElementById('stmtProject');
+    var stageSel = document.getElementById('stmtStage');
+    if (!projSel || !stageSel) return;
+    function filterStages() {
+        var pid = projSel.value || '';
+        for (var i = 0; i < stageSel.options.length; i++) {
+            var opt = stageSel.options[i];
+            if (!opt.value) { opt.hidden = false; continue; }
+            opt.hidden = !!pid && opt.getAttribute('data-project-id') !== pid;
+        }
+        if (stageSel.selectedIndex >= 0 && stageSel.options[stageSel.selectedIndex].hidden) {
+            stageSel.selectedIndex = 0;
+        }
+    }
+    projSel.addEventListener('change', filterStages);
+    filterStages();
+})();
+</script>
+{% endblock %}
