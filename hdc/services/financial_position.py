@@ -18,8 +18,8 @@ This module fixes that at the source by making the *ledger* the spine:
 * **Cash** always comes from ``AccountTransaction`` through the existing
   ``_list_accounts_with_balances()`` - the same function the Accounts pages
   use - so a balance here can never disagree with the Accounts screen.
-* **Receivable** comes from ``OwnerPayment`` (documented as the system of
-  record for "has the client paid us").
+* **Receivable** is each project's contract value less its ``OwnerPayment``
+  receipts (it includes work not yet done).
 * **Payable** comes from the supplier / worker / subcontractor / office-staff
   ledger sub-ledgers, which is where a credit purchase or unpaid wage
   actually sits until it is settled.
@@ -178,86 +178,33 @@ def cash_movement(from_day, to_day, account_ids=None):
 # receivable / payable
 # ---------------------------------------------------------------------------
 def _receivable():
-    """What clients still owe, from the documented system of record."""
-    return float(db.session.query(
-        func.coalesce(func.sum(OwnerPayment.amount), 0.0)
-    ).filter(OwnerPayment.is_void == False).scalar() or 0.0)  # noqa: E712
+    """Contract value not yet received, summed per project.
+
+    ``OwnerPayment`` is money the client has already paid, so it is subtracted
+    from the contract.  A client who paid in advance on one project must not
+    reduce what another client owes, hence the per-project floor of zero.
+    """
+    from hdc.models.projects import Project
+    received = dict(db.session.query(
+        OwnerPayment.project_id, func.sum(OwnerPayment.amount)
+    ).filter(OwnerPayment.is_void == False)  # noqa: E712
+        .group_by(OwnerPayment.project_id).all())
+    total = 0.0
+    for project in Project.query.all():
+        if (project.status or '').strip().lower() in ('cancelled', 'canceled'):
+            continue
+        total += max(0.0, float(project.owner_contract_value or 0.0)
+                     - float(received.get(project.id) or 0.0))
+    return total
 
 
 def _payable_balances():
-    """Open balances on the settlement sub-ledgers.
+    """What we owe each kind of payee: the same figures as the My Company page."""
+    from hdc.services.company_position import balances
 
-    Each sub-ledger has its own sign convention, and getting it wrong is how a
-    payable silently becomes meaningless.  These are the conventions the rest
-    of the app already uses, so a figure here matches the party's own page:
-
-    * ``SupplierLedger``: ``debit`` = invoiced (we owe), ``credit`` = paid.
-      ``services/purchase.py::_supplier_balance`` computes
-      ``max(0, debit - credit)``; we keep the raw difference so an overpayment
-      shows as a negative (an advance), which is information, not an error.
-    * ``LabourLedger`` / ``OfficeStaffLedger``: ``advance``/``payment``/``tip``
-      are money already handed over; a wage *earning* is what accrues.  The
-      open balance is what has accrued and not yet been paid.
-    * ``SubcontractPayment``: every row is a payment *to* the subcontractor,
-      so the ledger contributes what has actually been disbursed.  The
-      contractual commitment lives on ``Subcontractor.lump_sum_amount`` and is
-      reported separately rather than invented as a payable here.
-    """
-    rows = []
-
-    def _add(label, amount, count, note=''):
-        rows.append({
-            'name': label,
-            'amount': float(amount or 0.0),
-            'open_rows': int(count or 0),
-            'note': note,
-        })
-
-    def _by_type(model, types):
-        q = (db.session.query(model.entry_type,
-                              func.coalesce(func.sum(model.amount), 0.0),
-                              func.count(model.id))
-             .filter(model.is_void == False)  # noqa: E712
-             .filter(model.entry_type.in_(types))
-             .group_by(model.entry_type).all())
-        return {str(t): (float(a or 0.0), int(c or 0)) for t, a, c in q}
-
-    # --- suppliers: invoiced minus paid ---
-    sup = _by_type(SupplierLedger, ('debit', 'credit'))
-    sup_due, sup_due_n = sup.get('debit', (0.0, 0))
-    sup_paid, sup_paid_n = sup.get('credit', (0.0, 0))
-    _add('Suppliers', sup_due - sup_paid, sup_due_n + sup_paid_n,
-         'invoiced less paid')
-
-    # --- workers: accrued wages not yet paid ---
-    lab = _by_type(LabourLedger, ('wage', 'earning', 'adjustment',
-                                  'advance', 'payment', 'tip'))
-    lab_owed = sum(lab.get(t, (0.0, 0))[0] for t in ('wage', 'earning', 'adjustment'))
-    lab_owed_n = sum(lab.get(t, (0.0, 0))[1] for t in ('wage', 'earning', 'adjustment'))
-    lab_paid = sum(lab.get(t, (0.0, 0))[0] for t in ('advance', 'payment', 'tip'))
-    lab_paid_n = sum(lab.get(t, (0.0, 0))[1] for t in ('advance', 'payment', 'tip'))
-    _add('Workers', lab_owed - lab_paid, lab_owed_n + lab_paid_n,
-         'accrued less paid')
-
-    # --- office staff: same shape as workers ---
-    off = _by_type(OfficeStaffLedger, ('salary', 'earning', 'adjustment',
-                                       'advance', 'payment', 'tip'))
-    off_owed = sum(off.get(t, (0.0, 0))[0] for t in ('salary', 'earning', 'adjustment'))
-    off_owed_n = sum(off.get(t, (0.0, 0))[1] for t in ('salary', 'earning', 'adjustment'))
-    off_paid = sum(off.get(t, (0.0, 0))[0] for t in ('advance', 'payment', 'tip'))
-    off_paid_n = sum(off.get(t, (0.0, 0))[1] for t in ('advance', 'payment', 'tip'))
-    _add('Office staff', off_owed - off_paid, off_owed_n + off_paid_n,
-         'accrued less paid')
-
-    # --- subcontractors: disbursed to date ---
-    sub = db.session.query(
-        func.coalesce(func.sum(SubcontractPayment.amount), 0.0),
-        func.count(SubcontractPayment.id),
-    ).filter(SubcontractPayment.is_void == False).one()  # noqa: E712
-    _add('Subcontractors', -float(sub[0] or 0.0), int(sub[1] or 0),
-         'paid to date (commitment is separate)')
-
-    return rows
+    return [{'name': name, 'amount': float(sum(v for _n, v in owed)),
+             'open_rows': len(owed), 'note': 'open balances'}
+            for name, (owed, _ahead) in balances().items()]
 
 
 # ---------------------------------------------------------------------------

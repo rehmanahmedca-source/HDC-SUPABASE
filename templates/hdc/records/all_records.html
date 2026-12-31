@@ -1,0 +1,72 @@
+{% extends 'shared/base.html' %}
+{% block title %}All Records{% endblock %}
+{% block page_heading %}All Records{% endblock %}
+{% block content %}
+<div class="rec-tabs" role="tablist">
+  {% for key, label in views %}
+  <a class="{{ 'active' if key == view else '' }}" href="{{ url_for('hdc_all_records', view=key, project=f.project, from=request.args.get('from',''), to=request.args.get('to','')) }}">{{ label }}</a>
+  {% endfor %}
+</div>
+
+<form method="get" class="card rec-filters" data-hdc-keep-open>
+  <input type="hidden" name="view" value="{{ view }}">
+  <input type="search" name="q" class="form-control" value="{{ f.text }}" placeholder="Search name, material, note, amount…" aria-label="Search">
+  <details {{ 'open' if (f.date_from or f.date_to or f.project or f.stage_id or f.kind or f.who) else '' }}>
+    <summary>Filters</summary>
+    <div class="rec-grid">
+      <label>From<input type="date" name="from" class="form-control" value="{{ request.args.get('from','') }}"></label>
+      <label>To<input type="date" name="to" class="form-control" value="{{ request.args.get('to','') }}"></label>
+      <label>Project<select name="project" class="form-select" data-hdc-no-combo>
+        <option value="">All projects</option>
+        <option value="none" {{ 'selected' if f.project == 'none' }}>No project written</option>
+        {% for p in projects %}<option value="{{ p.id }}" {{ 'selected' if f.project == p.id|string }}>{{ p.name }}</option>{% endfor %}
+      </select></label>
+      <label>Stage<select name="stage" class="form-select" data-hdc-no-combo>
+        <option value="">All stages</option>
+        {% for s in stages %}<option value="{{ s.id }}" {{ 'selected' if f.stage_id == s.id }}>{{ s.project.name if s.project else '' }} — {{ s.name }}</option>{% endfor %}
+      </select></label>
+      <label>Type<select name="kind" class="form-select" data-hdc-no-combo>
+        <option value="">All types</option>
+        {% for k in kinds %}<option {{ 'selected' if f.kind == k }}>{{ k }}</option>{% endfor %}
+      </select></label>
+      <label>{{ 'From → To' if view == 'money' else ('Supplier' if view == 'material' else 'Person') }}<select name="who" class="form-select" data-hdc-no-combo>
+        <option value="">All</option>
+        {% for n in names %}<option {{ 'selected' if f.who == n }}>{{ n }}</option>{% endfor %}
+      </select></label>
+    </div>
+  </details>
+  <div class="rec-actions">
+    <button class="btn btn-primary">Show</button>
+    <a class="btn btn-outline-secondary" href="{{ url_for('hdc_all_records', view=view) }}">Clear</a>
+    <a class="btn btn-outline-secondary" href="{{ url_for('hdc_all_records_csv', **args) }}">Excel (CSV)</a>
+  </div>
+</form>
+
+<div class="rec-totals">
+  {% for label, value, tone in totals %}
+  <div class="card {{ tone }}"><span>{{ label }}</span><strong>{{ '{:,.0f}'.format(value) }}</strong></div>
+  {% endfor %}
+</div>
+<p class="rec-count">{{ '{:,}'.format(count) }} record(s) · totals cover all of them</p>
+
+<div class="card rec-list">
+  {% for r in rows %}
+  <article>
+    <div class="rec-line"><strong>{{ r.kind }}</strong>
+      <strong class="{{ 'good' if r.flow == 'in' else ('bad' if r.flow == 'out' else '') }}">Rs {{ '{:,.0f}'.format(r.amount) }}</strong></div>
+    <div>{{ r.who }}{% if r.who and r.details %} · {% endif %}{{ r.details }}{% if r.qty is not none %} · {{ '{:,.2f}'.format(r.qty) }} {{ r.unit }}{% endif %}</div>
+    <div class="rec-meta">{{ r.date }} · {{ r.project or 'No project' }}{% if r.stage %} / {{ r.stage }}{% endif %}{% if r.by %} · by {{ r.by }}{% endif %} · #{{ r.ref }}</div>
+  </article>
+  {% else %}
+  <p class="rec-empty">No records match. Press Clear to see everything.</p>
+  {% endfor %}
+</div>
+
+{% if pages > 1 %}
+<nav class="rec-pager" aria-label="Pages">
+  {% if page > 1 %}<a class="btn btn-outline-secondary" href="{{ url_for('hdc_all_records', page=page-1, **args) }}">Previous</a>{% endif %}
+  <span>Page {{ page }} of {{ pages }}</span>
+  {% if page < pages %}<a class="btn btn-outline-secondary" href="{{ url_for('hdc_all_records', page=page+1, **args) }}">Next</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

@@ -528,7 +528,7 @@ def project_cost_summary(project, *, date_from=None, date_to=None):
     items = project_items(project.id, date_from=date_from, date_to=date_to)
     stages = project_stages(project.id, date_from=date_from, date_to=date_to)
 
-    contract_value = float(getattr(project, 'contract_value', 0.0) or 0.0)
+    contract_value = float(getattr(project, 'owner_contract_value', 0.0) or 0.0)
     if not contract_value:
         contract_value = float(getattr(project, 'budget_total', 0.0) or 0.0)
     actual = items['grand_total']

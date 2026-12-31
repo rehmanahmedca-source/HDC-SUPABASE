@@ -145,6 +145,12 @@ NAV_SECTIONS = (
         'icon': 'fa-chart-line',
         'roles': (),
         'links': (
+            {'label': 'My Company', 'icon': 'fa-building',
+             'endpoint': 'hdc_company_position', 'admin_only': True,
+             'match': ('/hdc/company',)},
+            {'label': 'All Records', 'icon': 'fa-magnifying-glass',
+             'endpoint': 'hdc_all_records', 'admin_only': True,
+             'match': ('/hdc/records',)},
             {'label': 'Reports', 'icon': 'fa-chart-bar',
              'endpoint': 'hdc_reports',
              'match': ('/hdc/reports',)},
