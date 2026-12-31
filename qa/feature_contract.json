@@ -115,6 +115,34 @@
       ]
     },
     {
+      "url": "/api/v1/health",
+      "endpoint": "api_v1_health",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/api/v1/suppliers",
+      "endpoint": "api_v1_create_supplier",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "url": "/api/v1/suppliers",
+      "endpoint": "api_v1_suppliers",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/api/v1/suppliers/<int:supplier_id>/story",
+      "endpoint": "api_v1_supplier_story",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
       "url": "/api/v2/purchase",
       "endpoint": "api_v2_purchase_root",
       "methods": [
@@ -300,6 +328,13 @@
       ]
     },
     {
+      "url": "/hdc/accounts/<int:account_id>/story",
+      "endpoint": "hdc_account_story",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
       "url": "/hdc/accounts/cashflow",
       "endpoint": "hdc_cashflow",
       "methods": [
@@ -328,6 +363,13 @@
       "methods": [
         "GET",
         "POST"
+      ]
+    },
+    {
+      "url": "/hdc/accounts/cashflow/register/entry/<int:entry_id>/attachment",
+      "endpoint": "hdc_cashflow_entry_attachment",
+      "methods": [
+        "GET"
       ]
     },
     {
@@ -364,6 +406,56 @@
       "endpoint": "hdc_accounts_kpi_detail",
       "methods": [
         "GET"
+      ]
+    },
+    {
+      "url": "/hdc/accounts/loans",
+      "endpoint": "hdc_loans",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/hdc/accounts/loans/<int:loan_id>",
+      "endpoint": "hdc_loan_detail",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/hdc/accounts/loans/<int:loan_id>/close",
+      "endpoint": "hdc_loan_close",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "url": "/hdc/accounts/loans/<int:loan_id>/movement",
+      "endpoint": "hdc_loan_movement",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "url": "/hdc/accounts/loans/<int:loan_id>/reopen",
+      "endpoint": "hdc_loan_reopen",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "url": "/hdc/accounts/loans/<int:loan_id>/write-off",
+      "endpoint": "hdc_loan_write_off",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "url": "/hdc/accounts/loans/new",
+      "endpoint": "hdc_loan_new",
+      "methods": [
+        "GET",
+        "POST"
       ]
     },
     {
@@ -727,8 +819,43 @@
       ]
     },
     {
+      "url": "/hdc/api/public/project/<string:share_token>",
+      "endpoint": "hdc_api_public_project",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
       "url": "/hdc/api/row_actors",
       "endpoint": "hdc_api_row_actors",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/hdc/api/story/account/<int:account_id>",
+      "endpoint": "hdc_api_account_story",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/hdc/api/story/party/<int:party_id>",
+      "endpoint": "hdc_api_party_story",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/hdc/api/story/project/<int:pid>",
+      "endpoint": "hdc_api_project_story",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/hdc/api/story/supplier/<int:supplier_id>",
+      "endpoint": "hdc_api_supplier_story",
       "methods": [
         "GET"
       ]
@@ -858,6 +985,34 @@
       "endpoint": "hdc_cost_entries",
       "methods": [
         "GET"
+      ]
+    },
+    {
+      "url": "/hdc/data-health",
+      "endpoint": "hdc_data_health",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/hdc/data-health/repair-costs",
+      "endpoint": "hdc_data_health_repair_costs",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "url": "/hdc/data-health/restore-delivery/<int:delivery_id>",
+      "endpoint": "hdc_data_health_restore_delivery",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "url": "/hdc/data-health/void-usage/<int:usage_id>",
+      "endpoint": "hdc_data_health_void_usage",
+      "methods": [
+        "POST"
       ]
     },
     {
@@ -1127,6 +1282,27 @@
       ]
     },
     {
+      "url": "/hdc/parties/<int:party_id>/export.xlsx",
+      "endpoint": "hdc_party_ledger_export_xlsx",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/hdc/parties/<int:party_id>/print",
+      "endpoint": "hdc_party_ledger_print",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/hdc/parties/<int:party_id>/story",
+      "endpoint": "hdc_party_story",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
       "url": "/hdc/payroll",
       "endpoint": "hdc_payroll",
       "methods": [
@@ -1250,6 +1426,20 @@
       ]
     },
     {
+      "url": "/hdc/projects/<int:pid>/costs",
+      "endpoint": "hdc_project_costs",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/hdc/projects/<int:pid>/costs.csv",
+      "endpoint": "hdc_project_costs_csv",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
       "url": "/hdc/projects/<int:pid>/edit",
       "endpoint": "hdc_edit_project",
       "methods": [
@@ -1286,6 +1476,13 @@
       ]
     },
     {
+      "url": "/hdc/projects/<int:pid>/portal",
+      "endpoint": "hdc_project_portal_update",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
       "url": "/hdc/projects/<int:pid>/stage/add",
       "endpoint": "hdc_add_stage",
       "methods": [
@@ -1294,11 +1491,39 @@
       ]
     },
     {
+      "url": "/hdc/projects/<int:pid>/status",
+      "endpoint": "hdc_project_set_status",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "url": "/hdc/projects/<int:pid>/story",
+      "endpoint": "hdc_project_story",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
       "url": "/hdc/projects/add",
       "endpoint": "hdc_add_project",
       "methods": [
         "GET",
         "POST"
+      ]
+    },
+    {
+      "url": "/hdc/projects/export.xlsx",
+      "endpoint": "hdc_projects_export_xlsx",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/hdc/projects/print",
+      "endpoint": "hdc_projects_print",
+      "methods": [
+        "GET"
       ]
     },
     {
@@ -1333,6 +1558,41 @@
     {
       "url": "/hdc/purchase-v2/categories/assign",
       "endpoint": "hdc_purchase_v2_categories_assign",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "url": "/hdc/purchase-v2/categories/hierarchy",
+      "endpoint": "hdc_material_hierarchy",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/hdc/purchase-v2/categories/hierarchy/assign/<kind>/<int:material_id>",
+      "endpoint": "hdc_material_hierarchy_assign",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "url": "/hdc/purchase-v2/categories/hierarchy/subcategories",
+      "endpoint": "hdc_material_subcategory_create",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "url": "/hdc/purchase-v2/categories/hierarchy/subcategories/<int:subcategory_id>/delete",
+      "endpoint": "hdc_material_subcategory_delete",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "url": "/hdc/purchase-v2/categories/hierarchy/subcategories/<int:subcategory_id>/rename",
+      "endpoint": "hdc_material_subcategory_rename",
       "methods": [
         "POST"
       ]
@@ -1418,6 +1678,13 @@
       ]
     },
     {
+      "url": "/hdc/purchase-v2/purchases/<int:purchase_id>/chain",
+      "endpoint": "hdc_purchase_chain",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
       "url": "/hdc/purchase-v2/purchases/<int:purchase_id>/delete",
       "endpoint": "hdc_purchase_v2_purchase_delete",
       "methods": [
@@ -1434,6 +1701,13 @@
     {
       "url": "/hdc/purchase-v2/stock",
       "endpoint": "hdc_purchase_v2_stock",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/hdc/purchase-v2/supplier-project-statement",
+      "endpoint": "hdc_purchase_v2_supplier_project_statement",
       "methods": [
         "GET"
       ]
@@ -1482,10 +1756,24 @@
       ]
     },
     {
+      "url": "/hdc/purchase-v2/suppliers/<int:supplier_id>/export.xlsx",
+      "endpoint": "hdc_purchase_v2_supplier_export_xlsx",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
       "url": "/hdc/purchase-v2/suppliers/<int:supplier_id>/payment",
       "endpoint": "hdc_purchase_v2_supplier_payment",
       "methods": [
         "POST"
+      ]
+    },
+    {
+      "url": "/hdc/purchase-v2/suppliers/<int:supplier_id>/print",
+      "endpoint": "hdc_purchase_v2_supplier_print",
+      "methods": [
+        "GET"
       ]
     },
     {
@@ -1507,6 +1795,13 @@
       "endpoint": "hdc_purchase_v2_supplier_site_add",
       "methods": [
         "POST"
+      ]
+    },
+    {
+      "url": "/hdc/purchase-v2/suppliers/<int:supplier_id>/story",
+      "endpoint": "hdc_supplier_story",
+      "methods": [
+        "GET"
       ]
     },
     {
@@ -1582,6 +1877,20 @@
       ]
     },
     {
+      "url": "/hdc/reports/position",
+      "endpoint": "hdc_financial_position",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/hdc/reports/position.csv",
+      "endpoint": "hdc_financial_position_csv",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
       "url": "/hdc/reports/project/<int:pid>/csv",
       "endpoint": "hdc_project_report_csv",
       "methods": [
@@ -1598,6 +1907,13 @@
     {
       "url": "/hdc/reports/project/<int:pid>/xlsx",
       "endpoint": "hdc_project_report_xlsx",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/hdc/search",
+      "endpoint": "hdc_global_search",
       "methods": [
         "GET"
       ]
@@ -1650,6 +1966,20 @@
     {
       "url": "/hdc/stage/<int:sid>/ledger",
       "endpoint": "hdc_stage_ledger",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/hdc/stage/<int:sid>/ledger/export.xlsx",
+      "endpoint": "hdc_stage_ledger_export_xlsx",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/hdc/stage/<int:sid>/ledger/print",
+      "endpoint": "hdc_stage_ledger_print",
       "methods": [
         "GET"
       ]
@@ -1838,6 +2168,34 @@
       ]
     },
     {
+      "url": "/hdc/subcontractors/<int:sid>/edit",
+      "endpoint": "hdc_subcontractor_edit",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "url": "/hdc/subcontractors/<int:sid>/ledger/export.xlsx",
+      "endpoint": "hdc_subcontractor_ledger_export_xlsx",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/hdc/subcontractors/<int:sid>/ledger/print",
+      "endpoint": "hdc_subcontractor_ledger_print",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/hdc/subcontractors/<int:sid>/toggle",
+      "endpoint": "hdc_subcontractor_toggle",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
       "url": "/hdc/timekeeping",
       "endpoint": "hdc_attendance",
       "methods": [
@@ -1870,6 +2228,13 @@
     {
       "url": "/hdc/timekeeping/status",
       "endpoint": "hdc_timekeeping_status",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/hdc/today",
+      "endpoint": "hdc_today",
       "methods": [
         "GET"
       ]
@@ -2236,13 +2601,6 @@
       ]
     },
     {
-      "url": "/hdc/users/<int:user_id>/password",
-      "endpoint": "hdc_user_password_reveal",
-      "methods": [
-        "POST"
-      ]
-    },
-    {
       "url": "/hdc/users/access-data",
       "endpoint": "hdc_user_access_data",
       "methods": [
@@ -2302,6 +2660,20 @@
       ]
     },
     {
+      "url": "/hdc/workers/<int:wid>/ledger/export.xlsx",
+      "endpoint": "hdc_worker_ledger_export_xlsx",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/hdc/workers/<int:wid>/ledger/print",
+      "endpoint": "hdc_worker_ledger_print",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
       "url": "/hdc/workers/<int:wid>/payment",
       "endpoint": "hdc_worker_payment",
       "methods": [
@@ -2346,6 +2718,13 @@
       ]
     },
     {
+      "url": "/healthz",
+      "endpoint": "hdc_healthz",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
       "url": "/project-estimation",
       "endpoint": "hdc_project_estimation",
       "methods": [
@@ -2364,6 +2743,20 @@
       "endpoint": "hdc_project_estimation_save",
       "methods": [
         "POST"
+      ]
+    },
+    {
+      "url": "/v2",
+      "endpoint": "hdc_v2_shell",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/v2/demo",
+      "endpoint": "hdc_v2_shell",
+      "methods": [
+        "GET"
       ]
     }
   ],
@@ -2493,6 +2886,14 @@
       "table": "hdc_material_category"
     },
     {
+      "model": "MaterialClassification",
+      "table": "hdc_material_classification"
+    },
+    {
+      "model": "MaterialSubcategory",
+      "table": "hdc_material_subcategory"
+    },
+    {
       "model": "MaterialUsage",
       "table": "hdc_material_usage"
     },
@@ -2555,6 +2956,10 @@
     {
       "model": "PurchaseV2",
       "table": "hdc_purchase_v2"
+    },
+    {
+      "model": "RuntimeFlag",
+      "table": "hdc_runtime_flag"
     },
     {
       "model": "SharedExpense",
@@ -2753,6 +3158,9 @@
     "accounts/cashflow_reconciliation.html",
     "accounts/cashflow_register.html",
     "accounts/cashflow_report.html",
+    "accounts/loan_detail.html",
+    "accounts/loan_form.html",
+    "accounts/loans.html",
     "accounts/money_center.html",
     "accounts/new_transaction.html",
     "accounts/personal_expense_categories.html",
@@ -2791,6 +3199,7 @@
     "parties/_party_form_fields.html",
     "parties/parties_directory.html",
     "parties/party_ledger.html",
+    "parties/party_ledger_print.html",
     "payroll/payroll.html",
     "payroll/payroll_generate.html",
     "payroll/payroll_history.html",
@@ -2799,13 +3208,18 @@
     "projects/_stage_subcontractor_picker.html",
     "projects/add_project.html",
     "projects/edit_project.html",
+    "projects/project_costs.html",
     "projects/project_detail.html",
     "projects/project_report_print.html",
+    "projects/project_story.html",
     "projects/projects.html",
+    "projects/projects_print.html",
     "projects/stage_form.html",
     "projects/stage_ledger.html",
+    "projects/stage_ledger_print.html",
     "projects/stage_library.html",
     "projects/stage_overview.html",
+    "purchase/material_hierarchy.html",
     "purchase/purchase_v2.html",
     "purchase/purchase_v2_categories.html",
     "purchase/purchase_v2_delivered.html",
@@ -2815,19 +3229,28 @@
     "purchase/purchase_v2_purchases.html",
     "purchase/purchase_v2_stock.html",
     "purchase/purchase_v2_supplier_detail.html",
+    "purchase/purchase_v2_supplier_project.html",
     "purchase/purchase_v2_suppliers.html",
     "purchase/purchase_v2_suppliers_by_site.html",
     "purchase/purchase_v2_usage.html",
+    "purchase/supplier_ledger_print.html",
+    "reports/financial_position.html",
     "reports/reports.html",
     "reports/reports_glance.html",
     "settings/settings.html",
     "shared/_combo_field.html",
+    "shared/_cost_print_styles.html",
     "shared/_page_head.html",
     "shared/_pagination.html",
     "shared/_result_dialog.html",
     "shared/_section_nav.html",
+    "shared/_ui.html",
     "shared/base.html",
+    "shared/data_health.html",
     "shared/forbidden.html",
+    "shared/global_search.html",
+    "shared/story_timeline.html",
+    "shared/today.html",
     "shared_expenses/_nav.html",
     "shared_expenses/expense_detail.html",
     "shared_expenses/expense_form.html",
@@ -2838,6 +3261,7 @@
     "shared_expenses/settlements.html",
     "subcontractors/subcontractor_attendance.html",
     "subcontractors/subcontractor_ledger.html",
+    "subcontractors/subcontractor_ledger_print.html",
     "subcontractors/subcontractor_payment.html",
     "subcontractors/subcontractor_worker_ledger.html",
     "subcontractors/subcontractors.html",
@@ -2869,11 +3293,13 @@
     "users/_record_access_editor.html",
     "users/event_recorder.html",
     "users/users.html",
+    "v2/v2_app.html",
     "workers/labour_card.html",
     "workers/trades.html",
     "workers/worker_advance.html",
     "workers/worker_ledger.html",
     "workers/worker_ledger_entry_edit.html",
+    "workers/worker_ledger_print.html",
     "workers/worker_payment.html",
     "workers/worker_rate.html",
     "workers/worker_statement.html",
@@ -2889,6 +3315,7 @@
     "css/new_transaction.css",
     "css/responsive.css",
     "css/shared_expenses.css",
+    "css/tokens.css",
     "css/user_access.css",
     "img/company_logo.svg",
     "js/core/audit.js",
@@ -2909,9 +3336,13 @@
     "js/pages/purchase_delivery.js",
     "js/pages/shared_expenses.js",
     "js/pages/tool_audit.js",
+    "js/pages/tool_inventory.js",
     "js/pages/tool_photos.js",
     "js/pages/tool_txn.js",
     "js/pages/user_access.js",
+    "js/v2/api.js",
+    "js/v2/app.js",
+    "js/v2/components.js",
     "vendor/README.md",
     "vendor/bootstrap/LICENSE",
     "vendor/bootstrap/bootstrap.bundle.min.js",

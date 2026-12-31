@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <title>HDC — Fresh Start (v2)</title>
+  <style>
+    :root { --ink:#17202a; --muted:#5d6d7e; --line:#d5dbdb; --accent:#1a5276; --bg:#f4f6f7; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:var(--bg); }
+    header.topbar { display:flex; gap:1rem; align-items:center; padding:.6rem 1rem; background:var(--accent); color:#fff; }
+    header.topbar .brand { font-weight:700; }
+    header.topbar nav { display:flex; gap:.9rem; flex-wrap:wrap; }
+    header.topbar a { color:#d6eaf8; text-decoration:none; font-size:.92rem; }
+    header.topbar a:hover { text-decoration:underline; }
+    header.topbar .spacer { flex:1; }
+    main { max-width:1100px; margin:0 auto; padding:1rem; }
+    .card { background:#fff; border:1px solid var(--line); border-radius:8px; padding:1rem; margin-bottom:1rem; }
+    table { border-collapse:collapse; width:100%; }
+    th, td { text-align:left; padding:.45rem .6rem; border-bottom:1px solid var(--line); font-size:.95rem; }
+    th { color:var(--muted); font-weight:600; }
+    .meta-text { color:var(--muted); font-size:.85rem; margin-top:.5rem; }
+    input[type="text"], input[type="search"] { padding:.45rem .6rem; border:1px solid var(--line); border-radius:6px; font-size:.95rem; }
+    button { padding:.45rem .9rem; border:1px solid var(--accent); background:var(--accent); color:#fff; border-radius:6px; cursor:pointer; font-size:.92rem; }
+    button.secondary { background:#fff; color:var(--accent); }
+    button:disabled { opacity:.55; cursor:default; }
+    .row { display:flex; gap:.6rem; align-items:center; flex-wrap:wrap; }
+    .picker-results { list-style:none; margin:.4rem 0 0; padding:0; }
+    .picker-results li button { display:block; width:100%; text-align:left; background:#fff; color:var(--ink); border:1px solid var(--line); border-radius:0; }
+    .story-list { list-style:none; margin:0; padding:0; }
+    .story-list li { padding:.55rem .2rem; border-bottom:1px solid var(--line); }
+    .story-date { color:var(--muted); font-size:.82rem; margin-right:.5rem; }
+    .story-badge { background:#eaf2f8; color:var(--accent); border-radius:4px; padding:.05rem .4rem; font-size:.78rem; margin-right:.5rem; }
+    .story-detail { display:block; color:var(--muted); font-size:.88rem; margin-top:.15rem; }
+    .error-text { color:#b03a2e; font-size:.9rem; }
+    .dialog-backdrop { position:fixed; inset:0; background:rgba(20,30,40,.45); display:flex; align-items:center; justify-content:center; }
+    .dialog { background:#fff; border-radius:8px; padding:1.2rem; max-width:420px; width:92%; }
+    .dialog h3 { margin-top:0; }
+    .areas { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:1rem; }
+    .areas .card h3 { margin:.2rem 0 .4rem; }
+    .areas .card p { color:var(--muted); font-size:.88rem; margin:0; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <span class="brand">HDC <span aria-hidden="true">·</span> Fresh Start</span>
+    <nav aria-label="Main areas">
+      <a href="/v2">Home</a>
+      <a href="/v2/demo">Components demo</a>
+      <a href="{{ url_for('hdc_today') }}">Today (current app)</a>
+      <a href="{{ url_for('hdc_dashboard') }}">Dashboard (current app)</a>
+      <a href="{{ url_for('hdc_reports') }}">Reports (current app)</a>
+    </nav>
+    <span class="spacer"></span>
+    <a href="/hdc/logout">Log out</a>
+  </header>
+  <main id="v2-view"><p>Loading…</p></main>
+  <script src="{{ url_for('static', filename='hdc/js/v2/api.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='hdc/js/v2/components.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='hdc/js/v2/app.js') }}" defer></script>
+</body>
+</html>

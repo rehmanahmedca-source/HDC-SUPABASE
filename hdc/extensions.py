@@ -237,6 +237,12 @@ ACCESS_MATRIX = (
     # users, money writes finance-only.
     ('/api/v2/purchase',       'read',  {'admin', 'accountant', 'staff', 'manager'}),
     ('/api/v2/purchase',       'write', {'admin', 'accountant'}),
+    # Fresh Start /api/v1 + /v2 shell (Phase 1 foundations): same
+    # read/write role split as the operational APIs; the fine-grained
+    # preset checks live in hdc/services/api_common.py guards.
+    ('/api/v1',               'read',  {'admin', 'accountant', 'staff', 'manager'}),
+    ('/api/v1',               'write', {'admin', 'accountant', 'manager'}),
+    ('/v2',                   'read',  {'admin', 'accountant', 'staff', 'manager'}),
     # Estimation legacy aliases (/hdc/estimation is the canonical path).
     ('/project-estimation',    'read',  {'admin', 'accountant', 'staff', 'manager'}),
     ('/project-estimation',    'write', {'admin', 'accountant'}),
@@ -252,7 +258,7 @@ ACCESS_MATRIX_PUBLIC_PREFIXES = ('/hdc/login', '/hdc/logout', '/hdc_static', '/s
 # reason it is in route_access.PUBLIC_ENDPOINTS: a health check the deployment
 # cannot call is not a health check (PRD D5).  It answers with a status word
 # and a version only, so exposing it reveals nothing about the data.
-ACCESS_MATRIX_PUBLIC_EXACT = ('/', '/healthz')
+ACCESS_MATRIX_PUBLIC_EXACT = ('/', '/healthz', '/api/v1/health')
 
 
 # Matching is longest-prefix-wins, so a specific rule such as
