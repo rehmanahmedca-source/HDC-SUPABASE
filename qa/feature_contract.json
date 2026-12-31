@@ -164,6 +164,13 @@
       ]
     },
     {
+      "url": "/api/v1/money/accounts/<int:account_id>/story",
+      "endpoint": "api_v1_account_story",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
       "url": "/api/v1/money/categories",
       "endpoint": "api_v1_money_categories",
       "methods": [
@@ -208,6 +215,13 @@
     {
       "url": "/api/v1/money/workers",
       "endpoint": "api_v1_money_workers",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/api/v1/parties/<int:party_id>/story",
+      "endpoint": "api_v1_party_story",
       "methods": [
         "GET"
       ]
@@ -283,6 +297,13 @@
       ]
     },
     {
+      "url": "/api/v1/projects/<int:project_id>/story",
+      "endpoint": "api_v1_project_story",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
       "url": "/api/v1/projects/<int:project_id>/team",
       "endpoint": "api_v1_assign_team",
       "methods": [
@@ -346,6 +367,13 @@
       ]
     },
     {
+      "url": "/api/v1/search",
+      "endpoint": "api_v1_search",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
       "url": "/api/v1/stock",
       "endpoint": "api_v1_stock",
       "methods": [
@@ -399,6 +427,13 @@
       "endpoint": "api_v1_void_supplier",
       "methods": [
         "POST"
+      ]
+    },
+    {
+      "url": "/api/v1/today",
+      "endpoint": "api_v1_today",
+      "methods": [
+        "GET"
       ]
     },
     {
@@ -3062,6 +3097,13 @@
     },
     {
       "url": "/v2/stock",
+      "endpoint": "hdc_v2_shell",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/v2/today",
       "endpoint": "hdc_v2_shell",
       "methods": [
         "GET"

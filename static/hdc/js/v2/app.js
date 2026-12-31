@@ -21,7 +21,7 @@
     C.clear(view);
     var areas = C.el('div', null, 'areas');
     [
-      ['Today', 'What happened today, and what needs attention. Lands in Phase 5.'],
+      ['Today', 'What happened today, and what needs attention. Live in Phase 5 — open the Today tab.']
       ['Projects', 'Project + stages + team in one sitting. Live in Phase 2 — open the Projects tab.'],
       ['People', 'One person, one record, every role. Live in Phase 2 — open the People tab.'],
       ['Stock', 'Order → receive → use, chained. Live in Phase 3 — open the Stock tab.'],
@@ -1085,6 +1085,144 @@
     loadJournal();
   }
 
+  function mountToday(view) {
+    C.clear(view);
+    var rs = function (minor) {
+      return 'Rs ' + (Number(minor || 0) / 100).toLocaleString('en-PK');
+    };
+
+    /* ---- Global search: "where is this record?" ------------------- */
+    var searchCard = card('Find a record — search everything');
+    var searchBox = C.el('input');
+    searchBox.type = 'search';
+    searchBox.placeholder = 'PO #, material, supplier, project, amount, date…';
+    searchBox.style.minWidth = '320px';
+    searchCard.appendChild(searchBox);
+    var searchResults = C.el('div');
+    searchCard.appendChild(searchResults);
+    view.appendChild(searchCard);
+
+    var searchTimer = null;
+    searchBox.addEventListener('input', function () {
+      if (searchTimer) clearTimeout(searchTimer);
+      var q = searchBox.value.trim();
+      searchTimer = setTimeout(function () { runSearch(q); }, 300);
+    });
+
+    function runSearch(q) {
+      C.clear(searchResults);
+      if (!q) return;
+      window.V2API.get('/search?q=' + encodeURIComponent(q)).then(function (res) {
+        var groups = (res && res.groups) || [];
+        if (!groups.length) {
+          searchResults.appendChild(C.el('p', 'Nothing found for "' + q + '".'));
+          return;
+        }
+        groups.forEach(function (g) {
+          var head = C.el('h3', g.label + ' (' + g.total + ')');
+          searchResults.appendChild(head);
+          var list = C.el('ul', null, 'story-list');
+          (g.results || []).forEach(function (r) {
+            var li = C.el('li');
+            var a = C.el('a', r.title);
+            a.href = r.url;
+            li.appendChild(a);
+            if (r.detail) li.appendChild(C.el('span', r.detail, 'story-detail'));
+            list.appendChild(li);
+          });
+          searchResults.appendChild(list);
+        });
+      }).catch(function (e) {
+        searchResults.appendChild(C.el('p', 'Search unavailable: ' + e.message));
+      });
+    }
+
+    /* ---- Happened today ------------------------------------------- */
+    var happenedCard = card('Happened today');
+    var happenedMount = C.el('div', 'Loading…');
+    happenedCard.appendChild(happenedMount);
+    view.appendChild(happenedCard);
+
+    /* ---- Needs attention ------------------------------------------ */
+    var attentionCard = card('Needs attention');
+    var attentionMount = C.el('div', 'Loading…');
+    attentionCard.appendChild(attentionMount);
+    view.appendChild(attentionCard);
+
+    function renderRows(mount, rows, emptyText) {
+      C.clear(mount);
+      if (!rows || !rows.length) {
+        mount.appendChild(C.el('p', emptyText));
+        return;
+      }
+      var list = C.el('ul', null, 'story-list');
+      rows.forEach(function (r) {
+        var li = C.el('li');
+        if (r.url) {
+          var a = C.el('a', r.title);
+          a.href = r.url;
+          li.appendChild(a);
+        } else {
+          li.appendChild(C.el('span', r.title));
+        }
+        if (r.detail) li.appendChild(C.el('span', r.detail, 'story-detail'));
+        list.appendChild(li);
+      });
+      mount.appendChild(list);
+    }
+
+    window.V2API.get('/today').then(function (data) {
+      C.clear(happenedMount);
+      var happened = data.happened || {};
+      [
+        ['Purchases', happened.purchases],
+        ['Deliveries', happened.deliveries],
+        ['Usages', happened.usages]
+      ].forEach(function (pair) {
+        var section = pair[1] || {};
+        var head = C.el('h3', pair[0] + ' (' + (section.count || 0) + ')');
+        happenedMount.appendChild(head);
+        var rowsMount = C.el('div');
+        happenedMount.appendChild(rowsMount);
+        renderRows(rowsMount, section.rows, 'Nothing today.');
+      });
+      var money = happened.money || {};
+      var moneyHead = C.el('h3',
+        'Money (' + (money.count || 0) + ') — in ' + rs(money.in_minor)
+        + ' · out ' + rs(money.out_minor));
+      happenedMount.appendChild(moneyHead);
+      var moneyMount = C.el('div');
+      happenedMount.appendChild(moneyMount);
+      renderRows(moneyMount, money.rows, 'No money moved today.');
+
+      var attention = data.attention || {};
+      C.clear(attentionMount);
+      [
+        ['Still to be delivered', attention.pending_deliveries, 'value_minor'],
+        ['Delivered but unused stock', attention.unused_stock, 'value_minor'],
+        ['Unpaid suppliers', attention.unpaid_suppliers, 'value_minor'],
+        ['Loans due', attention.loans_due, null]
+      ].forEach(function (triple) {
+        var section = triple[1];
+        if (!section || !section.count) return;
+        var suffix = triple[2]
+          ? ' — ' + rs(section[triple[2]]) + ' at stake'
+          : '';
+        var head = C.el('h3', triple[0] + ' (' + section.count + ')' + suffix);
+        attentionMount.appendChild(head);
+        var rowsMount = C.el('div');
+        attentionMount.appendChild(rowsMount);
+        renderRows(rowsMount, section.rows, '');
+      });
+      if (!attentionMount.children.length) {
+        attentionMount.appendChild(C.el('p', 'Nothing needs attention.'));
+      }
+    }).catch(function (e) {
+      happenedMount.textContent = 'Today unavailable: ' + e.message;
+      attentionMount.textContent = 'Today unavailable: ' + e.message;
+    });
+  }
+
   var view = document.getElementById('v2-view');
   if (!view) return;
   var path = window.location.pathname;
@@ -1094,5 +1232,6 @@
   else if (path.indexOf('/v2/materials') === 0) mountMaterials(view);
   else if (path.indexOf('/v2/stock') === 0) mountStock(view);
   else if (path.indexOf('/v2/money') === 0) mountMoney(view);
+  else if (path.indexOf('/v2/today') === 0) mountToday(view);
   else mountShell(view);
 })();
