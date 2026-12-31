@@ -860,9 +860,13 @@ class PurchaseBatchEntryTest(IsolatedAppTest):
         self.assertNotIn('2026-04-05', march)
 
         # April-only range for supplier A: nothing happened, item absent.
+        # (The material name still appears in the Material filter dropdown,
+        # so check only the statement table below that heading.)
         april = body(f"supplier_id={ids['sup_a']}&project_id={self.proj_id}"
                      "&date_from=2026-04-01&date_to=2026-04-30")
-        self.assertNotIn('Stmt Cement', april)
+        april_table = april.split('Material Statement', 1)[-1]
+        self.assertNotIn('Stmt Cement', april_table)
+        self.assertIn('No material data', april_table)
 
         # Supplier B, no date range: PO2 partly delivered, unused.
         sup_b_body = body(f"supplier_id={ids['sup_b']}&project_id={self.proj_id}")
@@ -871,6 +875,111 @@ class PurchaseBatchEntryTest(IsolatedAppTest):
         self.assertIn('Unused', sup_b_body)
         self.assertIn('2026-04-05', sup_b_body)
         self.assertIn('Rs 1,800', sup_b_body)  # delivered 3 x 600 = balance
+
+    def test_supplier_project_statement_material_and_quick_views(self):
+        # Four items in four different situations, same supplier/project:
+        # A partly used (balance left, delivery pending),
+        # B purchased but never delivered,
+        # C fully delivered and fully used,
+        # D delivered but never used (delivery pending).
+        with self.app.app_context():
+            mats = {key: MaterialV2(name=f'QV {label}', unit='PCS')
+                    for key, label in [('a', 'Alpha'), ('b', 'Bravo'),
+                                       ('c', 'Charlie'), ('d', 'Delta')]}
+            db.session.add_all(mats.values())
+            db.session.flush()
+
+            def po(mat, qty, rate, day):
+                row = PurchaseV2(supplier_id=self.sup_id, material_id=mat.id,
+                                 project_id=self.proj_id, stage_id=self.stage_id,
+                                 quantity=qty, unit_price=rate,
+                                 total_amount=qty * rate,
+                                 payment_status='unpaid', date=date(2026, 5, day))
+                db.session.add(row)
+                db.session.flush()
+                return row
+
+            po_a = po(mats['a'], 10.0, 500.0, 1)   # del 6, used 4 -> bal 2
+            po_b = po(mats['b'], 5.0, 600.0, 1)    # del 0         -> pending
+            po_c = po(mats['c'], 8.0, 100.0, 1)    # del 8, used 8 -> done
+            po_d = po(mats['d'], 5.0, 200.0, 1)    # del 3, used 0 -> bal 3
+            db.session.add_all([
+                Delivery(purchase_id=po_a.id, material_id=mats['a'].id,
+                         project_id=self.proj_id, stage_id=self.stage_id,
+                         quantity=6.0, date=date(2026, 5, 2)),
+                Delivery(purchase_id=po_c.id, material_id=mats['c'].id,
+                         project_id=self.proj_id, stage_id=self.stage_id,
+                         quantity=8.0, date=date(2026, 5, 2)),
+                Delivery(purchase_id=po_d.id, material_id=mats['d'].id,
+                         project_id=self.proj_id, stage_id=self.stage_id,
+                         quantity=3.0, date=date(2026, 5, 2)),
+                UsageLogV2(purchase_id=po_a.id, material_id=mats['a'].id,
+                           project_id=self.proj_id, stage_id=self.stage_id,
+                           quantity=4.0, cost=2000.0, date=date(2026, 5, 3)),
+                UsageLogV2(purchase_id=po_c.id, material_id=mats['c'].id,
+                           project_id=self.proj_id, stage_id=self.stage_id,
+                           quantity=8.0, cost=800.0, date=date(2026, 5, 3)),
+            ])
+            db.session.commit()
+            ids = {k: v.id for k, v in mats.items()}
+            base = f"supplier_id={self.sup_id}&project_id={self.proj_id}"
+
+        def section(params):
+            resp = self.client.get('/hdc/purchase-v2/supplier-project-statement?' + params)
+            self.assertEqual(resp.status_code, 200)
+            text = resp.get_data(as_text=True)
+            # Material names also live in the filter dropdown; the table
+            # and pills start after the "Material Statement" heading.
+            return text, text.split('Material Statement', 1)[-1]
+
+        # Pill counts over the full scope: all 4 purchased, 3 delivered,
+        # 2 used, 2 unused (A + D), 3 pending (A + B + D).
+        _, sec = section(base)
+        for label, count in [('All Items (4)', None), ('Purchased (4)', None),
+                             ('Delivered (3)', None), ('Used (2)', None),
+                             ('Unused (2)', None), ('Pending Delivery (3)', None)]:
+            self.assertIn(label, sec)
+
+        cases = [
+            ('purchased', {ids['a'], ids['b'], ids['c'], ids['d']}),
+            ('delivered', {ids['a'], ids['c'], ids['d']}),
+            ('used', {ids['a'], ids['c']}),
+            ('unused', {ids['a'], ids['d']}),
+            ('pending', {ids['a'], ids['b'], ids['d']}),
+        ]
+        names = {ids['a']: 'QV Alpha', ids['b']: 'QV Bravo',
+                 ids['c']: 'QV Charlie', ids['d']: 'QV Delta'}
+        for view, present in cases:
+            _, sec = section(f"{base}&view={view}")
+            for mid, name in names.items():
+                if mid in present:
+                    self.assertIn(name, sec, f'{view}: {name} should show')
+                else:
+                    self.assertNotIn(name, sec, f'{view}: {name} should hide')
+
+        # Unused view: header totals match only the visible rows.
+        # A balance 2 x 500 = 1,000; D balance 3 x 200 = 600 -> 1,600.
+        full, _ = section(f"{base}&view=unused")
+        self.assertIn('Balance: Rs 1,600', full)
+        self.assertIn(f'supplier_id={self.sup_id}', full)
+        self.assertIn('view=unused', full)
+
+        # Material filter isolates one item, and combines with views.
+        _, sec = section(f"{base}&material_id={ids['c']}")
+        self.assertIn('QV Charlie', sec)
+        for name in names.values():
+            if name != 'QV Charlie':
+                self.assertNotIn(name, sec)
+        _, sec = section(f"{base}&material_id={ids['a']}&view=unused")
+        self.assertIn('QV Alpha', sec)
+        _, sec = section(f"{base}&material_id={ids['c']}&view=unused")
+        self.assertNotIn('QV Charlie', sec)
+        self.assertIn('No material data', sec)
+
+        # Unknown view falls back to all items instead of erroring.
+        _, sec = section(f"{base}&view=bogus")
+        for name in names.values():
+            self.assertIn(name, sec)
 
 
 if __name__ == '__main__':
