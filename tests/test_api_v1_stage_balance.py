@@ -125,10 +125,19 @@ class ApiV1StageBalanceTest(IsolatedAppTest):
 
     def test_v2_scripts_are_cache_busted(self):
         # A stale cached app.js once hid the whole card from the owner.
+        # The script URLs must also RESOLVE: Flask's static folder is
+        # static/hdc at /hdc_static, so the filename is js/v2/... — an
+        # 'hdc/js/v2/...' filename 404s (/hdc_static/hdc/js/v2/...) and
+        # every /v2 page sits on "Loading…" (found by screen E2E: the
+        # HTML crawl never fetched subresources).
         resp = self.client.get('/v2/stock')
         self.assertEqual(resp.status_code, 200)
         body = resp.get_data(as_text=True)
-        self.assertIn('hdc/js/v2/app.js?v=', body)
+        self.assertIn('/hdc_static/js/v2/app.js?v=', body)
+        self.assertNotIn('/hdc_static/hdc/', body)
+        for name in ('api.js', 'components.js', 'app.js'):
+            r = self.client.get(f'/hdc_static/js/v2/{name}')
+            self.assertEqual(r.status_code, 200, name)
 
     def test_legacy_sidebar_links_to_new_stock_page(self):
         from hdc.core.navigation import build_sections
