@@ -83,9 +83,14 @@ class RouteAccessTableTest(unittest.TestCase):
         D5 — a health check that requires a session cannot be called by the
         deployment that needs it, and it returns a status word and nothing else.
         """
+        # Fresh Start Phase 1 (2026-12-28): 'api_v1_health' joins the
+        # surface deliberately. Like hdc_healthz it answers only a
+        # status word + DB-liveness boolean under /api/v1/health; no
+        # data, no session, nothing else is reachable unauthenticated.
         self.assertEqual(
             set(ra.PUBLIC_ENDPOINTS),
-            {'hdc_login', 'hdc_logout', 'hdc_root', 'hdc_healthz'},
+            {'hdc_login', 'hdc_logout', 'hdc_root', 'hdc_healthz',
+             'api_v1_health'},
             'public surface changed — confirm it is intentional',
         )
 

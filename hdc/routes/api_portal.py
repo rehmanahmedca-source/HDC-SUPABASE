@@ -17,7 +17,7 @@ from collections import defaultdict
 from flask import flash, jsonify, redirect, request, url_for
 from flask_login import login_required
 
-from hdc.extensions import db
+from hdc.extensions import _money_write_required, db
 from hdc.models.accounts import OwnerPayment
 from hdc.models.materials import MaterialUsage, MaterialV2, UsageLogV2
 from hdc.models.projects import Project
@@ -187,6 +187,7 @@ def register(app):
         return resp
 
     @app.route('/hdc/projects/<int:pid>/portal', methods=['POST'])
+    @_money_write_required()
     @login_required
     def hdc_project_portal_update(pid):
         p = Project.query.get_or_404(pid)

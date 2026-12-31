@@ -21,10 +21,14 @@ ROUTES = os.path.join(BASE, "hdc", "routes")
 STATIC_JS = os.path.join(BASE, "static", "hdc", "js")
 
 DOMAIN_OF = {
+    "v2": ["v2_app.html"],
     "shared": ["base.html", "_pagination.html", "_combo_field.html", "forbidden.html",
                "_result_dialog.html", "_page_head.html", "_section_nav.html",
                # PRD C1+C2: the shared page skeleton and component macros.
-               "_ui.html"],
+               "_ui.html",
+               # Fresh Start Phases 3-6 additions (search/today/stories/data-health).
+               "today.html", "global_search.html", "story_timeline.html",
+               "data_health.html", "_cost_print_styles.html"],
     "auth": ["login.html", "access_home.html"],
     # workflow_guide.html is the "Start here" macro block included by
     # dashboard.html — it lives in dashboard/ so keep it in this domain.
@@ -34,18 +38,21 @@ DOMAIN_OF = {
                  "project_costs.html",
                  "stage_form.html", "stage_ledger.html",
                  "stage_library.html", "stage_overview.html",
-                 "_stage_subcontractor_picker.html"],
+                 "_stage_subcontractor_picker.html",
+                 "project_story.html", "projects_print.html", "stage_ledger_print.html"],
     "subcontractors": ["subcontractors.html", "subcontractor_ledger.html",
                        "subcontractor_payment.html",
                        "subcontractor_attendance.html",
-                       "subcontractor_worker_ledger.html"],
+                       "subcontractor_worker_ledger.html",
+                       "subcontractor_ledger_print.html"],
     "workers": ["workers.html", "trades.html", "worker_ledger.html",
                 # Worker statement — the printable month sheet
                 "worker_statement.html",
                 # Labour Card — site-wise days/overtime/amount + payable
                 "labour_card.html",
                 "worker_advance.html", "worker_payment.html",
-                "worker_ledger_entry_edit.html", "worker_rate.html"],
+                "worker_ledger_entry_edit.html", "worker_rate.html",
+                "worker_ledger_print.html"],
     "timekeeping": ["timekeeping.html", "timekeeping_edit.html",
                     "timekeeping_status.html", "attendance.html"],
     "payroll": ["payroll.html", "payroll_generate.html",
@@ -72,14 +79,16 @@ DOMAIN_OF = {
                  # supplier ⇄ site / supplier ⇄ material tracking.
                  "purchase_v2_categories.html", "purchase_v2_items.html",
                  "purchase_v2_item_detail.html",
-                 "purchase_v2_suppliers_by_site.html"],
+                 "purchase_v2_suppliers_by_site.html",
+                 "material_hierarchy.html", "purchase_v2_supplier_project.html",
+                 "supplier_ledger_print.html"],
     "estimation": ["estimation.html", "project_estimation.html",
                    "formulas.html"],
     # Parties — the counterparty directory (sidebar → Parties), the shared
     # Add/Edit field set, and the per-party ledger.
     "parties": ["parties_directory.html",
                 "_party_form_fields.html",
-                "party_ledger.html"],
+                "party_ledger.html", "party_ledger_print.html"],
     # Shared Expenses — ledgers, the party directory, settlements and report.
     # (``expenses.html`` lives in both this folder and the expenses domain;
     # the basename is already mapped there, so it is not listed twice.)

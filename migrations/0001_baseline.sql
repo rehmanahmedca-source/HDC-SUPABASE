@@ -1,0 +1,14 @@
+-- 0001_baseline — adoption marker for the versioned-migration system.
+--
+-- The existing production schema (95 tables, historically created and
+-- healed at application startup by hdc/extensions.py) IS the baseline
+-- as of Fresh Start Phase 1 (2026-12-28). Applying this file records
+-- that fact in schema_migrations; it intentionally changes no tables.
+--
+-- From here on:
+--   * every schema change is a new NNNN_name.sql file, applied at
+--     deploy time by scripts/migrate.py — never at app startup;
+--   * applied migrations are immutable (the runner verifies checksums);
+--   * data repairs are NOT migrations — they go through the Data
+--     Health preview/approve flow (PRD Fresh Start §10/§11, W5 fix).
+SELECT 1;
