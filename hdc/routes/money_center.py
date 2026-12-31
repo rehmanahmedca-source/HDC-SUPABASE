@@ -30,6 +30,7 @@ from sqlalchemy import func
 from flask_login import current_user, login_required
 
 from hdc.extensions import _admin_only, db
+from hdc.services.listing import apply_search, page_meta
 from hdc.services.accounts import (
     _account_intent_field_matrix,
     _create_accounts_transaction_with_sync,
@@ -403,13 +404,23 @@ def register(app):
             return jsonify(ok=False, message='Admin access required.'), 403
         try:
             from hdc.models.subcontract import Subcontractor
-            subs = Subcontractor.query.filter(Subcontractor.active_status.isnot(False)).order_by(Subcontractor.name.asc()).limit(500).all()
+            subs_q = (Subcontractor.query
+                      .filter(Subcontractor.active_status.isnot(False))
+                      .order_by(Subcontractor.name.asc()))
+            # Phase 5 shared list pattern: optional ?q= search + honest
+            # total/showing meta alongside the unchanged items shape.
+            subs_q = apply_search(subs_q, [Subcontractor.name,
+                                           Subcontractor.subcontractor_code],
+                                  request.args.get('q'))
+            subs_total = subs_q.count()
+            subs = subs_q.limit(500).all()
             items = []
             for s in subs:
                 code = s.subcontractor_code or 'SUB-{}'.format(s.id)
                 label = '{} ({})'.format(s.name, code)
                 items.append({'id': s.id, 'name': s.name, 'label': label, 'code': code, 'project_id': s.project_id, 'stage_id': s.stage_id})
-            return jsonify(ok=True, items=items)
+            return jsonify(ok=True, items=items,
+                           **page_meta(subs_total, 1, 500, shown=len(items)))
         except Exception as ex:
             return jsonify(ok=False, message=str(ex), items=[])
 

@@ -102,6 +102,7 @@ class StoryPagesTest(IsolatedAppTest):
             self.cash_id = cash.id
             self.lender_id = lender.id
             self.po_id = po.id
+            self.proj_id = proj.id
 
     def test_supplier_story_reads_in_sequence(self):
         resp = self.client.get(f'/hdc/purchase-v2/suppliers/{self.sup_id}/story')
@@ -279,6 +280,80 @@ class StoryPagesTest(IsolatedAppTest):
         text = resp.get_data(as_text=True)
         self.assertIn('NullFlag Subcontractor', text)
         self.assertNotIn('Hidden Subcontractor', text)
+
+    def test_listing_helpers_and_story_api(self):
+        from hdc.services.listing import page_meta, paginate_list, parse_pagination
+        page, per_page = parse_pagination({'page': '2', 'per_page': '10'})
+        self.assertEqual((page, per_page), (2, 10))
+        page, per_page = parse_pagination({'page': 'x', 'per_page': '99999'},
+                                          default_per_page=25, max_per_page=100)
+        self.assertEqual((page, per_page), (1, 100))
+        sliced, meta = paginate_list(list(range(30)), page=2, per_page=10)
+        self.assertEqual(sliced, list(range(10, 20)))
+        self.assertEqual(meta['total'], 30)
+        self.assertEqual(meta['showing_text'], 'Showing 11–20 of 30')
+        self.assertEqual(page_meta(0, 1, 25)['showing_text'], 'Showing 0 of 0')
+
+        # Project story API: same engine events, plain JSON, paged.
+        resp = self.client.get(f'/hdc/api/story/project/{self.proj_id}')
+        self.assertEqual(resp.status_code, 200)
+        data = resp.get_json()
+        self.assertTrue(data['ok'])
+        self.assertEqual(data['entity']['type'], 'project')
+        self.assertEqual(data['meta']['total'], len(data['events']))
+        self.assertTrue(data['events'][0]['title'].startswith('Ordered 10.00'))
+        self.assertEqual(data['events'][0]['date'], '2026-03-01')
+        self.assertEqual(data['totals']['purchased'], 5000.0)
+        # Pagination: page 2 of 1-per-page is the delivery event.
+        resp = self.client.get(f'/hdc/api/story/project/{self.proj_id}',
+                               query_string={'per_page': 1, 'page': 2})
+        data = resp.get_json()
+        self.assertEqual(len(data['events']), 1)
+        self.assertTrue(data['events'][0]['title'].startswith('Received 6.00'))
+        self.assertEqual(data['meta']['pages'], data['meta']['total'])
+        # Newest first flips.
+        resp = self.client.get(f'/hdc/api/story/project/{self.proj_id}',
+                               query_string={'order': 'new'})
+        self.assertTrue(resp.get_json()['events'][0]['title'].startswith('Client paid')
+                        or resp.get_json()['events'][0]['title'].startswith('Used'))
+        # Supplier / account / party APIs share the shape.
+        data = self.client.get(f'/hdc/api/story/supplier/{self.sup_id}').get_json()
+        self.assertEqual(data['totals']['paid'], 3000.0)
+        data = self.client.get(f'/hdc/api/story/account/{self.cash_id}').get_json()
+        self.assertEqual(data['totals']['money_in'], 107000.0)
+        data = self.client.get(f'/hdc/api/story/party/{self.lender_id}').get_json()
+        self.assertEqual(data['totals']['received'], 107000.0)
+        self.assertTrue(any(e['kind'] == 'loan taken' for e in data['events']))
+        # Unknown entity -> JSON 404, not an HTML error page.
+        resp = self.client.get('/hdc/api/story/project/999999')
+        self.assertEqual(resp.status_code, 404)
+        self.assertFalse(resp.get_json()['ok'])
+
+    def test_materials_export_uses_real_purchases_when_legacy_empty(self):
+        resp = self.client.get('/hdc/reports/export/materials')
+        self.assertEqual(resp.status_code, 200)
+        body = resp.get_data(as_text=True)
+        self.assertIn('Story Steel', body)
+        self.assertIn('Story Supplier', body)
+        self.assertIn('Story Site', body)
+
+    def test_subcontractor_options_search_and_meta(self):
+        from hdc.models.subcontract import Subcontractor
+        with self.app.app_context():
+            db.session.add_all([
+                Subcontractor(name='NullFlag Subcontractor', active_status=None),
+                Subcontractor(name='Other Subcontractor', active_status=True),
+            ])
+            db.session.commit()
+        resp = self.client.get('/hdc/api/subcontractors',
+                               query_string={'q': 'NullFlag'})
+        self.assertEqual(resp.status_code, 200)
+        data = resp.get_json()
+        self.assertTrue(data['ok'])
+        self.assertEqual(data['total'], 1)
+        self.assertEqual(len(data['items']), 1)
+        self.assertIn('NullFlag Subcontractor', data['items'][0]['name'])
+        self.assertIn('Showing 1–1 of 1', data['showing_text'])
 
     def test_story_engine_shared_shape_and_order(self):
         # Phase 2: one engine behind all four story pages. Pin the shared
