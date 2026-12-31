@@ -3,6 +3,12 @@
 {% block page_heading %}Dashboard{% endblock %}
 
 {% block content %}
+<div class="card hdc-card mt-1 mb-3">
+    <div class="card-body py-2 d-flex flex-wrap gap-2 align-items-center justify-content-between">
+        <span><i class="fas fa-calendar-day me-2"></i><strong>Start here:</strong> what happened today, and what needs your attention (pending deliveries, payments, loans due).</span>
+        <a class="btn btn-sm btn-dark" href="{{ url_for('hdc_today') }}">Open Today <i class="fas fa-arrow-right ms-1"></i></a>
+    </div>
+</div>
 {% include "dashboard/workflow_guide.html" %}
 <!-- KPI CARDS -->
 <div class="row g-3 mt-1">

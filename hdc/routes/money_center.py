@@ -403,7 +403,7 @@ def register(app):
             return jsonify(ok=False, message='Admin access required.'), 403
         try:
             from hdc.models.subcontract import Subcontractor
-            subs = Subcontractor.query.filter(Subcontractor.active_status == True).order_by(Subcontractor.name.asc()).limit(500).all()
+            subs = Subcontractor.query.filter(Subcontractor.active_status.isnot(False)).order_by(Subcontractor.name.asc()).limit(500).all()
             items = []
             for s in subs:
                 code = s.subcontractor_code or 'SUB-{}'.format(s.id)

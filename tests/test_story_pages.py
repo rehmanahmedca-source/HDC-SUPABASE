@@ -220,6 +220,66 @@ class StoryPagesTest(IsolatedAppTest):
         self.assertIn(f'/hdc/purchase-v2/purchases/{self.po_id}/chain',
                       page.get_data(as_text=True))
 
+    def test_today_page_attention_lists(self):
+        from datetime import timedelta
+
+        from hdc.models.subcontract import Subcontractor
+        from hdc.utils.dates import _pkt_today
+        with self.app.app_context():
+            # Supplier owes-ledger: billed 5,000 (the PO), paid only 3,000
+            # in setUp -> Rs 2,000 to pay.
+            db.session.add(SupplierLedger(
+                supplier_id=self.sup_id, entry_type='debit', amount=5000.0,
+                reference_type='purchase', reference_id=self.po_id,
+                created_at=datetime(2026, 3, 1, 9, 0)))
+            # An overdue loan (due yesterday, money still out). It needs
+            # its disbursement movement, or outstanding computes to 0.
+            overdue = Loan(
+                loan_code='LN-STORY-OVERDUE', direction='received',
+                party_id=self.lender_id, party_name='Story Lender',
+                party_type='lender', principal=10000.0,
+                principal_minor=1000000, start_date=_pkt_today() - timedelta(days=40),
+                due_date=_pkt_today() - timedelta(days=1),
+                status='open')
+            db.session.add(overdue)
+            db.session.flush()
+            cash_acc = Account.query.filter_by(name='Story Cash').one()
+            db.session.add(LoanMovement(
+                loan_id=overdue.id, kind='disbursement',
+                date=_pkt_today() - timedelta(days=40), account_id=cash_acc.id,
+                amount=10000.0, amount_minor=1000000,
+                principal_amount=10000.0, principal_amount_minor=1000000,
+                interest_amount=0.0, source_type='manual', is_void=False))
+            # Legacy subcontractor with the active flag unset (null).
+            db.session.add_all([
+                Subcontractor(name='NullFlag Subcontractor', active_status=None),
+                Subcontractor(name='Hidden Subcontractor', active_status=False),
+            ])
+            db.session.commit()
+
+        resp = self.client.get('/hdc/today')
+        self.assertEqual(resp.status_code, 200)
+        body = resp.get_data(as_text=True)
+        self.assertIn('What happened today', body)
+        self.assertIn('Needs your attention', body)
+        # Pending delivery: ordered 10, received 6 -> 4 still to come.
+        self.assertIn('still to come', body)
+        self.assertIn('4.00 KG Story Steel', body)
+        # Unused stock: delivered 6, used 4 -> 2 still unused.
+        self.assertIn('still unused', body)
+        # Supplier to pay Rs 2,000.
+        self.assertIn('to pay Rs 2,000', body)
+        # Overdue loan is flagged.
+        self.assertIn('OVERDUE since', body)
+        self.assertIn('LN-STORY-OVERDUE', body)
+
+        # Null-flag subcontractor appears in pickers; explicit False does not.
+        resp = self.client.get('/hdc/api/subcontractors')
+        self.assertEqual(resp.status_code, 200)
+        text = resp.get_data(as_text=True)
+        self.assertIn('NullFlag Subcontractor', text)
+        self.assertNotIn('Hidden Subcontractor', text)
+
     def test_story_engine_shared_shape_and_order(self):
         # Phase 2: one engine behind all four story pages. Pin the shared
         # event shape, ordering/grouping, actor handling and plain form.

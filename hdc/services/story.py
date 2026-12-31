@@ -772,3 +772,208 @@ def search_records(query):
         groups.append(g)
 
     return {'query': q, 'amount': amount, 'date': search_date, 'groups': groups}
+
+
+# ---------------------------------------------------------------------------
+# Today overview (Phase 4) — what happened today + what needs attention.
+# ---------------------------------------------------------------------------
+
+def today_overview():
+    """Today page data: today's events and the attention list.
+
+    Returns plain dicts with ready-to-open URLs. Read-only; every figure
+    counts live rows only (voided rows never inflate a count).
+    """
+    from hdc.services.accounts import _account_tx_direction_for_type
+
+    today = _pkt_today()
+
+    def _item(title, detail, url):
+        return {'title': title, 'detail': detail, 'url': url}
+
+    # --- What happened today ---------------------------------------------------
+    po_q = PurchaseV2.query.filter(PurchaseV2.date == today, PurchaseV2.is_void == False)
+    purchases_today = []
+    for po in po_q.order_by(PurchaseV2.id.desc()).limit(5).all():
+        mat = po.material
+        purchases_today.append(_item(
+            f"Ordered {fmt_qty(po.quantity)} {(mat.unit if mat else '') or ''} {(mat.name if mat else 'Item')}",
+            ' · '.join(x for x in [po.supplier.name if po.supplier else '', fmt_rs(po.total_amount)] if x),
+            url_for('hdc_purchase_chain', purchase_id=po.id)))
+
+    de_q = Delivery.query.filter(Delivery.date == today, Delivery.is_void == False)
+    deliveries_today = []
+    for d in de_q.order_by(Delivery.id.desc()).limit(5).all():
+        mat = d.material
+        deliveries_today.append(_item(
+            f"Received {fmt_qty(d.quantity)} {(mat.unit if mat else '') or ''} {(mat.name if mat else 'Item')}",
+            f"PO #{d.purchase_id}",
+            url_for('hdc_purchase_chain', purchase_id=d.purchase_id)))
+
+    us_q = UsageLogV2.query.filter(UsageLogV2.date == today, UsageLogV2.is_void == False)
+    usages_today = []
+    for u in us_q.order_by(UsageLogV2.id.desc()).limit(5).all():
+        mat = u.material
+        usages_today.append(_item(
+            f"Used {fmt_qty(u.quantity)} {(mat.unit if mat else '') or ''} {(mat.name if mat else 'Item')} — {fmt_rs(u.cost)}",
+            f"PO #{u.purchase_id}" if u.purchase_id else '',
+            url_for('hdc_purchase_chain', purchase_id=u.purchase_id) if u.purchase_id else url_for('hdc_project_detail', pid=u.project_id)))
+
+    money_in_today = 0.0
+    money_out_today = 0.0
+    money_today = []
+    txns_today = (AccountTransaction.query
+                  .filter(AccountTransaction.date == today, AccountTransaction.is_void == False)
+                  .order_by(AccountTransaction.created_at.desc(), AccountTransaction.id.desc())
+                  .all())
+    for txn in txns_today:
+        direction = (_account_tx_direction_for_type(txn.type) or '').strip().lower()
+        if direction == 'receive':
+            money_in_today += float(txn.amount or 0.0)
+        elif direction == 'pay':
+            money_out_today += float(txn.amount or 0.0)
+    for txn in txns_today[:5]:
+        other = txn.from_account or txn.to_account
+        direction = (_account_tx_direction_for_type(txn.type) or '').strip().lower()
+        verb = 'Received' if direction == 'receive' else ('Paid' if direction == 'pay' else 'Moved')
+        money_today.append(_item(
+            f"{verb} {fmt_rs(txn.amount)}" + (f" — {other.name}" if other else ''),
+            ' · '.join(x for x in [(txn.type or '').replace('_', ' ').title(), txn.party_name or '', txn.note or ''] if x),
+            url_for('hdc_account_story', account_id=(txn.to_account_id or txn.from_account_id))))
+
+    happened = {
+        'purchases': {'count': int(po_q.count()), 'rows': purchases_today},
+        'deliveries': {'count': int(de_q.count()), 'rows': deliveries_today},
+        'usages': {'count': int(us_q.count()), 'rows': usages_today},
+        'money': {'count': len(txns_today), 'in': money_in_today,
+                  'out': money_out_today, 'rows': money_today},
+    }
+
+    # --- Needs attention: pending deliveries -----------------------------------
+    delivered_subq = (db.session.query(
+                        Delivery.purchase_id.label('pid'),
+                        func.coalesce(func.sum(Delivery.quantity), 0.0).label('dq'))
+                      .filter(Delivery.is_void == False)
+                      .group_by(Delivery.purchase_id).subquery())
+    pending_pairs = (db.session.query(
+                        PurchaseV2,
+                        func.coalesce(delivered_subq.c.dq, 0.0).label('dq'))
+                     .outerjoin(delivered_subq, delivered_subq.c.pid == PurchaseV2.id)
+                     .filter(PurchaseV2.is_void == False,
+                             PurchaseV2.quantity > func.coalesce(delivered_subq.c.dq, 0.0) + 0.000001)
+                     .order_by(PurchaseV2.date.asc(), PurchaseV2.id.asc())
+                     .all())
+    pending_value = 0.0
+    pending_items = []
+    for po, dq in pending_pairs:
+        pending_qty = float(po.quantity or 0.0) - float(dq or 0.0)
+        if pending_qty <= 0.000001:
+            continue
+        pending_value += pending_qty * float(po.unit_price or 0.0)
+        if len(pending_items) < 5:
+            mat = po.material
+            pending_items.append(_item(
+                f"PO #{po.id} — {fmt_qty(pending_qty)} {(mat.unit if mat else '') or ''} {(mat.name if mat else 'Item')} still to come",
+                ' · '.join(x for x in [po.supplier.name if po.supplier else '',
+                                        po.date.strftime('%d %b %Y') if po.date else '',
+                                        fmt_rs(pending_qty * float(po.unit_price or 0.0))] if x),
+                url_for('hdc_purchase_chain', purchase_id=po.id)))
+    pending_count = len(pending_pairs)
+
+    # --- Needs attention: unused stock -------------------------------------------
+    mat_delivered = {}
+    for mid, qty, rate in (db.session.query(Delivery.material_id,
+                                            func.coalesce(func.sum(Delivery.quantity), 0.0),
+                                            PurchaseV2.unit_price)
+                           .join(PurchaseV2, PurchaseV2.id == Delivery.purchase_id)
+                           .filter(Delivery.is_void == False)
+                           .group_by(Delivery.material_id, PurchaseV2.unit_price).all()):
+        slot = mat_delivered.setdefault(int(mid), {'qty': 0.0, 'value': 0.0})
+        slot['qty'] += float(qty or 0.0)
+        slot['value'] += float(qty or 0.0) * float(rate or 0.0)
+    mat_used = {}
+    for mid, qty, cost in (db.session.query(UsageLogV2.material_id,
+                                            func.coalesce(func.sum(UsageLogV2.quantity), 0.0),
+                                            func.coalesce(func.sum(UsageLogV2.cost), 0.0))
+                           .filter(UsageLogV2.is_void == False)
+                           .group_by(UsageLogV2.material_id).all()):
+        mat_used[int(mid)] = (float(qty or 0.0), float(cost or 0.0))
+    unused_rows = []
+    unused_value = 0.0
+    for mid, slot in mat_delivered.items():
+        used_qty, used_cost = mat_used.get(mid, (0.0, 0.0))
+        bal_qty = slot['qty'] - used_qty
+        bal_value = slot['value'] - used_cost
+        if bal_qty > 0.000001:
+            unused_value += max(bal_value, 0.0)
+            unused_rows.append((bal_value, bal_qty, mid))
+    unused_rows.sort(reverse=True)
+    unused_items = []
+    for bal_value, bal_qty, mid in unused_rows[:5]:
+        m = MaterialV2.query.get(mid)
+        unused_items.append(_item(
+            f"{(m.name if m else 'Item')} — {fmt_qty(bal_qty)} {(m.unit if m else '') or ''} still unused",
+            f"Value {fmt_rs(bal_value)} lying at sites",
+            url_for('hdc_purchase_v2_stock', material_id=mid)))
+
+    # --- Needs attention: unpaid suppliers -------------------------------------
+    balances = {}
+    for sid, entry_type, total in (db.session.query(SupplierLedger.supplier_id,
+                                                    SupplierLedger.entry_type,
+                                                    func.coalesce(func.sum(SupplierLedger.amount), 0.0))
+                                   .filter(SupplierLedger.is_void == False)
+                                   .group_by(SupplierLedger.supplier_id, SupplierLedger.entry_type).all()):
+        bal = balances.setdefault(int(sid), 0.0)
+        if str(entry_type).lower() == 'debit':
+            balances[int(sid)] = bal + float(total or 0.0)
+        elif str(entry_type).lower() == 'credit':
+            balances[int(sid)] = bal - float(total or 0.0)
+    unpaid = [(bal, sid) for sid, bal in balances.items() if bal > 0.000001]
+    unpaid.sort(reverse=True)
+    unpaid_items = []
+    for bal, sid in unpaid[:5]:
+        s = Supplier.query.get(sid)
+        unpaid_items.append(_item(
+            f"{(s.name if s else 'Supplier')} — to pay {fmt_rs(bal)}", '',
+            url_for('hdc_supplier_story', supplier_id=sid)))
+
+    # --- Needs attention: loans due / overdue -----------------------------------
+    from hdc.utils.money import from_minor
+    due_limit = today + timedelta(days=30)
+    loan_items = []
+    overdue_count = 0
+    soon_count = 0
+    open_loans = Loan.query.filter(Loan.status == 'open').order_by(
+        Loan.due_date.asc().nullslast(), Loan.id.asc()).all()
+    for loan in open_loans:
+        outstanding = float(from_minor(loan.outstanding_minor))
+        if outstanding <= 0 or loan.due_date is None:
+            continue
+        if loan.due_date < today:
+            overdue_count += 1
+        elif loan.due_date <= due_limit:
+            soon_count += 1
+        else:
+            continue
+        if len(loan_items) < 5:
+            due_text = loan.due_date.strftime('%d %b %Y')
+            if loan.due_date < today:
+                due_text = f"OVERDUE since {due_text}"
+            loan_items.append(_item(
+                f"{loan.loan_code or 'Loan'} — {fmt_rs(outstanding)} ({loan.party_name or ''})",
+                f"Due {due_text}",
+                url_for('hdc_loan_detail', loan_id=loan.id)))
+
+    attention = {
+        'pending_deliveries': {'count': int(pending_count), 'value': pending_value,
+                               'rows': pending_items},
+        'unused_stock': {'count': len(unused_rows), 'value': unused_value,
+                         'rows': unused_items},
+        'unpaid_suppliers': {'count': len(unpaid),
+                             'value': sum(b for b, _ in unpaid),
+                             'rows': unpaid_items},
+        'loans_due': {'count': overdue_count + soon_count,
+                      'overdue': overdue_count, 'soon': soon_count,
+                      'rows': loan_items},
+    }
+    return {'today': today, 'happened': happened, 'attention': attention}

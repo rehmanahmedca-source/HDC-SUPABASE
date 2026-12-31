@@ -335,7 +335,7 @@ def register(app):
         # never be pickable (offering them is how mistakes happen).
         office_staff_list = OfficeStaff.query.filter(OfficeStaff.active_status == True).order_by(OfficeStaff.name.asc()).all()
         suppliers_list = Supplier.query.filter(Supplier.is_void == False, func.lower(func.coalesce(func.trim(Supplier.status), 'active')) == 'active').order_by(Supplier.name.asc()).all()
-        subcontractors_list = Subcontractor.query.filter(Subcontractor.active_status == True).options(joinedload(Subcontractor.stage_rel).joinedload(Stage.project)).order_by(Subcontractor.name.asc()).all()
+        subcontractors_list = Subcontractor.query.filter(Subcontractor.active_status.isnot(False)).options(joinedload(Subcontractor.stage_rel).joinedload(Stage.project)).order_by(Subcontractor.name.asc()).all()
         # Picker amounts: what is payable to each person, shown next to his
         # name in the list so the operator pays the right amount/person.
         _picker_worker_snaps = _worker_payable_snapshots([int(w.id) for w in workers_list])
@@ -899,7 +899,7 @@ def register(app):
         workers_for_filter = Worker.query.order_by(Worker.name.asc()).all()
 
         suppliers_list = Supplier.query.filter(Supplier.is_void == False, func.lower(func.coalesce(func.trim(Supplier.status), 'active')) == 'active').order_by(Supplier.name.asc()).all()
-        subcontractors_list = Subcontractor.query.filter(Subcontractor.active_status == True).options(joinedload(Subcontractor.stage_rel).joinedload(Stage.project)).order_by(Subcontractor.name.asc()).all()
+        subcontractors_list = Subcontractor.query.filter(Subcontractor.active_status.isnot(False)).options(joinedload(Subcontractor.stage_rel).joinedload(Stage.project)).order_by(Subcontractor.name.asc()).all()
         office_staff_list = OfficeStaff.query.filter(OfficeStaff.active_status == True).order_by(OfficeStaff.name.asc()).all()
         # Picker amounts: what is payable to each person (see workspace page).
         _picker_worker_snaps = _worker_payable_snapshots([int(w.id) for w in workers_for_filter])
