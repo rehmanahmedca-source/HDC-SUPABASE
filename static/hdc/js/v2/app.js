@@ -1223,6 +1223,206 @@
     });
   }
 
+  function mountReports(view) {
+    C.clear(view);
+    var rs = function (minor) {
+      return 'Rs ' + (Number(minor || 0) / 100).toLocaleString('en-PK');
+    };
+
+    /* ---- Reconciliation ------------------------------------------- */
+    var reconCard = card('Reconciliation — Purchased / Delivered / Used / Paid gaps');
+    var reconStatus = C.el('p', null, 'status-line no-print');
+    var reconMount = C.el('div', 'Loading…');
+    reconCard.appendChild(reconStatus);
+    reconCard.appendChild(reconMount);
+    view.appendChild(reconCard);
+
+    var exportRow = C.el('div', null, 'row no-print');
+    [['/reports/reconciliation?format=csv', 'Download reconciliation (CSV)'],
+     ['/reports/reconciliation?format=xlsx', 'Download reconciliation (XLSX)']
+    ].forEach(function (pair) {
+      var a = C.el('a', pair[1]);
+      a.href = '/api/v1' + pair[0];
+      exportRow.appendChild(a);
+    });
+    reconCard.appendChild(exportRow);
+
+    window.V2API.get('/reports/reconciliation?per_page=100').then(function (data) {
+      var totals = data.totals || {};
+      reconStatus.textContent =
+        'Purchased ' + rs(totals.purchased_minor)
+        + ' · Delivered ' + rs(totals.delivered_value_minor)
+        + ' · Used ' + rs(totals.used_cost_minor)
+        + ' · Still to come ' + rs(totals.remaining_value_minor)
+        + ' · Delivered-unused ' + rs(totals.unused_value_minor);
+      C.clear(reconMount);
+      if (!data.lines || !data.lines.length) {
+        reconMount.appendChild(C.el('p', 'No purchase orders in scope.'));
+        return;
+      }
+      C.DataTable({
+        mount: reconMount,
+        columns: [
+          { key: 'po_id', label: 'PO', format: function (v) { return '#' + v; } },
+          { key: 'material_name', label: 'Material' },
+          { key: 'supplier_name', label: 'Supplier' },
+          { key: 'purchased_minor', label: 'Purchased',
+            format: function (v) { return rs(v); } },
+          { key: 'delivered_value_minor', label: 'Delivered',
+            format: function (v) { return rs(v); } },
+          { key: 'used_cost_minor', label: 'Used',
+            format: function (v) { return rs(v); } },
+          { key: 'remaining_value_minor', label: 'To come',
+            format: function (v) { return rs(v); } },
+          { key: 'unused_value_minor', label: 'Unused',
+            format: function (v) { return rs(v); } },
+          { key: 'gaps', label: 'Gap',
+            format: function (v) {
+              return (v || []).map(function (g) {
+                return g.replace(/_/g, ' ');
+              }).join(', ');
+            } }
+        ],
+        rows: data.lines
+      });
+      var suppliers = data.suppliers || [];
+      if (suppliers.length) {
+        var head = C.el('h3', 'Suppliers — purchased vs billed vs paid');
+        reconMount.appendChild(head);
+        var supMount = C.el('div');
+        reconMount.appendChild(supMount);
+        C.DataTable({
+          mount: supMount,
+          columns: [
+            { key: 'supplier_name', label: 'Supplier' },
+            { key: 'purchased_minor', label: 'Purchased',
+              format: function (v) { return rs(v); } },
+            { key: 'billed_minor', label: 'Billed (ledger)',
+              format: function (v) { return rs(v); } },
+            { key: 'paid_minor', label: 'Paid',
+              format: function (v) { return rs(v); } },
+            { key: 'payable_minor', label: 'Still payable',
+              format: function (v) { return rs(v); } },
+            { key: 'advance_minor', label: 'Advance with us',
+              format: function (v) { return rs(v); } }
+          ],
+          rows: suppliers
+        });
+      }
+    }).catch(function (e) {
+      reconMount.textContent = 'Reconciliation unavailable: ' + e.message;
+    });
+
+    /* ---- Supplier statement ---------------------------------------- */
+    var supCard = card('Supplier statement');
+    var supSelect = C.el('select');
+    var supBtn = C.el('button', 'Show statement');
+    supBtn.type = 'button';
+    var supMount = C.el('div');
+    supCard.appendChild(supSelect);
+    supCard.appendChild(supBtn);
+    supCard.appendChild(supMount);
+    view.appendChild(supCard);
+
+    window.V2API.get('/suppliers?per_page=100').then(function (res) {
+      var rows = (res && res.items) || res || [];
+      rows.forEach(function (s) {
+        var opt = C.el('option', s.name);
+        opt.value = s.id;
+        supSelect.appendChild(opt);
+      });
+    });
+
+    supBtn.addEventListener('click', function () {
+      var sid = supSelect.value;
+      if (!sid) return;
+      window.V2API.get('/reports/statements/supplier/' + sid).then(function (data) {
+        C.clear(supMount);
+        var totals = data.totals || {};
+        supMount.appendChild(C.el('p',
+          'Billed ' + rs(totals.billed_minor) + ' · Paid '
+          + rs(totals.paid_minor) + ' · Balance '
+          + rs(totals.balance_minor) + ' (positive = we owe them)'));
+        if (!data.lines || !data.lines.length) {
+          supMount.appendChild(C.el('p', 'No ledger entries.'));
+          return;
+        }
+        C.DataTable({
+          mount: supMount,
+          columns: [
+            { key: 'date', label: 'Date' },
+            { key: 'direction', label: 'Debit / Credit' },
+            { key: 'amount_minor', label: 'Amount',
+              format: function (v) { return rs(v); } },
+            { key: 'running_balance_minor', label: 'Running balance',
+              format: function (v) { return rs(v); } },
+            { key: 'note', label: 'Note' }
+          ],
+          rows: data.lines
+        });
+        var dl = C.el('a', 'Download CSV');
+        dl.href = '/api/v1/reports/statements/supplier/' + sid + '?format=csv';
+        supMount.appendChild(dl);
+      }).catch(function (e) {
+        supMount.textContent = 'Statement unavailable: ' + e.message;
+      });
+    });
+
+    /* ---- Project statement ----------------------------------------- */
+    var projCard = card('Project statement');
+    var projSelect = C.el('select');
+    var projBtn = C.el('button', 'Show statement');
+    projBtn.type = 'button';
+    var projMount = C.el('div');
+    projCard.appendChild(projSelect);
+    projCard.appendChild(projBtn);
+    projCard.appendChild(projMount);
+    view.appendChild(projCard);
+
+    window.V2API.get('/projects?per_page=100').then(function (res) {
+      var rows = (res && res.items) || res || [];
+      rows.forEach(function (p) {
+        var opt = C.el('option', p.name);
+        opt.value = p.id;
+        projSelect.appendChild(opt);
+      });
+    });
+
+    projBtn.addEventListener('click', function () {
+      var pid = projSelect.value;
+      if (!pid) return;
+      window.V2API.get('/reports/statements/project/' + pid).then(function (data) {
+        C.clear(projMount);
+        var t = data.totals || {};
+        projMount.appendChild(C.el('p',
+          'Purchased ' + rs(t.purchased_minor) + ' · Delivered '
+          + rs(t.delivered_minor) + ' · Used ' + rs(t.used_minor)
+          + ' · Received ' + rs(t.received_minor) + ' · Expenses '
+          + rs(t.expenses_minor) + ' · Subcontract ' + rs(t.subcontract_minor)));
+        if (!data.lines || !data.lines.length) {
+          projMount.appendChild(C.el('p', 'No entries yet.'));
+          return;
+        }
+        C.DataTable({
+          mount: projMount,
+          columns: [
+            { key: 'date', label: 'Date' },
+            { key: 'kind', label: 'Kind' },
+            { key: 'title', label: 'Detail' },
+            { key: 'amount_minor', label: 'Amount',
+              format: function (v) { return rs(v); } }
+          ],
+          rows: data.lines
+        });
+        var dl = C.el('a', 'Download CSV');
+        dl.href = '/api/v1/reports/statements/project/' + pid + '?format=csv';
+        projMount.appendChild(dl);
+      }).catch(function (e) {
+        projMount.textContent = 'Statement unavailable: ' + e.message;
+      });
+    });
+  }
+
   var view = document.getElementById('v2-view');
   if (!view) return;
   var path = window.location.pathname;
@@ -1233,5 +1433,6 @@
   else if (path.indexOf('/v2/stock') === 0) mountStock(view);
   else if (path.indexOf('/v2/money') === 0) mountMoney(view);
   else if (path.indexOf('/v2/today') === 0) mountToday(view);
+  else if (path.indexOf('/v2/reports') === 0) mountReports(view);
   else mountShell(view);
 })();

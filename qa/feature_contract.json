@@ -367,6 +367,27 @@
       ]
     },
     {
+      "url": "/api/v1/reports/reconciliation",
+      "endpoint": "api_v1_reconciliation",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/api/v1/reports/statements/project/<int:project_id>",
+      "endpoint": "api_v1_project_statement",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/api/v1/reports/statements/supplier/<int:supplier_id>",
+      "endpoint": "api_v1_supplier_statement",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
       "url": "/api/v1/search",
       "endpoint": "api_v1_search",
       "methods": [
@@ -3090,6 +3111,13 @@
     },
     {
       "url": "/v2/projects",
+      "endpoint": "hdc_v2_shell",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/v2/reports",
       "endpoint": "hdc_v2_shell",
       "methods": [
         "GET"
