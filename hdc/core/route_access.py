@@ -59,10 +59,13 @@ ADMIN_ENDPOINTS = {
 # exist.  `python scripts/gen_route_access.py --write` refreshes it.
 WRITE_ENDPOINTS = {
     'api_accounts_account_item', 'api_accounts_create_account', 'api_accounts_create_transaction',
-    'api_v1_add_stage', 'api_v1_assign_team', 'api_v1_create_material',
-    'api_v1_create_person', 'api_v1_create_project', 'api_v1_create_supplier',
-    'api_v1_restore_person', 'api_v1_restore_supplier', 'api_v1_update_person',
-    'api_v1_update_supplier', 'api_v1_void_person', 'api_v1_void_supplier',
+    'api_v1_add_stage', 'api_v1_assign_team', 'api_v1_create_delivery',
+    'api_v1_create_material', 'api_v1_create_person', 'api_v1_create_project',
+    'api_v1_create_purchase_order', 'api_v1_create_supplier', 'api_v1_create_usage',
+    'api_v1_restore_delivery', 'api_v1_restore_person', 'api_v1_restore_purchase_order',
+    'api_v1_restore_supplier', 'api_v1_restore_usage', 'api_v1_update_person',
+    'api_v1_update_supplier', 'api_v1_void_delivery', 'api_v1_void_person',
+    'api_v1_void_purchase_order', 'api_v1_void_supplier', 'api_v1_void_usage',
     'api_v2_deliveries', 'api_v2_delivery_item', 'api_v2_material_item',
     'api_v2_materials', 'api_v2_payments', 'api_v2_purchase_item',
     'api_v2_purchases', 'api_v2_recalculate_stock', 'api_v2_supplier_item',

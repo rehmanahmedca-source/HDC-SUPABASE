@@ -24,7 +24,7 @@
       ['Today', 'What happened today, and what needs attention. Lands in Phase 5.'],
       ['Projects', 'Project + stages + team in one sitting. Live in Phase 2 — open the Projects tab.'],
       ['People', 'One person, one record, every role. Live in Phase 2 — open the People tab.'],
-      ['Stock', 'Order → receive → use, chained. Lands in Phase 3.'],
+      ['Stock', 'Order → receive → use, chained. Live in Phase 3 — open the Stock tab.'],
       ['Money', 'One door, one journal. Lands in Phase 4.']
     ].forEach(function (pair) {
       var div = C.el('div', null, 'card');
@@ -458,6 +458,336 @@
     load();
   }
 
+  function mountStock(view) {
+    C.clear(view);
+    var rs = function (v) { return 'Rs ' + Number(v || 0).toLocaleString('en-PK'); };
+
+    /* ---------- detail card (chain + receive/use) ---------- */
+    var detailCard = card('Purchase order detail — chain');
+    var detailMount = C.el('div', 'Select View on an order to see its chain, and record deliveries/usages against it.');
+    detailCard.appendChild(detailMount);
+    view.appendChild(detailCard);
+    var currentPO = null;
+
+    var overrideRow = C.el('div', null, 'row');
+    overrideRow.style.display = 'none';
+    var overrideIn = C.el('input');
+    overrideIn.type = 'text';
+    overrideIn.placeholder = 'Override reason (accountant/admin only)';
+    overrideIn.style.minWidth = '300px';
+    var overrideBtn = C.el('button', 'Retry with override', 'secondary');
+    overrideBtn.type = 'button';
+    var overrideMsg = C.el('span', null, 'error-text');
+    overrideRow.appendChild(overrideIn);
+    overrideRow.appendChild(overrideBtn);
+    overrideRow.appendChild(overrideMsg);
+    var pendingRetry = null;
+    overrideBtn.addEventListener('click', function () {
+      if (!pendingRetry) return;
+      var extra = { override_reason: overrideIn.value.trim() };
+      pendingRetry(extra).then(function () {
+        overrideRow.style.display = 'none';
+        pendingRetry = null;
+      }).catch(function (err) { overrideMsg.textContent = err.message; });
+    });
+
+    function withOverride(promiseFactory, ok) {
+      return promiseFactory({}).then(ok).catch(function (err) {
+        if (err.code === 'over_delivery' || err.code === 'negative_stock' ||
+            err.code === 'override_forbidden') {
+          detailMount.appendChild(C.el('p', err.message, 'error-text'));
+          if (err.code !== 'override_forbidden') {
+            pendingRetry = function (extra) { return promiseFactory(extra).then(ok); };
+            overrideRow.style.display = 'flex';
+            overrideMsg.textContent = err.code === 'over_delivery'
+              ? 'This would deliver more than ordered.'
+              : 'This would take stock negative.';
+          }
+          return;
+        }
+        throw err;
+      });
+    }
+
+    function renderDetail(po) {
+      currentPO = po;
+      C.clear(detailMount);
+      detailMount.appendChild(C.el('h3', 'PO #' + po.id + ' — ' +
+        (po.material ? po.material.name : '?') +
+        (po.is_void ? ' (voided)' : '')));
+      detailMount.appendChild(C.el('p',
+        (po.supplier ? po.supplier.name : '?') + ' · ' +
+        (po.project ? po.project.name : 'no project') + ' / ' +
+        (po.stage ? po.stage.name : 'no stage') + ' · Ordered ' + po.quantity +
+        ' · Rate ' + rs(po.unit_price) + ' · Total ' + rs(po.total_amount)));
+      detailMount.appendChild(C.el('p',
+        'Delivered ' + po.delivered_qty + ' · Used ' + po.used_qty +
+        ' · Balance ' + po.balance_qty + ' · Still to deliver ' +
+        po.remaining_to_deliver));
+
+      /* receive / use forms (chained from this PO) */
+      var forms = C.el('div', null, 'row');
+      var recvQty = C.el('input'); recvQty.type = 'number'; recvQty.step = 'any';
+      recvQty.placeholder = 'Qty received'; recvQty.style.width = '130px';
+      var recvChallan = C.el('input'); recvChallan.type = 'text';
+      recvChallan.placeholder = 'Challan no (optional)';
+      var recvBtn = C.el('button', 'Record delivery'); recvBtn.type = 'button';
+      var useQty = C.el('input'); useQty.type = 'number'; useQty.step = 'any';
+      useQty.placeholder = 'Qty used'; useQty.style.width = '110px';
+      var useBtn = C.el('button', 'Record usage', 'secondary'); useBtn.type = 'button';
+      var formMsg = C.el('span', null, 'error-text');
+      [recvQty, recvChallan, recvBtn, useQty, useBtn, formMsg].forEach(function (n) { forms.appendChild(n); });
+      detailMount.appendChild(forms);
+      detailMount.appendChild(overrideRow);
+
+      recvBtn.addEventListener('click', function () {
+        formMsg.textContent = '';
+        withOverride(function (extra) {
+          var body = { quantity: parseFloat(recvQty.value) };
+          if (recvChallan.value.trim()) body.challan_no = recvChallan.value.trim();
+          Object.assign(body, extra);
+          return window.V2API.post('/purchase-orders/' + po.id + '/deliveries', body);
+        }, function () { recvQty.value = ''; recvChallan.value = ''; loadDetail(po.id); })
+          .catch(function (err) { formMsg.textContent = err.message; });
+      });
+      useBtn.addEventListener('click', function () {
+        formMsg.textContent = '';
+        withOverride(function (extra) {
+          var body = { quantity: parseFloat(useQty.value) };
+          Object.assign(body, extra);
+          return window.V2API.post('/purchase-orders/' + po.id + '/usages', body);
+        }, function () { useQty.value = ''; loadDetail(po.id); })
+          .catch(function (err) { formMsg.textContent = err.message; });
+      });
+
+      /* movements tables with void/restore */
+      function movementTable(title, rows, kind, moneyKey) {
+        detailMount.appendChild(C.el('h4', title));
+        var mount = C.el('div');
+        detailMount.appendChild(mount);
+        C.DataTable({
+          mount: mount,
+          columns: [
+            { key: 'id', label: '#' },
+            { key: 'date', label: 'Date', format: function (v) { return v || '—'; } },
+            { key: 'quantity', label: 'Qty' },
+            { key: 'notes', label: 'Notes', format: function (v) { return v || '—'; } },
+            { key: 'is_void', label: 'Status', format: function (v) { return v ? 'Voided' : 'Live'; } }
+          ],
+          rows: rows,
+          emptyText: 'None recorded yet.',
+          rowActions: [{
+            label: 'Toggle void',
+            onClick: function (row) {
+              var path = '/' + kind + '/' + row.id + (row.is_void ? '/restore' : '/void');
+              withOverride(function (extra) {
+                return window.V2API.post(path, extra);
+              }, function () { loadDetail(po.id); })
+                .catch(function (err) { formMsg.textContent = err.message; });
+            }
+          }]
+        });
+      }
+      movementTable('Deliveries', po.deliveries || [], 'deliveries');
+      movementTable('Usages', po.usages || [], 'usages');
+
+      var poBtn = C.el('button', po.is_void ? 'Restore order' : 'Void order',
+                       po.is_void ? '' : 'secondary');
+      poBtn.type = 'button';
+      poBtn.addEventListener('click', function () {
+        C.Dialog({
+          title: po.is_void ? 'Restore this order?' : 'Void this order?',
+          body: po.is_void
+            ? 'The order and its supplier billing become live again.'
+            : 'The order stops counting everywhere. Its deliveries/usages stay in history. This can be restored.',
+          confirmLabel: po.is_void ? 'Restore' : 'Void order'
+        }).then(function (yes) {
+          if (!yes) return;
+          var path = '/purchase-orders/' + po.id + (po.is_void ? '/restore' : '/void');
+          window.V2API.post(path, {})
+            .then(function () { loadDetail(po.id); loadList(); loadStock(); })
+            .catch(function (err) { formMsg.textContent = err.message; });
+        });
+      });
+      detailMount.appendChild(poBtn);
+
+      detailMount.appendChild(C.el('h4', 'Chain (in sequence)'));
+      var chainMount = C.el('div', 'Loading chain…');
+      detailMount.appendChild(chainMount);
+      window.V2API.get('/purchase-orders/' + po.id + '/chain')
+        .then(function (payload) {
+          C.clear(chainMount);
+          C.StoryTimeline({
+            mount: chainMount,
+            events: payload.data.events,
+            meta: payload.meta,
+            emptyText: 'No chain events yet.'
+          });
+        })
+        .catch(function (err) {
+          C.clear(chainMount);
+          chainMount.appendChild(C.el('p', err.message, 'error-text'));
+        });
+    }
+
+    function loadDetail(id) {
+      return window.V2API.get('/purchase-orders/' + id)
+        .then(function (payload) { renderDetail(payload.data); })
+        .catch(function (err) {
+          C.clear(detailMount);
+          detailMount.appendChild(C.el('p', err.message, 'error-text'));
+        });
+    }
+
+    /* ---------- PO list ---------- */
+    var listCard = card('Purchase orders');
+    var search = C.el('input');
+    search.type = 'search';
+    search.placeholder = 'Search material, supplier, challan…';
+    listCard.appendChild(search);
+    var listMount = C.el('div');
+    listCard.appendChild(listMount);
+    view.appendChild(listCard);
+
+    function loadList() {
+      return window.V2API.list('/purchase-orders', { q: search.value.trim(), per_page: 25 })
+        .then(function (payload) {
+          C.DataTable({
+            mount: listMount,
+            columns: [
+              { key: 'id', label: 'PO #' },
+              { key: 'supplier', label: 'Supplier', format: function (v) { return v ? v.name : '—'; } },
+              { key: 'material', label: 'Material', format: function (v) { return v ? v.name : '—'; } },
+              { key: 'quantity', label: 'Ordered' },
+              { key: 'unit_price', label: 'Rate', format: rs },
+              { key: 'delivered_qty', label: 'Delivered' },
+              { key: 'used_qty', label: 'Used' },
+              { key: 'balance_qty', label: 'Balance' }
+            ],
+            rows: payload.data,
+            meta: payload.meta,
+            emptyText: 'No purchase orders match.',
+            rowActions: [{ label: 'View', onClick: function (po) { loadDetail(po.id); } }]
+          });
+        })
+        .catch(function (err) {
+          C.clear(listMount);
+          listMount.appendChild(C.el('p', err.message, 'error-text'));
+        });
+    }
+    search.addEventListener('input', loadList);
+
+    /* ---------- create PO ---------- */
+    var createCard = card('New purchase order (scope picked once — chain inherits it)');
+    var supMount = C.el('div');
+    var matMount = C.el('div');
+    var picked = { supplier_id: null, material_id: null };
+    C.SearchPicker({
+      mount: supMount, placeholder: 'Supplier…',
+      load: function (q) {
+        return window.V2API.list('/suppliers', { q: q, per_page: 8 }).then(function (p) {
+          return p.data.map(function (s) { return { id: s.id, label: s.name }; });
+        });
+      },
+      onSelect: function (item) { picked.supplier_id = item.id; }
+    });
+    C.SearchPicker({
+      mount: matMount, placeholder: 'Material…',
+      load: function (q) {
+        return window.V2API.list('/materials', { q: q, per_page: 8 }).then(function (p) {
+          return p.data.map(function (m) { return { id: m.id, label: m.name + ' (' + m.unit + ')' }; });
+        });
+      },
+      onSelect: function (item) { picked.material_id = item.id; }
+    });
+    var projSel = C.el('select');
+    projSel.appendChild(C.el('option', 'Project…'));
+    var stageSel = C.el('select');
+    stageSel.appendChild(C.el('option', 'Stage…'));
+    var qtyIn = C.el('input'); qtyIn.type = 'number'; qtyIn.step = 'any'; qtyIn.placeholder = 'Quantity';
+    var priceIn = C.el('input'); priceIn.type = 'number'; priceIn.step = 'any'; priceIn.placeholder = 'Rate (Rs)';
+    var challanIn = C.el('input'); challanIn.type = 'text'; challanIn.placeholder = 'Challan no (optional)';
+    var createBtn = C.el('button', 'Create order'); createBtn.type = 'button';
+    var createMsg = C.el('span', null, 'error-text');
+    var pickRow = C.el('div', null, 'row');
+    [supMount, matMount, projSel, stageSel].forEach(function (n) { pickRow.appendChild(n); });
+    createCard.appendChild(pickRow);
+    var formRow = C.el('div', null, 'row');
+    [qtyIn, priceIn, challanIn, createBtn, createMsg].forEach(function (n) { formRow.appendChild(n); });
+    createCard.appendChild(formRow);
+    view.appendChild(createCard);
+
+    window.V2API.list('/projects', { per_page: 100 }).then(function (payload) {
+      (payload.data || []).forEach(function (p) {
+        var o = C.el('option', p.name + ' (' + p.code + ')');
+        o.value = p.id;
+        projSel.appendChild(o);
+      });
+    }).catch(function () {});
+    projSel.addEventListener('change', function () {
+      C.clear(stageSel);
+      stageSel.appendChild(C.el('option', 'Stage…'));
+      if (!projSel.value) return;
+      window.V2API.get('/projects/' + projSel.value).then(function (payload) {
+        (payload.data.stages || []).forEach(function (s) {
+          var o = C.el('option', s.name);
+          o.value = s.id;
+          stageSel.appendChild(o);
+        });
+      }).catch(function () {});
+    });
+    createBtn.addEventListener('click', function () {
+      createMsg.textContent = '';
+      window.V2API.post('/purchase-orders', {
+        supplier_id: picked.supplier_id,
+        material_id: picked.material_id,
+        project_id: projSel.value ? Number(projSel.value) : null,
+        stage_id: stageSel.value ? Number(stageSel.value) : null,
+        quantity: parseFloat(qtyIn.value),
+        unit_price: parseFloat(priceIn.value),
+        challan_no: challanIn.value.trim() || undefined
+      }).then(function (payload) {
+        renderDetail(payload.data);
+        loadList();
+        loadStock();
+      }).catch(function (err) { createMsg.textContent = err.message; });
+    });
+
+    /* ---------- stock balances ---------- */
+    var stockCard = card('Stock balances by scope (projections)');
+    var stockMount = C.el('div');
+    stockCard.appendChild(stockMount);
+    view.appendChild(stockCard);
+
+    function loadStock() {
+      return window.V2API.list('/stock', { per_page: 100 })
+        .then(function (payload) {
+          C.DataTable({
+            mount: stockMount,
+            columns: [
+              { key: 'po_label', label: 'PO' },
+              { key: 'material_name', label: 'Material' },
+              { key: 'project_name', label: 'Project', format: function (v) { return v || '—'; } },
+              { key: 'stage_name', label: 'Stage', format: function (v) { return v || '—'; } },
+              { key: 'delivered', label: 'Delivered' },
+              { key: 'used', label: 'Used' },
+              { key: 'balance', label: 'Balance', format: function (v, row) { return row.negative ? v + ' ⚠' : v; } }
+            ],
+            rows: payload.data,
+            meta: payload.meta,
+            emptyText: 'No stock movements yet.'
+          });
+        })
+        .catch(function (err) {
+          C.clear(stockMount);
+          stockMount.appendChild(C.el('p', err.message, 'error-text'));
+        });
+    }
+
+    loadList();
+    loadStock();
+  }
+
   var view = document.getElementById('v2-view');
   if (!view) return;
   var path = window.location.pathname;
@@ -465,5 +795,6 @@
   else if (path.indexOf('/v2/people') === 0) mountPeople(view);
   else if (path.indexOf('/v2/projects') === 0) mountProjects(view);
   else if (path.indexOf('/v2/materials') === 0) mountMaterials(view);
+  else if (path.indexOf('/v2/stock') === 0) mountStock(view);
   else mountShell(view);
 })();

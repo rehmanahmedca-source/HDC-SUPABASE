@@ -115,6 +115,20 @@
       ]
     },
     {
+      "url": "/api/v1/deliveries/<int:delivery_id>/restore",
+      "endpoint": "api_v1_restore_delivery",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "url": "/api/v1/deliveries/<int:delivery_id>/void",
+      "endpoint": "api_v1_void_delivery",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
       "url": "/api/v1/health",
       "endpoint": "api_v1_health",
       "methods": [
@@ -220,6 +234,69 @@
       ]
     },
     {
+      "url": "/api/v1/purchase-orders",
+      "endpoint": "api_v1_create_purchase_order",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "url": "/api/v1/purchase-orders",
+      "endpoint": "api_v1_purchase_orders",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/api/v1/purchase-orders/<int:purchase_id>",
+      "endpoint": "api_v1_purchase_order_detail",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/api/v1/purchase-orders/<int:purchase_id>/chain",
+      "endpoint": "api_v1_purchase_order_chain",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/api/v1/purchase-orders/<int:purchase_id>/deliveries",
+      "endpoint": "api_v1_create_delivery",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "url": "/api/v1/purchase-orders/<int:purchase_id>/restore",
+      "endpoint": "api_v1_restore_purchase_order",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "url": "/api/v1/purchase-orders/<int:purchase_id>/usages",
+      "endpoint": "api_v1_create_usage",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "url": "/api/v1/purchase-orders/<int:purchase_id>/void",
+      "endpoint": "api_v1_void_purchase_order",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "url": "/api/v1/stock",
+      "endpoint": "api_v1_stock",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
       "url": "/api/v1/suppliers",
       "endpoint": "api_v1_create_supplier",
       "methods": [
@@ -264,6 +341,20 @@
     {
       "url": "/api/v1/suppliers/<int:supplier_id>/void",
       "endpoint": "api_v1_void_supplier",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "url": "/api/v1/usages/<int:usage_id>/restore",
+      "endpoint": "api_v1_restore_usage",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "url": "/api/v1/usages/<int:usage_id>/void",
+      "endpoint": "api_v1_void_usage",
       "methods": [
         "POST"
       ]
@@ -2901,6 +2992,13 @@
     },
     {
       "url": "/v2/projects",
+      "endpoint": "hdc_v2_shell",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/v2/stock",
       "endpoint": "hdc_v2_shell",
       "methods": [
         "GET"
