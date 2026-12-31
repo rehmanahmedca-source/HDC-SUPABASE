@@ -470,8 +470,16 @@ def register(app):
         suppliers = Supplier.query.filter(Supplier.is_void == False).order_by(Supplier.name.asc()).all()
         materials = MaterialV2.query.filter(MaterialV2.is_void == False).order_by(MaterialV2.name.asc()).all()
         purchase_ids = [int(r.id) for r in rows]
-        from hdc.services.lookups import active_projects_query
-        projects = active_projects_query().order_by(Project.name.asc()).all()
+        # Purchase pickers offer every project that is not closed:
+        # projects are created as 'planned' and material is legitimately
+        # bought before a site turns active, and resolve_purchase_scope
+        # accepts any project — an active-only list left those projects
+        # (and their stages, already all offered) unreachable here.
+        _closed_statuses = ('completed', 'closed', 'cancelled', 'canceled', 'inactive')
+        projects = (Project.query
+                    .filter(~func.lower(func.trim(
+                        func.coalesce(Project.status, 'active'))).in_(_closed_statuses))
+                    .order_by(Project.name.asc()).all())
         stages = Stage.query.order_by(Stage.name.asc()).all()
         delivered_map = {}
         # "Delivered to" per PO: the project/stage scopes of its live

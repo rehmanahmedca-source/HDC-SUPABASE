@@ -55,6 +55,40 @@ class PurchaseProjectComboTest(IsolatedAppTest):
         # The old hand-rolled stage filtering is gone.
         self.assertNotIn('filterPurStages', body)
 
+    def test_planned_project_is_offered_completed_is_not(self):
+        # Projects are created as 'planned'; an active-only picker left
+        # them (and their already-offered stages) out, so the combo
+        # opened on an empty list. Closed projects stay out.
+        with self.app.app_context():
+            planned = Project(name='Planned Site', project_code='PLAN-01',
+                              status='planned')
+            done = Project(name='Finished Site', project_code='DONE-01',
+                           status='completed')
+            db.session.add_all([planned, done])
+            db.session.flush()
+            planned_stage = Stage(project_id=planned.id, name='Planned Slab')
+            db.session.add(planned_stage)
+            db.session.commit()
+            planned_id, planned_stage_id = planned.id, planned_stage.id
+        resp = self.client.get('/hdc/purchase-v2/purchases')
+        self.assertEqual(resp.status_code, 200, resp.get_data(as_text=True))
+        body = resp.get_data(as_text=True)
+        self.assertIn('Planned Site (PLAN-01)', body)
+        self.assertNotIn('Finished Site', body)
+        # Honest empty message for a strict picker + stamped widget script.
+        self.assertIn('No match — keep typing to search.', body)
+        self.assertIn('combo.js?v=', body)
+        # And a purchase for the planned project saves through the form.
+        self.form('/hdc/purchase-v2/purchases',
+                  supplier_id=str(self.sup_id), payment_status='unpaid',
+                  project_id=str(planned_id), stage_id=str(planned_stage_id),
+                  **{'material_id[]': str(self.mat_id),
+                     'quantity[]': '2', 'unit_price[]': '900'})
+        with self.app.app_context():
+            row = PurchaseV2.query.filter_by(unit_price=900).one()
+            self.assertEqual(row.project_id, planned_id)
+            self.assertEqual(row.stage_id, planned_stage_id)
+
     def test_purchase_posts_from_combo_selects(self):
         # Exactly what the hidden combo selects post on submit.
         self.form('/hdc/purchase-v2/purchases',
