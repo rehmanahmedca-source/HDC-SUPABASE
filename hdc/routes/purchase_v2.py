@@ -1770,12 +1770,21 @@ def register(app):
         Purchased, delivery date for Delivered, usage date for Used.
         Purchased counts POs bound to the selected scope; legacy unbound
         purchases still appear through their deliveries/usages.
+
+        Quick views narrow the item rows by what actually happened in the
+        selected scope: purchased (ordered qty > 0), delivered (> 0),
+        used (> 0), unused (balance = delivered - used > 0, i.e. still
+        lying at site) and pending delivery (purchased > delivered).
+        Pill counts are computed before the view is applied; the header
+        totals describe only the rows left visible.
         """
         supplier_id = request.args.get('supplier_id', type=int)
         filter_project_id = request.args.get('project_id', type=int)
         filter_stage_id = request.args.get('stage_id', type=int)
+        filter_material_id = request.args.get('material_id', type=int)
         date_from = _parse_date((request.args.get('date_from') or '').strip(), fallback=None)
         date_to = _parse_date((request.args.get('date_to') or '').strip(), fallback=None)
+        selected_view = (request.args.get('view') or 'all').strip().lower()
 
         pq = PurchaseV2.query.filter(PurchaseV2.is_void == False)
         if supplier_id:
@@ -1784,6 +1793,8 @@ def register(app):
             pq = pq.filter(PurchaseV2.project_id == filter_project_id)
         if filter_stage_id:
             pq = pq.filter(PurchaseV2.stage_id == filter_stage_id)
+        if filter_material_id:
+            pq = pq.filter(PurchaseV2.material_id == filter_material_id)
         if date_from:
             pq = pq.filter(PurchaseV2.date >= date_from)
         if date_to:
@@ -1799,6 +1810,8 @@ def register(app):
             dq = dq.filter(Delivery.project_id == filter_project_id)
         if filter_stage_id:
             dq = dq.filter(Delivery.stage_id == filter_stage_id)
+        if filter_material_id:
+            dq = dq.filter(Delivery.material_id == filter_material_id)
         if date_from:
             dq = dq.filter(Delivery.date >= date_from)
         if date_to:
@@ -1814,6 +1827,8 @@ def register(app):
             uq = uq.filter(UsageLogV2.project_id == filter_project_id)
         if filter_stage_id:
             uq = uq.filter(UsageLogV2.stage_id == filter_stage_id)
+        if filter_material_id:
+            uq = uq.filter(UsageLogV2.material_id == filter_material_id)
         if date_from:
             uq = uq.filter(UsageLogV2.date >= date_from)
         if date_to:
@@ -1898,6 +1913,23 @@ def register(app):
             rows.append(it)
         rows.sort(key=lambda r: (r['material'].name or '').lower())
 
+        # Counts describe the full scope (before the quick view narrows
+        # the rows) so every pill shows how many items it would show.
+        _view_predicates = {
+            'purchased': lambda r: r['purchased_qty'] > 1e-9,
+            'delivered': lambda r: r['delivered_qty'] > 1e-9,
+            'used': lambda r: r['used_qty'] > 1e-9,
+            'unused': lambda r: r['balance_qty'] > 1e-9,
+            'pending': lambda r: r['purchased_qty'] > r['delivered_qty'] + 1e-9,
+        }
+        view_counts = {'all': len(rows)}
+        for _key, _pred in _view_predicates.items():
+            view_counts[_key] = sum(1 for r in rows if _pred(r))
+        if selected_view in _view_predicates:
+            rows = [r for r in rows if _view_predicates[selected_view](r)]
+        else:
+            selected_view = 'all'
+
         totals = {
             'purchased_amount': float(sum(r['purchased_amount'] for r in rows)),
             'delivered_amount': float(sum(r['delivered_amount'] for r in rows)),
@@ -1915,6 +1947,10 @@ def register(app):
             selected_supplier_id=supplier_id,
             selected_project_id=filter_project_id,
             selected_stage_id=filter_stage_id,
+            selected_material_id=filter_material_id,
+            material_options=MaterialV2.query.filter(MaterialV2.is_void == False).order_by(MaterialV2.name.asc()).all(),
+            selected_view=selected_view,
+            view_counts=view_counts,
             filter_date_from=(date_from.isoformat() if date_from else ''),
             filter_date_to=(date_to.isoformat() if date_to else ''),
         )

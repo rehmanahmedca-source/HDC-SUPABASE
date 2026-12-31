@@ -19,6 +19,9 @@
     <div class="card-header hdc-card-header"><i class="fas fa-filter me-2"></i>Filters</div>
     <div class="card-body">
         <form method="GET" class="row g-2 align-items-end">
+            {% if selected_view and selected_view != 'all' %}
+            <input type="hidden" name="view" value="{{ selected_view }}">
+            {% endif %}
             <div class="col-md-3">
                 <label class="form-label fw-semibold">Supplier</label>
                 <select name="supplier_id" class="form-select">
@@ -37,7 +40,7 @@
                     {% endfor %}
                 </select>
             </div>
-            <div class="col-md-2">
+            <div class="col-md-3">
                 <label class="form-label fw-semibold">Stage</label>
                 <select name="stage_id" id="stmtStage" class="form-select">
                     <option value="">All Stages</option>
@@ -46,11 +49,20 @@
                     {% endfor %}
                 </select>
             </div>
-            <div class="col-md-2">
+            <div class="col-md-3">
+                <label class="form-label fw-semibold">Material</label>
+                <select name="material_id" class="form-select">
+                    <option value="">All Materials</option>
+                    {% for m in material_options %}
+                    <option value="{{ m.id }}" {% if selected_material_id == m.id %}selected{% endif %}>{{ m.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-3">
                 <label class="form-label fw-semibold">Date From</label>
                 <input type="date" name="date_from" class="form-control" value="{{ filter_date_from }}">
             </div>
-            <div class="col-md-2">
+            <div class="col-md-3">
                 <label class="form-label fw-semibold">Date To</label>
                 <input type="date" name="date_to" class="form-control" value="{{ filter_date_to }}">
             </div>
@@ -64,12 +76,25 @@
             Click ▼ on an item to expand every delivery and usage entry behind its totals.
             The date range applies per event: purchase date for Purchased, delivery date for Delivered, usage date for Used.
             Purchased counts purchase orders bound to the selected project/stage; older unbound purchases appear through their deliveries/usages.
+            Use the pills above the table to show only <strong>Purchased</strong>, <strong>Delivered</strong>, <strong>Used</strong>,
+            <strong>Unused</strong> (delivered but still lying at site — balance &gt; 0) or <strong>Pending Delivery</strong> (purchased more than delivered) items.
         </p>
     </div>
 </div>
 
 <div class="card hdc-card">
     <div class="card-header hdc-card-header"><i class="fas fa-file-invoice me-2"></i>Material Statement</div>
+    <div class="card-body py-2 border-bottom d-flex flex-wrap gap-2 align-items-center">
+        <span class="fw-semibold small text-muted">Show:</span>
+        {% set stmt_views = [('all', 'All Items'), ('purchased', 'Purchased'), ('delivered', 'Delivered'), ('used', 'Used'), ('unused', 'Unused'), ('pending', 'Pending Delivery')] %}
+        {% for vk, vlabel in stmt_views %}
+        <a class="btn btn-sm {% if selected_view == vk %}btn-success{% else %}btn-outline-success{% endif %}"
+           href="{{ url_for('hdc_purchase_v2_supplier_project_statement', supplier_id=selected_supplier_id, project_id=selected_project_id, stage_id=selected_stage_id, material_id=selected_material_id, date_from=filter_date_from, date_to=filter_date_to, view=vk) }}">
+            {{ vlabel }} ({{ view_counts[vk] }})
+        </a>
+        {% endfor %}
+        <span class="small text-muted">Counts are for the current Supplier/Project/Stage/Material/Date selection; totals on top match the rows shown.</span>
+    </div>
     <div class="table-responsive">
         <table class="table hdc-table table-sm align-middle mb-0">
             <thead>
