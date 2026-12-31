@@ -1,0 +1,74 @@
+/* Calm theme, loaded last.  Colour carries meaning only:
+   teal = action, green = money in / good, red = money out / problem. */
+:root, [data-theme="light"] { --accent: #0f5c63; }
+
+[data-theme="light"] body { background: #f4f5f7; }
+[data-theme="light"] .card { border: 1px solid #e3e6ea; box-shadow: none; }
+
+/* Summary tiles: plain surfaces instead of rainbow gradients. */
+.kpi-card, .kpi-card:hover, a .kpi-card:hover {
+  background: var(--card-bg) !important; color: var(--text) !important;
+  border: 1px solid rgba(127,127,127,.22); border-left: 4px solid var(--accent);
+  box-shadow: none; transform: none; min-height: 72px;
+}
+.kpi-card::before, .kpi-card::after { display: none; }
+.kpi-card .kpi-label, .kpi-card .kpi-sub, .kpi-card .kpi-value,
+.kpi-card .kpi-icon { color: inherit !important; }
+.kpi-card .kpi-label, .kpi-card .kpi-sub { opacity: .72; }
+.kpi-card.kpi-profit { border-left-color: #1a7f45; }
+.kpi-card.kpi-loss { border-left-color: #c0362c; }
+
+.btn-primary { background: var(--accent); border-color: var(--accent); }
+.btn-primary:hover, .btn-primary:focus { background: #0b464c; border-color: #0b464c; }
+
+/* All Records */
+.rec-tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+.rec-tabs a { flex: 1; text-align: center; padding: 10px 6px; border-radius: 10px;
+  border: 1px solid rgba(127,127,127,.3); color: inherit; text-decoration: none; font-weight: 600; }
+.rec-tabs a.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.rec-filters { padding: 12px; gap: 10px; margin-bottom: 12px; }
+.rec-filters summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+.rec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.rec-grid label { font-size: .8rem; min-width: 0; }
+.rec-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.rec-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
+.rec-totals .card { padding: 10px 12px; }
+.rec-totals span { font-size: .78rem; opacity: .72; }
+.rec-totals strong { font-size: 1.15rem; }
+.rec-count { font-size: .8rem; opacity: .7; margin: 8px 0; }
+.rec-list article { padding: 10px 12px; border-bottom: 1px solid rgba(127,127,127,.2); overflow-wrap: anywhere; }
+.rec-list article:last-child { border-bottom: 0; }
+.rec-line { display: flex; justify-content: space-between; gap: 10px; }
+.rec-meta { font-size: .78rem; opacity: .68; }
+.rec-empty { padding: 20px; margin: 0; text-align: center; }
+.rec-pager { display: flex; justify-content: center; align-items: center; gap: 12px; margin: 14px 0; }
+.good { color: #1a7f45; } .bad { color: #c0362c; }
+[data-theme="dark"] .good { color: #5fd38d; } [data-theme="dark"] .bad { color: #ff8a80; }
+
+/* My Company */
+.pos-net { padding: 16px; margin-bottom: 12px; }
+.pos-net strong { font-size: 1.9rem; }
+.pos-net small { opacity: .68; }
+.pos-card { margin-bottom: 10px; padding: 6px 12px; }
+.pos-card h2 { display: flex; justify-content: space-between; gap: 10px; font-size: 1.02rem; font-weight: 700; margin: 8px 0; }
+.pos-title { font-size: 1.1rem; font-weight: 700; margin: 18px 0 8px; }
+.pos-group summary { display: flex; justify-content: space-between; gap: 10px; padding: 10px 0; cursor: pointer; border-top: 1px solid rgba(127,127,127,.2); }
+.pos-group summary span::before { content: '\25B8  '; }
+.pos-group[open] summary span::before { content: '\25BE  '; }
+.pos-line { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0 6px 6px; font-size: .9rem; overflow-wrap: anywhere; }
+
+/* Phone bottom bar: the daily jobs are always one tap away. */
+.hdc-bottom-bar { display: none; }
+@media (max-width: 767.98px) {
+  .hdc-bottom-bar { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 1030;
+    background: var(--card-bg); border-top: 1px solid rgba(127,127,127,.3);
+    padding-bottom: env(safe-area-inset-bottom); }
+  .hdc-bottom-bar a { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px;
+    padding: 8px 2px; font-size: .72rem; color: var(--text); text-decoration: none; }
+  .hdc-bottom-bar a.active { color: var(--accent); font-weight: 700; }
+  [data-theme="dark"] .hdc-bottom-bar a.active { color: #5ec8d0; }
+  .hdc-bottom-bar i { font-size: 1.05rem; }
+  #page-content { padding-bottom: 68px; }
+}
+@media print { .hdc-bottom-bar { display: none !important; } }
+.pos-line > span:last-child, .pos-group summary strong, .pos-card h2 span:last-child { white-space: nowrap; }

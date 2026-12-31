@@ -195,6 +195,7 @@
         var getForms = document.querySelectorAll('form[method="get"], form[method="GET"]');
         Array.prototype.forEach.call(getForms, function (form) {
             if (form.classList && form.classList.contains('hdc-jump-page')) return;
+            if (form.hasAttribute('data-hdc-keep-open')) return;
             var controls = form.querySelectorAll('input, select');
             var visibleCount = 0;
             var activeCount = 0;

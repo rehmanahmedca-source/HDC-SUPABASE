@@ -2,6 +2,7 @@
 
 from hdc.routes.accounts import register as _register_accounts
 from hdc.routes.accounts_manage import register as _register_accounts_manage
+from hdc.routes.all_records import register as _register_all_records
 from hdc.routes.api_accounts import register as _register_api_accounts
 from hdc.routes.api_actors import register as _register_api_actors
 from hdc.routes.api_portal import register as _register_api_portal
@@ -44,6 +45,7 @@ def register_all(app):
     """Attach all domain routes to the Flask app."""
     _register_accounts(app)
     _register_accounts_manage(app)
+    _register_all_records(app)
     _register_api_accounts(app)
     _register_api_actors(app)
     _register_api_portal(app)

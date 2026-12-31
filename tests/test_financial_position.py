@@ -58,6 +58,7 @@ UNPOSTED = 12_345.0
 INVOICED = 30_000.0
 SUPPLIER_PAID = 8_000.0
 OWNER_PAID = 60_000.0
+CONTRACT = 200_000.0
 
 
 class FinancialPositionTest(IsolatedAppTest):
@@ -68,7 +69,8 @@ class FinancialPositionTest(IsolatedAppTest):
             db.session.add(project)
             db.session.flush()
             self.project_id = project.id
-            stage = Stage(project_id=project.id, name='Slab', status='Active')
+            stage = Stage(project_id=project.id, name='Slab', status='Active',
+                          contract_basis='Lump Sum', lump_sum_value=CONTRACT)
             db.session.add(stage)
             db.session.commit()
             self.stage_id = stage.id
@@ -220,18 +222,18 @@ class FinancialPositionTest(IsolatedAppTest):
         self.assertGreater(inside['cash_in'], 0.0)
 
     # ------------------------------------------------------------ receivable
-    def test_receivable_comes_from_owner_payments(self):
+    def test_receivable_is_contract_less_owner_payments(self):
         with self.app.app_context():
             pos = financial_position(from_day=self.today, to_day=self.today)
-        self.assertAlmostEqual(pos['receivable'], OWNER_PAID, places=2)
+        self.assertAlmostEqual(pos['receivable'], CONTRACT - OWNER_PAID, places=2)
 
-    def test_voided_owner_payment_is_not_receivable(self):
+    def test_voided_owner_payment_does_not_reduce_receivable(self):
         with self.app.app_context():
             db.session.add(OwnerPayment(project_id=self.project_id, amount=500_000,
                                         date=self.today, is_void=True))
             db.session.commit()
             pos = financial_position(from_day=self.today, to_day=self.today)
-        self.assertAlmostEqual(pos['receivable'], OWNER_PAID, places=2)
+        self.assertAlmostEqual(pos['receivable'], CONTRACT - OWNER_PAID, places=2)
 
     # --------------------------------------------------------------- payable
     def test_payable_nets_charges_against_payments(self):

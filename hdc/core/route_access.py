@@ -49,7 +49,7 @@ PUBLIC_ENDPOINTS = {
 
 # Administration only, never delegable.
 ADMIN_ENDPOINTS = {
-    'hdc_admin_maintenance_run', 'hdc_event_recorder', 'hdc_settings',
+    'hdc_admin_maintenance_run', 'hdc_all_records', 'hdc_all_records_csv', 'hdc_company_position', 'hdc_event_recorder', 'hdc_settings',
     'hdc_settings_backup_download', 'hdc_users',
 }
 

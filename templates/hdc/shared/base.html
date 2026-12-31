@@ -29,6 +29,7 @@
          desktop) without touching the 110+ templates.  Desktop rules in the
          files above are left alone; anything below 992px is re-flowed here.
          See static/hdc/css/responsive.css and RESPONSIVE_DESIGN.md. -->
+    <link rel="stylesheet" href="/hdc_static/css/theme.css?v={{ hdc_asset_stamp }}">
     <link rel="stylesheet" href="/hdc_static/css/responsive.css?v={{ hdc_asset_stamp }}">
     <script>
         (function(){
@@ -206,6 +207,18 @@ body[data-hdc-custom-access="true"][data-hdc-page-write="false"] form[method="PO
 
     <!-- Click-away veil shown while the sidebar is open -->
     <div id="sidebarBackdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+
+    {% set bar_role = (current_user.role or '')|trim|lower %}
+    {% if bar_role == 'admin' %}
+    <nav class="hdc-bottom-bar" aria-label="Daily shortcuts">
+        {% for label, icon, href in [('Company', 'fa-building', url_for('hdc_company_position')),
+                                     ('Money', 'fa-sack-dollar', url_for('hdc_money_center')),
+                                     ('Purchase', 'fa-cart-flatbed', url_for('hdc_purchase_v2_page')),
+                                     ('Records', 'fa-magnifying-glass', url_for('hdc_all_records'))] %}
+        <a href="{{ href }}" class="{{ 'active' if request.path == href else '' }}"><i class="fas {{ icon }}" aria-hidden="true"></i>{{ label }}</a>
+        {% endfor %}
+    </nav>
+    {% endif %}
 
     <!-- CONTENT -->
     <div id="page-content">

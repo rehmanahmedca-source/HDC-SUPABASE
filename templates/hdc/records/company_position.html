@@ -1,0 +1,45 @@
+{% extends 'shared/base.html' %}
+{% block title %}My Company{% endblock %}
+{% block page_heading %}My Company{% endblock %}
+{% macro money(v) %}Rs {{ '{:,.0f}'.format(v) }}{% endmacro %}
+{% macro groups(list) %}
+  {% for g in list %}
+  <details class="pos-group">
+    <summary><span>{{ g.label }}</span><strong>{{ money(g.total) }}</strong></summary>
+    {% for name, value in g.lines %}<div class="pos-line"><span>{{ name }}</span><span>{{ money(value) }}</span></div>
+    {% else %}<div class="pos-line"><span>Nothing here</span></div>{% endfor %}
+  </details>
+  {% endfor %}
+{% endmacro %}
+{% block content %}
+<div class="card pos-net">
+  <span>Company position today</span>
+  <strong class="{{ 'good' if net >= 0 else 'bad' }}">{{ money(net) }}</strong>
+  <small>money + to collect + material at site − what we owe</small>
+</div>
+{% for key, title, tone in [('money', 'Money we have', 'good'), ('collect', 'To collect', 'good'),
+                            ('material', 'Material we hold', ''), ('owe', 'We have to pay', 'bad')] %}
+<section class="card pos-card">
+  <h2><span>{{ title }}</span><span class="{{ tone }}">{{ money(sums[key]) }}</span></h2>
+  {{ groups(sections[key]) }}
+</section>
+{% endfor %}
+
+<h2 class="pos-title">Projects</h2>
+{% for p in projects %}
+<section class="card pos-card">
+  <h2><a href="{{ url_for('hdc_project_detail', pid=p.id) }}">{{ p.name }}</a></h2>
+  <div class="pos-line"><span>Contract</span><span>{{ money(p.contract) }}</span></div>
+  <div class="pos-line"><span>Received from client</span><span class="good">{{ money(p.received) }}</span></div>
+  <div class="pos-line"><span>Spent on work</span><span class="bad">{{ money(p.spent) }}</span></div>
+  <div class="pos-line"><span>Received minus spent</span><strong class="{{ 'good' if p.in_hand >= 0 else 'bad' }}">{{ money(p.in_hand) }}</strong></div>
+  <div class="pos-line"><span>Still to receive on contract</span><span>{{ money(p.left) }}</span></div>
+</section>
+{% else %}<p>No projects yet.</p>{% endfor %}
+
+<h2 class="pos-title">Also check</h2>
+<section class="card pos-card">{{ groups(extra) }}
+  {% for label in problems %}<div class="pos-line bad"><span>Used more than delivered: {{ label }}</span></div>{% endfor %}
+</section>
+<p class="rec-count">Not counted above: contract money for work not yet done, tools and other assets, and debts written only as a money entry. If a client has paid for work you have not done, your real position is lower.</p>
+{% endblock %}
