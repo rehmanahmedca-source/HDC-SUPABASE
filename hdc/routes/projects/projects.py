@@ -269,6 +269,10 @@ def register(app):
                     inferred_contract_type = 'lump_sum'
                 else:
                     inferred_contract_type = 'sqft'
+                # A new project always starts Active (owner rule, and what
+                # the API / estimation / quick-create paths already do):
+                # status is chosen later via Edit, never at creation, so
+                # data entry cannot birth an invisible planned project.
                 p = Project(
                     project_code=code,
                     name=name,
@@ -280,7 +284,7 @@ def register(app):
                     owner_lump_sum=owner_lump,
                     contract_type=inferred_contract_type,
                     start_date=_parse_date(request.form.get('start_date')),
-                    status=request.form.get('status','active'),
+                    status='Active',
                     planned_start=_parse_date(request.form.get('start_date')),
                     planned_end=_parse_date(request.form.get('planned_end')) if request.form.get('planned_end') else None)
                 db.session.add(p)
