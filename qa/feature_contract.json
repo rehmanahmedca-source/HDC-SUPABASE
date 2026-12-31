@@ -157,6 +157,62 @@
       ]
     },
     {
+      "url": "/api/v1/money/accounts",
+      "endpoint": "api_v1_money_accounts",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/api/v1/money/categories",
+      "endpoint": "api_v1_money_categories",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/api/v1/money/entries",
+      "endpoint": "api_v1_create_money_entry",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "url": "/api/v1/money/entries",
+      "endpoint": "api_v1_money_entries",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/api/v1/money/parties",
+      "endpoint": "api_v1_money_parties",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/api/v1/money/pending",
+      "endpoint": "api_v1_money_pending",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/api/v1/money/subcontractors",
+      "endpoint": "api_v1_money_subcontractors",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/api/v1/money/workers",
+      "endpoint": "api_v1_money_workers",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
       "url": "/api/v1/persons",
       "endpoint": "api_v1_create_person",
       "methods": [
@@ -2978,6 +3034,13 @@
     },
     {
       "url": "/v2/materials",
+      "endpoint": "hdc_v2_shell",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "url": "/v2/money",
       "endpoint": "hdc_v2_shell",
       "methods": [
         "GET"

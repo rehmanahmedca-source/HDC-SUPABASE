@@ -38,6 +38,14 @@
     .dialog { background:#fff; border-radius:8px; padding:1.2rem; max-width:420px; width:92%; }
     .dialog h3 { margin-top:0; }
     .areas { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:1rem; }
+    .field { display:flex; flex-direction:column; gap:.25rem; margin:.5rem 0; max-width:420px; }
+    .field.hide-field { display:none !important; }
+    .chip-row { display:flex; flex-wrap:wrap; gap:.4rem; margin-bottom:.75rem; }
+    button.chip { background:#fff; color:var(--accent); }
+    button.chip.active { background:var(--accent); color:#fff; }
+    .suggest-row { display:flex; flex-wrap:wrap; gap:.4rem; align-items:center; margin:.5rem 0; }
+    .status-line { color:var(--muted); font-size:.9rem; min-height:1.1em; }
+    select, input[type="number"] { padding:.45rem .6rem; border:1px solid var(--line); border-radius:6px; font-size:.95rem; background:#fff; }
     .areas .card h3 { margin:.2rem 0 .4rem; }
     .areas .card p { color:var(--muted); font-size:.88rem; margin:0; }
   </style>
@@ -52,6 +60,7 @@
       <a href="/v2/projects">Projects</a>
       <a href="/v2/materials">Materials</a>
       <a href="/v2/stock">Stock</a>
+      <a href="/v2/money">Money</a>
       <a href="{{ url_for('hdc_today') }}">Today (current app)</a>
       <a href="{{ url_for('hdc_dashboard') }}">Dashboard (current app)</a>
       <a href="{{ url_for('hdc_reports') }}">Reports (current app)</a>
