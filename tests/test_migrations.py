@@ -109,7 +109,8 @@ class MigrationsTest(IsolatedAppTest):
         repo_migrations = Path(__file__).resolve().parents[1] / 'migrations'
         migrations = load_migrations(repo_migrations)
         self.assertEqual([m.version for m in migrations],
-                         ['0001_baseline', '0002_persons'])
+                         ['0001_baseline', '0002_persons',
+                          '0003_person_source'])
         with psycopg.connect(scratch) as conn:
             report = apply_pending(conn, migrations)
             tables = conn.execute(
@@ -118,5 +119,14 @@ class MigrationsTest(IsolatedAppTest):
                 "('hdc_person','hdc_person_role','hdc_project_team')"
             ).fetchone()[0]
         self.assertEqual(report['applied'],
-                         ['0001_baseline', '0002_persons'])
+                         ['0001_baseline', '0002_persons',
+                          '0003_person_source'])
         self.assertEqual(tables, 3)
+        with psycopg.connect(scratch) as conn:
+            cols = conn.execute(
+                "SELECT count(*) FROM information_schema.columns "
+                "WHERE table_name='hdc_person_role' AND "
+                "column_name IN ('source_legacy_table', "
+                "'source_legacy_id')"
+            ).fetchone()[0]
+        self.assertEqual(cols, 2)

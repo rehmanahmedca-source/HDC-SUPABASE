@@ -138,6 +138,40 @@ def _register_guarded_extras(app):
         assert_every_route_declared(app)
 
 
+_LEGACY_READONLY_ALLOW = ('/hdc/login', '/hdc/logout')
+
+
+def _legacy_readonly_guard():
+    """Phase 7 cutover switch: freeze legacy writes, keep legacy reads.
+
+    When ``HDC_LEGACY_READONLY`` is 1/true/yes, every non-GET write
+    under ``/hdc/`` (the legacy UI and its JSON APIs) is refused with
+    503 — while login/logout and the whole fresh-start surface
+    (``/api/v1``, ``/v2``) stay bookable. Default off: zero behaviour
+    change until the owner flips it at cutover. Rollback = unset the
+    env var (see FRESH_START_PHASE7_CUTOVER.md).
+    """
+    if os.environ.get('HDC_LEGACY_READONLY', '').strip().lower() \
+            not in ('1', 'true', 'yes'):
+        return None
+    if request.method in ('GET', 'HEAD', 'OPTIONS'):
+        return None
+    path = request.path or ''
+    if not path.startswith('/hdc/'):
+        return None
+    if any(path.startswith(p) for p in _LEGACY_READONLY_ALLOW):
+        return None
+    from flask import jsonify
+    message = ('The legacy app is read-only during cutover. '
+               'Please record this in the new app (/v2).')
+    if request.is_json or '/api/' in path:
+        return jsonify(ok=False,
+                       error={'code': 'legacy_readonly',
+                              'message': message}), 503
+    from flask import abort
+    abort(503, description=message)
+
+
 def create_app(config_overrides=None):
     """Create and fully initialise one isolated HDC Flask application."""
     settings = settings_for_app(config_overrides)
@@ -182,6 +216,7 @@ def create_app(config_overrides=None):
 
     app.before_request(_ensure_db_runtime_ready)
     app.before_request(_csrf_protect)
+    app.before_request(_legacy_readonly_guard)
 
     from hdc.services.permissions import (
         install_permission_query_scope, install_permission_template_helpers,

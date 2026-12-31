@@ -55,6 +55,10 @@ class PersonRole(db.Model):
     # money is integer minor units everywhere in the fresh-start core.
     rate_minor = db.Column(db.Integer)
     is_active = db.Column(db.Boolean, default=True)
+    # Phase 7 provenance: which legacy master row this role migrated
+    # from (migration 0003). NULL = created natively in this master.
+    source_legacy_table = db.Column(db.String(30))
+    source_legacy_id = db.Column(db.Integer)
     created_at = db.Column(db.DateTime, default=_pkt_now_naive)
 
 
